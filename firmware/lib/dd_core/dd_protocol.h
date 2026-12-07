@@ -11,7 +11,7 @@
 
 namespace dd {
 
-static const uint8_t PROTOCOL_VERSION = 5;  // 5: drive (turntable) fields. ProfileHeader is 112 bytes
+static const uint8_t PROTOCOL_VERSION = 6;  // 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
 static const size_t MAX_TABLE = 256;
 static const size_t MAX_FRAME = 400;  // decoded bytes: type + payload + crc
 
@@ -29,7 +29,8 @@ enum : uint8_t {
     MSG_SET_STREAM = 0x12,  // u16 rate_hz (0 = off, max 400)
     MSG_PULSE = 0x14,       // f32 amplitude, f32 duration_ms, optional u8 shape (0 = biphasic, 1 = one-sided)
     MSG_SET_LEDS = 0x15,    // u8 count, then count * (r, g, b)
-    MSG_CALIBRATE = 0x16,   // u8 what: 0 = motor, 1 = strain tare, 2 = strain "pressed" level, 3 = motor diagnosis
+    MSG_CALIBRATE = 0x16,   // u8 what: 0 = motor, 1 = strain tare, 2 = strain "pressed" level, 3 = motor diagnosis,
+                            // 4 = measure rotor inertia and drag (knob spins by itself), 5 = store the rotor globals as set
     MSG_SET_GLOBAL = 0x17,  // u8 nonce, u8 id, f32 value
     MSG_SET_LABEL = 0x18,   // u8 kind (0 = feel name, 1 = value text), then ASCII text (max 31). For boards with a display
 };
@@ -62,6 +63,11 @@ enum : uint8_t {  // MSG_SET_GLOBAL ids
     G_IDLE_CORRECTION = 6,  // 0/1
     G_BRAKE_DERATE = 7,     // ratio per rad/s: torque that opposes the motion is cut by this times the speed
                             // (braking a spinning motor adds its back-EMF to the drive voltage: a current spike)
+    // Rotor model, in output torque units (after torque_limit). Measured by MSG_CALIBRATE 4
+    // and stored on the device, so a knob with another motor or a heavier cap still works.
+    G_ROTOR_INERTIA = 8,    // ratio per rad/s^2
+    G_ROTOR_DRAG = 9,       // ratio: torque to keep the rotor just turning
+    G_ROTOR_DRAG_SPEED = 10,// ratio per rad/s: growth of that torque with speed
     G_COUNT
 };
 
@@ -117,7 +123,9 @@ struct State {              // MSG_STATE payload
     uint8_t press_count;    // increments on every press
     uint8_t profile_id;
     uint8_t reserved;
+    float hand;             // estimated torque the hand applies (ratio, signed like torque). See Engine::hand()
 };
+static_assert(sizeof(State) == 36, "State layout");
 struct Ack {
     uint8_t nonce;
     uint8_t status;         // 0 = ok
@@ -135,7 +143,6 @@ struct Info {
 #pragma pack(pop)
 
 static_assert(sizeof(ProfileHeader) == 112, "ProfileHeader layout");
-static_assert(sizeof(State) == 32, "State layout");
 static_assert(sizeof(Info) == 8 + 4 * G_COUNT, "Info layout");
 
 uint16_t crc16(const uint8_t* data, size_t len);

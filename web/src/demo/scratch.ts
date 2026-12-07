@@ -4,6 +4,7 @@
 
 const BPM = 100
 const BEATS = 8
+const OPEN_HZ = 18000
 
 /** Two bars of a simple beat with a bass line, rendered into a buffer. */
 function render(ctx: AudioContext): AudioBuffer {
@@ -40,6 +41,7 @@ export class Scratch {
 	private rev: AudioBufferSourceNode | null = null
 	private fwdGain: GainNode | null = null
 	private revGain: GainNode | null = null
+	private filter: BiquadFilterNode | null = null
 
 	get running() {
 		return !!this.ctx
@@ -52,13 +54,18 @@ export class Scratch {
 		const buf = render(ctx)
 		const back = ctx.createBuffer(1, buf.length, buf.sampleRate)
 		back.getChannelData(0).set(Float32Array.from(buf.getChannelData(0)).reverse())
+		const filter = ctx.createBiquadFilter()
+		filter.type = 'lowpass'
+		filter.frequency.value = OPEN_HZ
+		filter.connect(ctx.destination)
+		this.filter = filter
 		const make = (b: AudioBuffer) => {
 			const src = ctx.createBufferSource()
 			src.buffer = b
 			src.loop = true
 			const gain = ctx.createGain()
 			gain.gain.value = 0
-			src.connect(gain).connect(ctx.destination)
+			src.connect(gain).connect(filter)
 			src.start()
 			return [src, gain] as const
 		}
@@ -69,7 +76,14 @@ export class Scratch {
 
 	stop() {
 		this.ctx?.close()
-		this.ctx = this.fwd = this.rev = this.fwdGain = this.revGain = null
+		this.ctx = this.fwd = this.rev = this.fwdGain = this.revGain = this.filter = null
+	}
+
+	/** amount 0..1: closes a low-pass from fully open down to 150 Hz (a hand muffling the sound). */
+	setMuffle(amount: number) {
+		if (!this.ctx || !this.filter) return
+		const a = Math.min(1, Math.max(0, amount))
+		this.filter.frequency.setTargetAtTime(OPEN_HZ * Math.pow(150 / OPEN_HZ, a), this.ctx.currentTime, 0.03)
 	}
 
 	/** rate: knob speed over the nominal speed. 1 = normal pitch, negative = backwards. */

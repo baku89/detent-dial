@@ -10,7 +10,7 @@
  * (flyEngage replaces the flywheel inertia of version 3). 3: flywheel, speed
  * fade and buzz, 104 bytes. 1: 80 bytes, none of these.
  */
-export const PROTOCOL_VERSION = 5
+export const PROTOCOL_VERSION = 6 // 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
 export const MAX_TABLE = 256
 export const MAX_FRAME = 400
 export const MAX_STREAM_HZ = 400
@@ -63,11 +63,32 @@ export const Global = {
 	IDLE_CORRECTION: 6,
 	/** ratio per rad/s: torque that opposes the motion is cut by this times the speed (power guard) */
 	BRAKE_DERATE: 7,
-	COUNT: 8,
+	// Rotor model, in output torque units (after the torque limit). Measured by
+	// Calibrate.ROTOR_MEASURE and stored on the device, so a knob with another
+	// motor or a heavier cap still works.
+	/** ratio per rad/s^2 */
+	ROTOR_INERTIA: 8,
+	/** ratio: torque to keep the rotor just turning */
+	ROTOR_DRAG: 9,
+	/** ratio per rad/s: growth of that torque with speed */
+	ROTOR_DRAG_SPEED: 10,
+	COUNT: 11,
 } as const
 
-/** MOTOR_DIAGNOSE (protocol 4) runs a motor diagnosis that reports in log lines. */
-export const Calibrate = {MOTOR: 0, STRAIN_TARE: 1, STRAIN_PRESSED: 2, MOTOR_DIAGNOSE: 3} as const
+/**
+ * MOTOR_DIAGNOSE (protocol 4) runs a motor diagnosis that reports in log lines.
+ * ROTOR_MEASURE (protocol 6): the knob spins by itself for about 10 s, then the
+ * rotor globals are stored on the device and logged. ROTOR_STORE: store the
+ * rotor globals as they are set now.
+ */
+export const Calibrate = {
+	MOTOR: 0,
+	STRAIN_TARE: 1,
+	STRAIN_PRESSED: 2,
+	MOTOR_DIAGNOSE: 3,
+	ROTOR_MEASURE: 4,
+	ROTOR_STORE: 5,
+} as const
 
 export const PROFILE_HEADER_SIZE = 112
 /** Header size of protocol version 1 (no flywheel, fade or buzz fields). */
@@ -76,7 +97,9 @@ const PROFILE_HEADER_SIZE_V2 = 92
 const PROFILE_HEADER_SIZE_V3 = 104 // also version 4
 const headerSize = (version: number) =>
 	version >= 5 ? PROFILE_HEADER_SIZE : version >= 3 ? PROFILE_HEADER_SIZE_V3 : version === 2 ? PROFILE_HEADER_SIZE_V2 : PROFILE_HEADER_SIZE_V1
-export const STATE_SIZE = 32
+export const STATE_SIZE = 36
+/** Protocol 5 and older: no `hand`. */
+export const STATE_SIZE_V5 = 32
 export const INFO_SIZE = 8 + 4 * Global.COUNT
 
 /** The profile exactly as it travels on the wire (ProfileHeader + table). */
@@ -146,6 +169,12 @@ export interface State {
 	flags: number
 	pressCount: number
 	profileId: number
+	/**
+	 * Estimated torque the hand applies, signed like `torque`, in output units
+	 * (after the torque limit). A finger braking a knob that turns in + reads
+	 * negative. 0 from devices older than protocol 6. See `brakingForce`.
+	 */
+	hand: number
 }
 
 export interface Ack {
@@ -384,11 +413,12 @@ export function encodeState(s: State): Uint8Array {
 	v.setUint8(28, s.flags)
 	v.setUint8(29, s.pressCount & 0xff)
 	v.setUint8(30, s.profileId & 0xff)
+	v.setFloat32(32, s.hand, true)
 	return buf
 }
 
 export function decodeState(payload: Uint8Array): State | null {
-	if (payload.length < STATE_SIZE) return null
+	if (payload.length < STATE_SIZE_V5) return null
 	const v = new DataView(payload.buffer, payload.byteOffset, payload.byteLength)
 	return {
 		millis: v.getUint32(0, true),
@@ -401,6 +431,7 @@ export function decodeState(payload: Uint8Array): State | null {
 		flags: v.getUint8(28),
 		pressCount: v.getUint8(29),
 		profileId: v.getUint8(30),
+		hand: payload.length >= STATE_SIZE ? v.getFloat32(32, true) : 0,
 	}
 }
 
@@ -527,4 +558,18 @@ export function frameSetGlobal(nonce: number, id: number, value: number): Uint8A
 	v.setUint8(1, id)
 	v.setFloat32(2, value, true)
 	return buildFrame(Msg.SET_GLOBAL, b)
+}
+
+/**
+ * How hard a finger is trying to stop the knob: the hand torque that opposes
+ * the motion, 0..1 against `fullScale` (output torque units; 0.1 is a firm
+ * finger on a turntable). `direction` is the sign of the motion that counts as
+ * forward; by default the sign of the velocity. Give the drive direction for a
+ * motor driven feel, so that a platter held to a stop still reads.
+ */
+export function brakingForce(s: Pick<State, 'hand' | 'velocity'>, fullScale = 0.1, direction = 0): number {
+	const dir = direction !== 0 ? Math.sign(direction) : Math.sign(s.velocity)
+	if (dir === 0 || !(fullScale > 0)) return 0
+	const f = (-s.hand * dir) / fullScale
+	return f < 0 ? 0 : f > 1 ? 1 : f
 }

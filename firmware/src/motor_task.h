@@ -20,6 +20,7 @@ struct MotorSnapshot {
     // For the display
     uint8_t profile_flags;
     float period, min_angle, max_angle;
+    float hand;
 };
 
 struct MotorAck {
@@ -38,6 +39,9 @@ class MotorTask : public Task<MotorTask> {
     void setGlobal(uint8_t id, float value);
     void runCalibration();
     void runDiagnosis();
+    void runRotorCalibration();   // spins the knob to measure inertia and drag, then stores them
+    void saveRotorGlobals();
+    float rotorGlobal(uint8_t i) const { return rotor_pub_[i < 3 ? i : 0]; }  // inertia, drag, drag per speed as the engine has them      // stores the rotor globals as they are set now
     void setPress(float press) { press_ = press; }  // normalized press, from the comm task
 
     bool getSnapshot(MotorSnapshot& out);
@@ -48,7 +52,7 @@ class MotorTask : public Task<MotorTask> {
     void run();
 
    private:
-    enum class CommandType : uint8_t { PROFILE, PULSE, GLOBAL, CALIBRATE, DIAGNOSE };
+    enum class CommandType : uint8_t { PROFILE, PULSE, GLOBAL, CALIBRATE, DIAGNOSE, ROTOR, ROTOR_SAVE };
     struct Command {
         CommandType type;
         uint8_t id;
@@ -64,6 +68,8 @@ class MotorTask : public Task<MotorTask> {
     char buf_[96];
     bool calibrated_ = false;
     volatile float press_ = 0;
+    volatile float rotor_pub_[3] = {0, 0, 0};
+    void publishRotor();
 
     dd::Engine engine_;
     BLDCMotor motor = BLDCMotor(1);
@@ -71,5 +77,8 @@ class MotorTask : public Task<MotorTask> {
 
     void calibrate();
     void diagnose();
+    void measureRotor();
+    bool spinAt(float target, float secs, float& mean_torque);
+    void storeRotor();
     void log(const char* msg);
 };

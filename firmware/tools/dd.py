@@ -12,7 +12,7 @@ import serial
 BAUD = 230400  # the macOS CH340 driver corrupts data at 460800 and above
 MSG = dict(STATE=1, ACK=2, LOG=3, INFO=4, SET_PROFILE=0x10, GET_INFO=0x11, SET_STREAM=0x12, PULSE=0x14,
            SET_LEDS=0x15, CALIBRATE=0x16, SET_GLOBAL=0x17)
-GLOBALS = ['torque_limit', 'max_slope', 'delay_comp', 'press_threshold', 'strain_ff', 'led_brightness', 'idle_correction', 'brake_derate']
+GLOBALS = ['torque_limit', 'max_slope', 'delay_comp', 'press_threshold', 'strain_ff', 'led_brightness', 'idle_correction', 'brake_derate', 'rotor_inertia', 'rotor_drag', 'rotor_drag_speed']
 PF_BOUNDED, PF_END_SOFT, PF_TABLE_SPAN = 1, 2, 4
 
 
@@ -106,7 +106,7 @@ class Dial:
 
 
 def show_state(p):
-    ms, angle, raw, vel, torque, press, index, flags, pc, pid = struct.unpack('<I5fiBBBx', p)
+    ms, angle, raw, vel, torque, press, index, flags, pc, pid, hand = struct.unpack('<I5fiBBBxf', p)
     return ('t=%7d angle=%8.2fdeg raw=%8.2f vel=%7.2f torque=%+.3f press=%+.2f idx=%4d flags=%s presses=%d pid=%d' %
             (ms, math.degrees(angle), math.degrees(raw), vel, torque, press, index, format(flags, '06b'), pc, pid))
 
@@ -192,9 +192,9 @@ def main():
         p = d.wait(MSG['ACK'], 1)
         print('ack', list(p) if p else None)
     elif a.cmd == 'calibrate':
-        what = {'motor': 0, 'tare': 1, 'press': 2, 'diagnose': 3}[a.args[0]]
+        what = {'motor': 0, 'tare': 1, 'press': 2, 'diagnose': 3, 'rotor': 4, 'rotor-save': 5}[a.args[0]]
         d.send(MSG['CALIBRATE'], bytes([what]))
-        d.wait(0xFF, 40 if what == 0 else (30 if what == 3 else 2))  # print logs while it runs
+        d.wait(0xFF, 40 if what == 0 else (30 if what == 3 else (14 if what == 4 else 2)))  # print logs while it runs
     else:
         sys.exit(__doc__)
     time.sleep(0.05)

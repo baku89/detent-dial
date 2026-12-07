@@ -18,18 +18,24 @@ static const float REST_SNAP = 0.25f;        // share of the period around a det
 static const float REST_BLEND = 0.1f;        // s
 static const float REST_EASE = 0.06f;        // s, how fast the held value eases to the valley bottom
 static const float REST_SNAP_MAX = 1.5f;     // rad, furthest valley bottom that a resting knob is taken to have reached
-static const float REST_FRICTION = 0.06f;    // ratio, a little above the rotor friction (about 0.045)
 static const float REST_EASE_PER_RAD = 0.3f; // s/rad
 static const float IDLE_VELOCITY = 0.05f;     // rad/s
 static const float IDLE_DELAY = 0.5f;         // s
 static const float IDLE_MAX_SHIFT = 0.087f;   // rad (5 deg)
 static const float IDLE_RATE = 0.5f;          // 1/s
 static const float IMPACT_MS = 6.0f;
+static const float FLY_AHEAD = 0.5f;          // rad/s ahead of the wheel at which the friction cancelling is fully off
+static const float FLY_RELATCH = 1.2f;        // rad/s faster than the wheel before a spinning wheel takes the knob's speed
+static const float FLY_DRAG_SHARE = 0.9f;     // share of the rotor drag the free-wheel cancels outright (the rest is learned)
+static const float DRIVE_DRAG_MARGIN = 1.3f;  // the drive may use this much of the rotor drag on top of the clutch torque
+static const float REST_DRAG_MARGIN = 1.0f;   // a resting knob counts as let go where the landscape pushes less than the drag
+// Rotor model for the hand estimate, in output torque units (after torque_limit). Measured
+// on the view_base motor: holding 3.5 rad/s takes 0.045, 18 rad/s about 0.1.
+static const float HAND_V0 = 0.3f;            // rad/s
+static const float HAND_TF = 0.03f;           // s
 static const float BRAKE_MIN_TORQUE = 0.05f;  // ratio always available for braking
 static const float BUZZ_FULL_SPEED = 5.0f;    // rad/s where a PF_BUZZ_MOVING texture reaches full strength
-static const float FLY_MAX_TORQUE = 0.35f;    // ratio, limit of the free-wheel drive: enough to beat friction, easy to stop by hand
 static const float DRIVE_MAX_TORQUE = 0.4f;   // ratio
-static const float DRIVE_FRICTION = 0.07f;    // ratio, allowance for the rotor friction (measured: about 0.045 at 3.5 rad/s)
 static const float DRIVE_KI = 6.0f;           // 1/s, integral rate of the drive relative to its coupling
 static const float PRESS_BRAKE_START = 0.4f;  // normalized press where braking begins
 static const float PRESS_BRAKE = 0.08f;       // ratio per rad/s at full press
@@ -37,10 +43,18 @@ static const float FLY_MAX_SPEED = 40.0f;     // rad/s
 static const float FLY_COAST_FRICTION = 0.4f; // rad/s^2, so the wheel really stops
 static const float FLY_CLICK_KEEP = 0.4f;     // share of click_amp kept while free-wheeling
 static const float FLY_STOP_SPEED = 0.5f;     // rad/s
-static const float FLY_GRAB_LAG = 3.0f;       // rad/s behind the wheel (plus 30% of its speed) = held back
-static const float FLY_GRAB_TIME = 0.03f;     // s
+static const float FLY_REACH = 0.3f;          // rad/s the knob may lag before the wheel slows with it
+static const float FLY_REACH_PER_SPEED = 0.2f;  // with the knob held still the wheel ends below the stop speed and lets go
+static const float FLY_PULL = 0.03f;  // ratio, the most the wheel pulls a lagging knob beyond its friction
+static const float FLY_LEARN = 0.5f;  // 1/s, slow: a finger must not be learned as friction
+static const float FLY_LEARN_MAX = 0.02f;  // ratio
+static const float FLY_FADE_IN = 1.5f;        // rad/s above the stop speed over which the friction cancelling fades in
 static const float DAMP_DEADBAND = 0.25f;     // rad/s, just above the velocity noise at rest
-static const float IMPACT_MIN_SPEED = 1.5f;   // rad/s
+static const float IMPACT_MIN_SPEED = 0.4f;   // rad/s, slower arrivals get no knock
+static const float IMPACT_BASE = 0.5f;        // share of end_impact at a gentle arrival
+static const float IMPACT_PER_SPEED = 0.12f;  // more per rad/s: full end_impact at about 4 rad/s
+static const float IMPACT_REARM = 0.03f;      // rad back inside the range before the next knock
+static const float WALL_SLOW_ENTRY = 1.5f;    // rad/s, below this the entry speed does not stiffen the damping
 static const float WALL_DAMP_RAMP = 0.02f;    // rad of penetration over which the wall damping fades in
 static const float WALL_EXIT_DAMPING = 0.4f;  // fraction of end_damping applied while leaving a hard wall
 // Oscillation guard: a hand never reverses the knob this often.
@@ -60,6 +74,9 @@ Engine::Engine() {
     g_[G_STRAIN_FF] = 0.0f;
     g_[G_LED_BRIGHTNESS] = 0.3f;
     g_[G_IDLE_CORRECTION] = 1.0f;
+    g_[G_ROTOR_INERTIA] = 0.0006f;       // view_base motor with the stock knob, measured 2026-12-08
+    g_[G_ROTOR_DRAG] = 0.032f;
+    g_[G_ROTOR_DRAG_SPEED] = 0.0038f;
     g_[G_BRAKE_DERATE] = 0.006f;  // a guess until incident logs say more
 }
 
@@ -69,6 +86,9 @@ void Engine::setGlobal(uint8_t id, float value) {
     if (id == G_MAX_SLOPE) value = clampf(value, 0.1f, 200);
     if (id == G_DELAY_COMP) value = clampf(value, 0, 0.02f);
     if (id == G_BRAKE_DERATE) value = clampf(value, 0, 0.1f);
+    if (id == G_ROTOR_INERTIA) value = clampf(value, 0, 0.02f);
+    if (id == G_ROTOR_DRAG) value = clampf(value, 0, 0.3f);
+    if (id == G_ROTOR_DRAG_SPEED) value = clampf(value, 0, 0.03f);
     g_[id] = value;
 }
 
@@ -104,6 +124,7 @@ bool Engine::setProfile(const Profile& p, float raw_angle) {
     rest_time_ = rest_offset_ = 0;
     index_ = h.period > 0 ? (int32_t)lroundf(theta / h.period) : 0;
     wall_ = 0;
+    wall_armed_ = true;
     flags_ = 0;
     fly_w_ = 0;
     fly_lag_ = 0;
@@ -140,6 +161,12 @@ void Engine::pulse(float amp, float ms, bool biphasic) {
     slot->total = clampf(ms, 0.5f, 100) * 0.001f;
     slot->t = 0;
     slot->biphasic = biphasic;
+}
+
+// Torque to keep the rotor turning at speed w, in the engine's own units (before torque_limit).
+float Engine::rotorDrag(float w) const {
+    float limit = g_[G_TORQUE_LIMIT] > 0.05f ? g_[G_TORQUE_LIMIT] : 0.05f;
+    return (g_[G_ROTOR_DRAG] + g_[G_ROTOR_DRAG_SPEED] * w) / limit;
 }
 
 float Engine::tableTorque(float angle, float* slope) const {
@@ -212,12 +239,15 @@ float Engine::update(float raw_angle, float velocity, float dt) {
 
     // Energy landscape (the table already holds -dE/dtheta).
     if (h.table_len >= 2 && h.strength > 0) {
-        float gain = h.strength * guard_scale_ * fade;
+        float gain = h.strength * guard_scale_;
         if (bounded && h.warn_range > 0 && h.warn_gain != 0) {
             float d = fminf(tv - h.min_angle, h.max_angle - tv);
             if (d < h.warn_range) gain *= 1 + h.warn_gain * (1 - d / h.warn_range);
         }
         if (max_table_slope_ > 0 && max_table_slope_ * gain > g_[G_MAX_SLOPE]) gain = g_[G_MAX_SLOPE] / max_table_slope_;
+        // The speed fade comes after the stiffness cap. Before it, a steep shape (ratchet)
+        // that was already cut down by the cap did not fade until far higher speeds.
+        gain *= fade;
         float s;
         land = gain * tableTorque(tv, &s);
         land_slope = gain * s;
@@ -251,9 +281,15 @@ float Engine::update(float raw_angle, float velocity, float dt) {
                 entry_speed_ = fabsf(velocity);
                 // Only a real hit gets an impact. A knob resting on a detent that sits at
                 // the wall crosses the edge all the time with sensor noise.
-                if (h.end_impact > 0 && entry_speed_ > IMPACT_MIN_SPEED)
-                    pulse(-wall * clampf(h.end_impact * (entry_speed_ - IMPACT_MIN_SPEED), 0, 1), IMPACT_MS, false);
-                if (entry_speed_ <= IMPACT_MIN_SPEED) entry_speed_ = 0;
+                // The knock of hitting the end: one short push back, there even on a gentle
+                // arrival and harder with speed. It fires once per visit: the knob has to
+                // come back inside the range before it is armed again, so a knob resting on
+                // the edge does not tick with sensor noise.
+                if (h.end_impact > 0 && wall_armed_ && entry_speed_ > IMPACT_MIN_SPEED) {
+                    pulse(-wall * clampf(h.end_impact * (IMPACT_BASE + IMPACT_PER_SPEED * entry_speed_), 0, 1), IMPACT_MS, false);
+                    wall_armed_ = false;
+                }
+                if (entry_speed_ <= WALL_SLOW_ENTRY) entry_speed_ = 0;
             }
             float k = fminf(h.end_stiffness, g_[G_MAX_SLOPE]) * guard_scale_;  // same limit as detents: stiffer rings
             torque -= k * pen;
@@ -273,6 +309,7 @@ float Engine::update(float raw_angle, float velocity, float dt) {
             torque -= d * wv;
         }
     }
+    if (bounded && theta > h.min_angle + IMPACT_REARM && theta < h.max_angle - IMPACT_REARM) wall_armed_ = true;
     wall_ = wall;
 
     // Velocity dependent terms.
@@ -304,19 +341,37 @@ float Engine::update(float raw_angle, float velocity, float dt) {
     // wall), the wheel lets go at once instead of fighting.
     if (h.fly_engage > 0 && h.fly_coupling > 0 && wall == 0) {
         float v = feel_velocity_;
-        if (fabsf(v) > fabsf(fly_w_) && fabsf(v) > h.fly_engage && (fly_w_ == 0 || v * fly_w_ > 0)) {
+        // Only a hand makes the knob clearly faster than the wheel: the motor's own push
+        // stops short of that (see FLY_AHEAD), so the wheel cannot wind itself up.
+        if (fabsf(v) > fabsf(fly_w_) + (fly_w_ != 0 ? FLY_RELATCH : 0) && fabsf(v) > h.fly_engage && (fly_w_ == 0 || v * fly_w_ > 0)) {
             fly_w_ = clampf(v, -FLY_MAX_SPEED, FLY_MAX_SPEED);
             fly_lag_ = 0;
         } else if (fly_w_ != 0) {
             float dir = fly_w_ > 0 ? 1.0f : -1.0f;
             fly_w_ -= (h.fly_decay * fly_w_ + dir * FLY_COAST_FRICTION) * dt;
             float lag = (fly_w_ - v) * dir;  // how far the knob is behind the wheel
-            fly_lag_ = lag > FLY_GRAB_LAG + 0.3f * fabsf(fly_w_) ? fly_lag_ + dt : 0;
-            if (fly_w_ * dir < FLY_STOP_SPEED || fly_lag_ > FLY_GRAB_TIME) {
+            // The wheel has no weight of its own: when something slows the knob, the wheel
+            // slows with it at once. So the motor only ever cancels the rotor's friction
+            // (plus a small pull), and a finger laid on the knob stops it the way it stops
+            // a light wheel on a good bearing: no fight, no knock when the wheel lets go.
+            // Up to `reach` behind, the wheel keeps its own speed (friction that varies around
+            // the turn must not eat it); the pull is capped well before that.
+            float reach = FLY_REACH + FLY_REACH_PER_SPEED * fabsf(fly_w_);
+            if (lag > reach) {
+                fly_w_ = v + dir * reach;
+                lag = reach;
+            }
+            if (fly_w_ * dir < FLY_STOP_SPEED) {
                 fly_w_ = 0;
                 fly_lag_ = 0;
             } else {
-                torque += clampf(h.fly_coupling * (fly_w_ - v), -FLY_MAX_TORQUE, FLY_MAX_TORQUE);
+                // fly_lag_ learns what the friction guess misses (slowly: a finger is not friction).
+                fly_lag_ = clampf(fly_lag_ + FLY_LEARN * h.fly_coupling * lag * dt, -FLY_LEARN_MAX, FLY_LEARN_MAX);
+                float w = fabsf(fly_w_);
+                float ff = (FLY_DRAG_SHARE * rotorDrag(w) + fly_lag_) * clampf((w - FLY_STOP_SPEED) / FLY_FADE_IN, 0, 1);
+                ff *= clampf(1 + lag / FLY_AHEAD, 0, 1);  // knob ahead of the wheel: stop pushing
+                // No braking when the knob is ahead: that is a hand adding speed, and it should feel free.
+                torque += dir * (ff + clampf(h.fly_coupling * lag, 0, FLY_PULL));
             }
         }
     } else {
@@ -331,7 +386,7 @@ float Engine::update(float raw_angle, float velocity, float dt) {
         float k = h.fly_coupling > 0 ? h.fly_coupling : 0.05f;
         // The clutch torque is what the hand feels on top of the motor's own friction, so
         // a weak clutch still reaches the speed: it only spins up slower and yields easier.
-        float limit = (fminf(h.drive_torque, DRIVE_MAX_TORQUE) + DRIVE_FRICTION) * (1 - brake);
+        float limit = (fminf(h.drive_torque, DRIVE_MAX_TORQUE) + DRIVE_DRAG_MARGIN * rotorDrag(fabsf(h.drive_speed))) * (1 - brake);
         float err = clampf(h.drive_speed, -FLY_MAX_SPEED, FLY_MAX_SPEED) - feel_velocity_;
         // The integral makes up for friction so the platter reaches its speed; held by a
         // hand it winds up to the clutch limit and no further.
@@ -388,7 +443,7 @@ float Engine::update(float raw_angle, float velocity, float dt) {
             if (h.period > 0 && !(h.flags & PF_TABLE_SPAN) && fabsf(tv - index_ * h.period) < REST_SNAP * h.period) {
                 x = index_ * h.period;
                 ok = true;
-            } else if (fabsf(land) < REST_FRICTION) {
+            } else if (fabsf(land) < REST_DRAG_MARGIN * rotorDrag(0)) {
                 // Only where the landscape pushes less than the motor's own friction: there
                 // the knob may have been let go. A stronger push means a hand is holding it.
                 for (int i = 0; i < 4; i++) {  // Newton steps down to zero torque
@@ -458,12 +513,27 @@ float Engine::update(float raw_angle, float velocity, float dt) {
         flags |= SF_RUNAWAY;
     }
     flags_ = flags;
+    // What the hand is doing, without a torque sensor: whatever the motion needs beyond
+    // the motor's command and the rotor's own drag must come from the hand. Best while the
+    // knob turns steadily (turntable, free-wheel); during fast changes it is only rough.
+    {
+        float drag = clampf(feel_velocity_ / HAND_V0, -1, 1) * (g_[G_ROTOR_DRAG] + g_[G_ROTOR_DRAG_SPEED] * fabsf(feel_velocity_));
+        float est = g_[G_ROTOR_INERTIA] * accel_ - last_out_ + drag;
+        if (fabsf(feel_velocity_) < HAND_V0) {
+            // At rest static friction can hide up to the rotor drag either way.
+            const float hd = g_[G_ROTOR_DRAG];
+            est = -last_out_;
+            est = est > hd ? est - hd : (est < -hd ? est + hd : 0);
+        }
+        hand_ += (est - hand_) * (dt / (HAND_TF + dt));
+    }
     float out = clampf(torque, -1, 1) * g_[G_TORQUE_LIMIT];
     // Power guard: when the torque opposes the motion, leave room for the back-EMF.
     if (out * velocity < 0) {
         float room = fmaxf(BRAKE_MIN_TORQUE, g_[G_TORQUE_LIMIT] - g_[G_BRAKE_DERATE] * fabsf(velocity));
         out = clampf(out, -room, room);
     }
+    last_out_ = out;
     return out;
 }
 

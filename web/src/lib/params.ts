@@ -60,7 +60,7 @@ const placesFor = (range: number) => clamp(Math.ceil(-Math.log10(Math.abs(range)
 function ends(kind: Ends): Partial<Profile> {
 	return kind === 'soft'
 		? {softEnds: true, endStiffness: 3, endDamping: 0.06, endImpact: 0, clutchAngle: 0}
-		: {softEnds: false, endStiffness: 20, endDamping: 0.1, endImpact: 0.08}
+		: {softEnds: false, endStiffness: 20, endDamping: 0.1, endImpact: 0.35}
 }
 
 function finish<T>(profile: Profile, b: Omit<Binding<T>, 'profile'>, value: T | undefined, feel?: Partial<Profile>): Binding<T> {

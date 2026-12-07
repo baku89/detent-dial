@@ -106,7 +106,7 @@ export const defaultProfile: Profile = {
 	maxAngle: 0,
 	endStiffness: 12,
 	endDamping: 0.05,
-	endImpact: 0.05,
+	endImpact: 0.35,
 	clutchAngle: 0,
 	warnRange: 0,
 	warnGain: 0,

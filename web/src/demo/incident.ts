@@ -4,7 +4,7 @@
 
 import type {State} from '../lib'
 
-export const SAMPLE_FIELDS = ['millis', 'angle', 'rawAngle', 'velocity', 'torque', 'press', 'flags'] as const
+export const SAMPLE_FIELDS = ['millis', 'angle', 'rawAngle', 'velocity', 'torque', 'press', 'flags', 'hand'] as const
 const N = SAMPLE_FIELDS.length
 export type Row = number[]
 
@@ -26,6 +26,7 @@ export class SampleRing {
 		b[o + 4] = s.torque
 		b[o + 5] = s.press
 		b[o + 6] = s.flags
+		b[o + 7] = s.hand
 		this.head = (this.head + 1) % this.capacity
 		if (this.count < this.capacity) this.count++
 	}

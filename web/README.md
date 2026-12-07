@@ -100,17 +100,23 @@ interface Transport {
 - `SimulatorTransport`: engine + rotor model at 4 kHz (the firmware loop rate), speaking the same binary
   protocol, so the library code path is identical with and without hardware.
   Extra methods for the UI: `grab(target)`, `drag(target)`, `release()`,
-  `nudge(delta)`, `setPress(level)`, and `step(ms)` for deterministic tests
-  (`new SimulatorTransport({autoRun: false})`).
+  `nudge(delta)`, `setPress(level)`, `setFinger(torque)` (a finger braking the
+  knob, in output torque units), and `step(ms)` for deterministic tests
+  (`new SimulatorTransport({autoRun: false})`). Its rotor is the one the rotor
+  globals describe: setting them changes the simulated rotor, and
+  `Calibrate.ROTOR_MEASURE` reports it.
 - A WebHID transport for the Detent Dial board (native USB) can be added by
   implementing the same interface; reports would carry the same frames.
 
 ## Demo (`index.html`, `src/demo`)
 
-Preset feels, a composer (parameter type, range and step, every profile field,
-a freehand editor for one period of E(θ)), an energy landscape plot with the
-knob as a ball, a torque trace, and a device panel (info, globals, calibration,
-LEDs, log). In the console, `__dd.dial` is the `DetentDial` instance.
+On the left the knob, its readout, the energy landscape with the knob as a
+ball and a trace of the motor torque and the hand estimate. On the right a row
+of tabs: Feel, Device, Log, Incidents. The Feel tab is split in two: the gallery
+of feels on top and the parameters of the current feel below (parameter type,
+range and step, a freehand editor for one period of E(θ), every profile field).
+The Device tab has the info, globals, the rotor model, calibration and LEDs. In
+the console, `__dd.dial` is the `DetentDial` instance.
 
 Numbers carry units (angles in degrees, torques in percent of full torque,
 stiffness in % per degree); the wire format stays in radians and ratios. Keys:
@@ -144,12 +150,34 @@ Protocol versions 3 and 4 (104-byte profile header) add to the profile:
   ("180°" becomes "180 deg"), 31 characters at most. The demo sends both when
   such a board is connected
 
+Protocol 6 adds:
+
+- `state.hand`: the estimated torque the hand applies, signed like `torque`, in
+  output units (after the torque limit). State is 36 bytes; 32-byte states from
+  older firmware parse with `hand = 0`. It is best while the knob turns steadily
+  (turntable, free-wheel). `brakingForce(state, fullScale = 0.1, direction)`
+  turns it into 0..1: how hard a finger is trying to stop the knob. Pass the
+  drive's direction for a motor driven feel, so a platter held to a stop still
+  reads. The demo shows it as a finger meter beside the record, and the "Finger"
+  feel uses it as the value and to muffle the scratch sound
+- a rotor model in three globals, in output torque units: `Global.ROTOR_INERTIA`
+  (per rad/s^2), `ROTOR_DRAG` and `ROTOR_DRAG_SPEED` (per rad/s). The free-wheel,
+  the drive, the rest hold and the hand estimate use them, so a knob with
+  another motor or a heavier cap still works. Info carries 11 globals (8 + 44
+  bytes, parsed by length)
+- `dial.calibrate(Calibrate.ROTOR_MEASURE)`: the knob spins by itself for about
+  10 s, then the rotor globals are stored on the device and logged.
+  `Calibrate.ROTOR_STORE` stores them as they are set now. Both are in the
+  Device tab under "Rotor"
+
 Firmware that still speaks version 1 gets the old 80-byte header without these
 fields, and the demo shows a notice that the firmware is older (or newer) than
 the page.
 
-The demo's feel gallery is grouped (detents, smooth, scrolling, textures,
-switches, springs and landscapes, controls, driven by the page). The scrolling
+The demo's feel gallery is grouped (continuous values, detents, smooth,
+scrolling, motor driven, textures, switches, springs and landscapes, controls,
+driven by the page). Names are short so they fit their buttons; the tooltip
+has the longer description. The scrolling
 feels show a list that moves with the knob; the "driven by the page" feels send
 pulses on a timer. `test/presets.test.ts` runs every feel in the simulator
 (sensor noise on): it must come to rest after a slow turn and after a flick,

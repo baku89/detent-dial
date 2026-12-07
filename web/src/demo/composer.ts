@@ -202,7 +202,7 @@ export const feelFields = [
 	{key: 'pressClickAmp', group: 'click', label: 'Press click', min: 0, max: 100, step: 1, precision: 0, scale: PCT, suffix: '%', deg: false, hint: 'Pulse when the knob is pressed and released'},
 	{key: 'endStiffness', group: 'ends', label: 'Stiffness', min: 0, max: 70, step: 0.5, precision: 1, scale: PER_DEG, suffix: ' %/°', deg: false, hint: 'Wall spring. Never stiffer than "Max stiffness" on the Device tab'},
 	{key: 'endDamping', group: 'ends', label: 'Damping', min: 0, max: 50, step: 0.5, precision: 1, scale: PCT, suffix: ' %·s/rad', deg: false, hint: 'Drag while pushing into the wall'},
-	{key: 'endImpact', group: 'ends', label: 'Impact', min: 0, max: 30, step: 0.5, precision: 1, scale: PCT, suffix: ' %·s/rad', deg: false, hint: 'Thud on hitting the wall, per entry speed'},
+	{key: 'endImpact', group: 'ends', label: 'Knock', min: 0, max: 60, step: 1, precision: 0, scale: PCT, suffix: ' %', deg: false, hint: 'One short push back on hitting the wall: half of this at a gentle arrival, all of it at about 4 rad/s'},
 	{key: 'clutchAngle', group: 'ends', label: 'Slip clutch', min: 0, max: 90, step: 1, precision: 0, scale: 1, suffix: '°', deg: true, hint: 'Past this angle the wall gives way. 0 = never'},
 	{key: 'warnRange', group: 'ends', label: 'Warning range', min: 0, max: 90, step: 1, precision: 0, scale: 1, suffix: '°', deg: true, hint: 'Detents get heavier this close to an end'},
 	{key: 'warnGain', group: 'ends', label: 'Warning gain', min: 0, max: 300, step: 5, precision: 0, scale: PCT, prefix: '+', suffix: '%', deg: false, hint: 'Extra detent strength right at the wall'},
@@ -226,6 +226,8 @@ export interface Composer {
 	host: HostPattern | null
 	/** Extra view next to the dial: a list that scrolls with the knob, or a record that turns with it. */
 	view: 'scroll' | 'record' | null
+	/** What the braking force of a finger on a motor driven knob controls on the page. */
+	finger: 'muffle' | null
 }
 
 const DEG = Math.PI / 180
@@ -413,7 +415,7 @@ export function build(c: Composer, withFeel: boolean, initial: boolean): Built {
 				viscous: 0.012,
 				...(ends === 'soft'
 					? {softEnds: true, endStiffness: 3, endDamping: 0.06, endImpact: 0}
-					: {softEnds: false, endStiffness: 20, endDamping: 0.1, endImpact: 0.08}),
+					: {softEnds: false, endStiffness: 20, endDamping: 0.1, endImpact: 0.35}),
 				...feel,
 			})
 			binding = {
@@ -455,6 +457,7 @@ export interface Preset {
 	feel?: Partial<Feel>
 	view?: 'scroll' | 'record'
 	host?: HostPattern
+	finger?: 'muffle'
 }
 
 export type CategoryId = 'continuous' | 'detents' | 'smooth' | 'scroll' | 'drive' | 'texture' | 'switch' | 'spring' | 'control' | 'host'
@@ -478,18 +481,18 @@ const freeEndless = {detentsPerRev: 0}
 // max stiffness 8 per rad (the engine caps steeper landscapes by itself).
 export const presets: Preset[] = [
 	// ---- Continuous values: no detents, no clicks. The readout follows the angle, not the index.
-	{name: 'Continuous value', icon: 'mdi:ray-start-end', note: '0 to 100%, smooth, hard walls, nothing else', category: 'continuous', type: 'number', opts: {min: 0, max: 100, step: 0, places: 1, unit: '%', sweep: 270, ends: 'hard'}, feel: {viscous: 0.012}},
-	{name: 'Continuous, unbounded', icon: 'mdi:infinity', note: 'an endless smooth number that adds up as you turn, like a jog or scrub', category: 'continuous', type: 'endless', opts: {detentsPerRev: 0, readout: 'value', perTurn: 1}, feel: {viscous: 0.012}},
-	{name: 'Continuous angle', icon: 'mdi:angle-acute', note: '0 to 360 degrees, wraps around, smooth', category: 'continuous', type: 'endless', opts: {detentsPerRev: 0, readout: 'wrapped'}, feel: {viscous: 0.012}},
+	{name: 'Value', icon: 'mdi:ray-start-end', note: 'a plain continuous value: 0 to 100%, smooth, hard walls, nothing else', category: 'continuous', type: 'number', opts: {min: 0, max: 100, step: 0, places: 1, unit: '%', sweep: 270, ends: 'hard'}, feel: {viscous: 0.012}},
+	{name: 'Endless', icon: 'mdi:infinity', note: 'continuous and unbounded: an endless smooth number that adds up as you turn, like a jog or scrub', category: 'continuous', type: 'endless', opts: {detentsPerRev: 0, readout: 'value', perTurn: 1}, feel: {viscous: 0.012}},
+	{name: 'Angle', icon: 'mdi:angle-acute', note: 'a continuous angle: 0 to 360 degrees, wraps around, smooth', category: 'continuous', type: 'endless', opts: {detentsPerRev: 0, readout: 'wrapped'}, feel: {viscous: 0.012}},
 	{name: 'Fine float', icon: 'mdi:decimal', note: '0 to 1 with three decimals over two full turns', category: 'continuous', type: 'number', opts: {min: 0, max: 1, step: 0, places: 3, sweep: 720, ends: 'hard'}, feel: {viscous: 0.02}},
-	{name: 'Continuous frequency', icon: 'mdi:waveform', note: 'log scale, 20 Hz to 20 kHz, smooth', category: 'continuous', type: 'log', feel: {viscous: 0.02}},
+	{name: 'Frequency', icon: 'mdi:waveform', note: 'a continuous frequency: log scale, 20 Hz to 20 kHz, smooth', category: 'continuous', type: 'log', feel: {viscous: 0.02}},
 
 	// ---- Detents
-	{name: 'Coarse detents', icon: 'mdi:sine-wave', note: '12 per turn, firm', category: 'detents', type: 'endless', opts: {detentsPerRev: 12}, shape: 'sine', feel: {strength: 0.8, viscous: 0.006}},
+	{name: 'Coarse', icon: 'mdi:sine-wave', note: 'coarse detents: 12 per turn, firm', category: 'detents', type: 'endless', opts: {detentsPerRev: 12}, shape: 'sine', feel: {strength: 0.8, viscous: 0.006}},
 	{name: 'Fine clicks', icon: 'mdi:dots-horizontal', note: '72 per turn, ticks', category: 'detents', type: 'endless', opts: {detentsPerRev: 72}, shape: 'sine', feel: {strength: 0.6, clickAmp: 0.35, clickMs: 3, viscous: 0.004}},
 	{name: 'Notches', icon: 'mdi:square-wave', note: 'free travel, narrow wells', category: 'detents', type: 'endless', opts: {detentsPerRev: 10}, shape: 'notch', feel: {strength: 0.8, viscous: 0.008}},
 	{name: 'Ratchet', icon: 'mdi:sawtooth-wave', note: 'easy one way, steep back', category: 'detents', type: 'endless', opts: {detentsPerRev: 16}, shape: 'ratchet', feel: {strength: 0.9, viscous: 0.004}},
-	{name: 'Coarse and fine', icon: 'mdi:ruler', note: 'big detents with three sub-ticks between', category: 'detents', type: 'endless', opts: {detentsPerRev: 8}, shape: 'twoScale', feel: {strength: 0.8, viscous: 0.006}},
+	{name: 'Two-scale', icon: 'mdi:ruler', note: 'big detents with three sub-ticks between', category: 'detents', type: 'endless', opts: {detentsPerRev: 8}, shape: 'twoScale', feel: {strength: 0.8, viscous: 0.006}},
 	{name: 'Cam', icon: 'mdi:chart-bell-curve-cumulative', note: 'slow climb, then it drops off the edge', category: 'detents', type: 'endless', opts: {detentsPerRev: 8}, shape: 'cam', feel: {strength: 0.8, viscous: 0.006}},
 	{name: 'Safe dial', icon: 'mdi:safe', note: 'sparse heavy stops, dry drag, faint ticks', category: 'detents', type: 'endless', opts: {detentsPerRev: 20}, shape: 'notch', feel: {strength: 0.9, coulomb: 0.08, clickAmp: 0.15, clickMs: 3, viscous: 0.006}},
 	{name: 'Loose gear', icon: 'mdi:cog-outline', note: 'backlash before it bites', category: 'detents', type: 'endless', opts: {detentsPerRev: 18}, shape: 'sine', feel: {backlash: 5, strength: 0.5, coulomb: 0.08, viscous: 0.02}},
@@ -507,20 +510,21 @@ export const presets: Preset[] = [
 	{name: 'Sticky', icon: 'mdi:sticker-outline', note: 'stick and slip: grips, lets go, grips', category: 'smooth', type: 'endless', opts: {detentsPerRev: 90}, shape: 'notch', feel: {strength: 0.3, coulomb: 0.26, viscous: 0.004}},
 	{name: 'Lead', icon: 'mdi:weight', note: 'heavy to start and to stop', category: 'smooth', type: 'endless', opts: freeEndless, feel: {viscous: 0.01, inertia: 0.0015}},
 	{name: 'Flywheel', icon: 'mdi:ship-wheel', note: 'very heavy, and a flick keeps it spinning', category: 'smooth', type: 'endless', opts: freeEndless, feel: {viscous: 0, inertia: 0.003, flyEngage: 5, flyCoupling: 0.05, flyDecay: 0.6}},
-	{name: 'Ice', icon: 'mdi:snowflake', note: 'a flick glides on and on. Press down to brake', category: 'smooth', type: 'endless', opts: freeEndless, feel: {flyEngage: 5, flyCoupling: 0.05, flyDecay: 0.03, viscous: 0}, view: 'scroll'},
+	{name: 'Ice', icon: 'mdi:snowflake', note: 'a flick glides on and on. Press down to brake', category: 'smooth', type: 'endless', opts: freeEndless, feel: {flyEngage: 5, flyCoupling: 0.05, flyDecay: 0.05, viscous: 0}, view: 'scroll'},
 
 	// ---- Scrolling and momentum (free-wheel)
-	{name: 'Inertial scroll', icon: 'mdi:gesture-swipe-vertical', note: 'flick it: it spins freely for many seconds. Press down to brake', category: 'scroll', type: 'endless', opts: freeEndless, feel: fly, view: 'scroll'},
-	{name: 'Inertial scroll with ticks', icon: 'mdi:format-list-text', note: 'free spin with a whirr of ticks that slows as it runs down. Press down to brake', category: 'scroll', type: 'endless', opts: {detentsPerRev: 48}, shape: 'sine', feel: {...fly, strength: 0.08, clickAmp: 0.25, clickMs: 3, fadeSpeed: 1.5}, view: 'scroll'},
-	{name: 'Scrolling list', icon: 'mdi:view-list-outline', note: 'free spin, soft ends: the wheel stops at the wall. Press down to brake', category: 'scroll', type: 'number', opts: {min: 0, max: 100, step: 0, sweep: 3600, ends: 'soft'}, feel: fly, view: 'scroll'},
+	{name: 'Inertial', icon: 'mdi:gesture-swipe-vertical', note: 'inertial scroll. flick it: it spins freely for many seconds. Press down to brake', category: 'scroll', type: 'endless', opts: freeEndless, feel: fly, view: 'scroll'},
+	{name: 'Ticked scroll', icon: 'mdi:format-list-text', note: 'inertial scroll with ticks: free spin with a whirr of ticks that slows as it runs down. Press down to brake', category: 'scroll', type: 'endless', opts: {detentsPerRev: 48}, shape: 'sine', feel: {...fly, strength: 0.08, clickAmp: 0.25, clickMs: 3, fadeSpeed: 1.5}, view: 'scroll'},
+	{name: 'List', icon: 'mdi:view-list-outline', note: 'a scrolling list: free spin, soft ends: the wheel stops at the wall. Press down to brake', category: 'scroll', type: 'number', opts: {min: 0, max: 100, step: 0, sweep: 3600, ends: 'soft'}, feel: fly, view: 'scroll'},
 	{name: 'Smart scroll', icon: 'mdi:mouse', note: 'ratchet clicks when slow, a long ticking free spin when flicked. Press down to brake', category: 'scroll', type: 'endless', opts: {detentsPerRev: 40}, shape: 'ratchet', feel: {...fly, strength: 0.5, clickAmp: 0.25, clickMs: 3, fadeSpeed: 5}, view: 'scroll'},
 	{name: 'Thumb wheel', icon: 'mdi:circle-slice-8', note: 'fine ticks, a short spin after a flick. Press down to brake', category: 'scroll', type: 'endless', opts: {detentsPerRev: 72}, shape: 'sine', feel: {strength: 0.25, clickAmp: 0.12, clickMs: 3, fadeSpeed: 10, flyEngage: 10, flyCoupling: 0.04, flyDecay: 1.5, viscous: 0}, view: 'scroll'},
-	{name: 'Vinyl platter', icon: 'mdi:album', note: 'a push sets it turning, and it pulls your hand along. Press down to brake', category: 'scroll', type: 'endless', opts: freeEndless, feel: {flyEngage: 3, flyCoupling: 0.08, flyDecay: 0.2, viscous: 0.01}},
+	{name: 'Platter', icon: 'mdi:album', note: 'a vinyl platter: a push sets it turning, and it pulls your hand along. Press down to brake', category: 'scroll', type: 'endless', opts: freeEndless, feel: {flyEngage: 3, flyCoupling: 0.08, flyDecay: 0.2, viscous: 0.01}},
 
 	// ---- Motor driven. The clutch gain is the coupling (0.1, the most viscous
 	// gain known to be stable on the knob).
 	{name: 'Turntable 33', icon: 'mdi:record-player', note: 'turns at 33 1/3 rpm: hold it, scratch it, let go and it spins up. Press down to stop', category: 'drive', type: 'endless', opts: freeEndless, feel: {driveSpeed: RPM33, driveTorque: 0.2, flyCoupling: 0.1, viscous: 0.005}, view: 'record'},
 	{name: 'Turntable 45', icon: 'mdi:album', note: 'the same at 45 rpm, with a firmer pull', category: 'drive', type: 'endless', opts: freeEndless, feel: {driveSpeed: (45 * 2 * Math.PI) / 60, driveTorque: 0.25, flyCoupling: 0.1, viscous: 0.005}, view: 'record'},
+	{name: 'Finger', icon: 'mdi:gesture-tap', note: 'finger pressure. a platter with a strong motor: rest a finger on it and the value rises with how hard you brake. With the sound on, it also dulls the music', category: 'drive', type: 'endless', opts: freeEndless, feel: {driveSpeed: RPM33, driveTorque: 0.3, flyCoupling: 0.1, viscous: 0.005}, view: 'record', finger: 'muffle'},
 	{name: 'Tape reel', icon: 'mdi:cassette', note: 'a slow reel with a weak motor: easy to hold back or wind on', category: 'drive', type: 'endless', opts: freeEndless, feel: {driveSpeed: 2.5, driveTorque: 0.12, flyCoupling: 0.1, viscous: 0.01}, view: 'record'},
 	{name: 'Conveyor', icon: 'mdi:transfer-left', note: 'steadily pulls counterclockwise, hard to resist', category: 'drive', type: 'endless', opts: freeEndless, feel: {driveSpeed: -3, driveTorque: 0.35, flyCoupling: 0.1, viscous: 0.01}},
 
@@ -532,32 +536,32 @@ export const presets: Preset[] = [
 	{name: 'Gravel', icon: 'mdi:dots-grid', note: 'coarse irregular bumps', category: 'texture', type: 'endless', opts: {detentsPerRev: 4}, shape: 'gravel', feel: {strength: 0.6, viscous: 0.006}},
 
 	// ---- Switches
-	{name: 'Toggle switch', icon: 'mdi:toggle-switch-outline', note: 'two positions, snap', category: 'switch', type: 'boolean', shape: 'crest'},
+	{name: 'Toggle', icon: 'mdi:toggle-switch-outline', note: 'a toggle switch: two positions, snap', category: 'switch', type: 'boolean', shape: 'crest'},
 	{name: 'Selector', icon: 'mdi:format-list-bulleted', note: '5 options, plateau steps', category: 'switch', type: 'enum', shape: 'plateau', feel: {strength: 0.9}},
-	{name: 'Heavy rotary switch', icon: 'mdi:knob', note: 'four positions, wide rests, a big clunk', category: 'switch', type: 'enum', opts: {labels: 'Off, Low, Mid, High', pitch: 45}, shape: 'plateau', feel: {strength: 1, clickAmp: 0.5, clickMs: 8, viscous: 0.01}},
+	{name: 'Heavy rotary', icon: 'mdi:knob', note: 'a heavy rotary switch: four positions, wide rests, a big clunk', category: 'switch', type: 'enum', opts: {labels: 'Off, Low, Mid, High', pitch: 45}, shape: 'plateau', feel: {strength: 1, clickAmp: 0.5, clickMs: 8, viscous: 0.01}},
 	{name: 'Bistable', icon: 'mdi:swap-horizontal', note: 'two wells with a hump between', category: 'switch', type: 'span', opts: {curve: 'bistable', sweep: 90, readout: 'labels', labels: 'A, B', ends: 'hard'}, feel: {strength: 0.8}},
 	{name: 'Tristable', icon: 'mdi:dots-horizontal-circle-outline', note: 'three wells: left, middle, right', category: 'switch', type: 'span', opts: {curve: 'tristable', sweep: 120, readout: 'labels', labels: 'I, O, II', ends: 'hard'}, feel: {strength: 0.8}},
 	{name: 'Gear shifter', icon: 'mdi:car-shift-pattern', note: 'strong gates: 1, neutral, 2', category: 'switch', type: 'span', opts: {curve: 'tristable', sweep: 150, readout: 'labels', labels: '1, N, 2', ends: 'hard'}, feel: {strength: 1, coulomb: 0.05, viscous: 0.02}},
-	{name: 'Stepped attenuator', icon: 'mdi:stairs-down', note: '13 firm steps, -60 to 0 dB', category: 'switch', type: 'enum', opts: {labels: '-60 dB, -55 dB, -50 dB, -45 dB, -40 dB, -35 dB, -30 dB, -25 dB, -20 dB, -15 dB, -10 dB, -5 dB, 0 dB', pitch: 20}, shape: 'crest', feel: {strength: 0.9, clickAmp: 0.25, clickMs: 4}},
+	{name: 'Attenuator', icon: 'mdi:stairs-down', note: 'a stepped attenuator: 13 firm steps, -60 to 0 dB', category: 'switch', type: 'enum', opts: {labels: '-60 dB, -55 dB, -50 dB, -45 dB, -40 dB, -35 dB, -30 dB, -25 dB, -20 dB, -15 dB, -10 dB, -5 dB, 0 dB', pitch: 20}, shape: 'crest', feel: {strength: 0.9, clickAmp: 0.25, clickMs: 4}},
 
 	// ---- Springs and landscapes
 	{name: 'Jog shuttle', icon: 'mdi:arrow-collapse-horizontal', note: 'springs back to center', category: 'spring', type: 'center'},
 	{name: 'Rubber band', icon: 'mdi:arrow-expand-horizontal', note: 'stretchy return to center, soft ends', category: 'spring', type: 'span', opts: {curve: 'bowl', sweep: 140, readout: 'bipolar', ends: 'soft'}, feel: {strength: 0.5, viscous: 0.02}},
-	{name: 'Ball in a bowl', icon: 'mdi:bowl-outline', note: 'rolls back to the bottom and rocks', category: 'spring', type: 'span', opts: {curve: 'bowl', sweep: 240, readout: 'bipolar', ends: 'hard'}, feel: {strength: 0.35, viscous: 0.002}},
+	{name: 'Bowl', icon: 'mdi:bowl-outline', note: 'a ball in a bowl: rolls back to the bottom and rocks', category: 'spring', type: 'span', opts: {curve: 'bowl', sweep: 240, readout: 'bipolar', ends: 'hard'}, feel: {strength: 0.35, viscous: 0.002}},
 	{name: 'Hill', icon: 'mdi:image-filter-hdr', note: 'balanced on a peak: falls to either side', category: 'spring', type: 'span', opts: {curve: 'hill', sweep: 120, readout: 'bipolar', ends: 'hard'}, feel: {strength: 0.5, viscous: 0.03}},
-	{name: 'Magnet repel', icon: 'mdi:magnet-on', note: 'pushes you away from the middle', category: 'spring', type: 'span', opts: {curve: 'repel', sweep: 180, readout: 'bipolar', ends: 'hard'}, feel: {strength: 0.7, viscous: 0.02}},
+	{name: 'Repel', icon: 'mdi:magnet-on', note: 'repelling magnets: pushes you away from the middle', category: 'spring', type: 'span', opts: {curve: 'repel', sweep: 180, readout: 'bipolar', ends: 'hard'}, feel: {strength: 0.7, viscous: 0.02}},
 	{name: 'Clock spring', icon: 'mdi:timer-sand', note: 'wind it up, it pulls back steadily', category: 'spring', type: 'span', opts: {curve: 'spring', sweep: 540, readout: 'percent', ends: 'hard'}, feel: {strength: 0.25, viscous: 0.03}},
 	{name: 'Progressive', icon: 'mdi:signal-cellular-3', note: 'detents get denser and heavier toward the end', category: 'spring', type: 'span', opts: {curve: 'progressive', sweep: 300, readout: 'percent', ends: 'hard'}, feel: {strength: 0.8}},
 	{name: 'Overscroll', icon: 'mdi:arrow-expand-horizontal', note: 'soft ends that spring back', category: 'spring', type: 'number', opts: {min: 0, max: 100, step: 0, sweep: 180, ends: 'soft'}, feel: {viscous: 0.012}},
 	{name: 'Slip clutch', icon: 'mdi:cog-transfer-outline', note: 'wall gives way when forced', category: 'spring', type: 'integer', opts: {min: 0, max: 10, sweep: 200, ends: 'hard'}, shape: 'sine', feel: {clutchAngle: 12, warnRange: 40, warnGain: 1.5, strength: 0.4}},
 
 	// ---- Controls
-	{name: '0 to 100, hard walls', icon: 'mdi:wall', note: 'smooth, solid ends', category: 'control', type: 'number', opts: {min: 0, max: 100, step: 0, sweep: 270, ends: 'hard'}, feel: {viscous: 0.012, endStiffness: 30, endImpact: 0.12}},
-	{name: 'Volume, center detent', icon: 'mdi:volume-high', note: 'smooth, one notch at half way', category: 'control', type: 'span', opts: {curve: 'centerNotch', sweep: 270, readout: 'percent', ends: 'hard'}, feel: {strength: 0.5, viscous: 0.02}},
+	{name: 'Hard walls', icon: 'mdi:wall', note: '0 to 100, smooth, solid ends', category: 'control', type: 'number', opts: {min: 0, max: 100, step: 0, sweep: 270, ends: 'hard'}, feel: {viscous: 0.012, endStiffness: 30, endImpact: 0.35}},
+	{name: 'Volume', icon: 'mdi:volume-high', note: 'volume with a center detent: smooth, one notch at half way', category: 'control', type: 'span', opts: {curve: 'centerNotch', sweep: 270, readout: 'percent', ends: 'hard'}, feel: {strength: 0.5, viscous: 0.02}},
 	{name: 'Pan pot', icon: 'mdi:pan-horizontal', note: 'left to right with a center notch', category: 'control', type: 'span', opts: {curve: 'centerNotch', sweep: 180, readout: 'bipolar', ends: 'hard'}, feel: {strength: 0.6, viscous: 0.015}},
-	{name: 'Magnetic snaps', icon: 'mdi:magnet', note: 'smooth, pulls at quarters', category: 'control', type: 'magnetic'},
+	{name: 'Magnetic', icon: 'mdi:magnet', note: 'magnetic snaps: smooth, pulls at quarters', category: 'control', type: 'magnetic'},
 	{name: 'Focus ring', icon: 'mdi:camera-iris', note: 'long, damped, silky, hard stops', category: 'control', type: 'number', opts: {min: 0, max: 100, step: 0, sweep: 200, ends: 'hard'}, feel: {viscous: 0.06, coulomb: 0.03, inertia: 0.0004}},
-	{name: 'Aperture ring', icon: 'mdi:camera-outline', note: 'third-stop clicks, f/1.4 to f/22', category: 'control', type: 'enum', opts: {labels: 'f/1.4, f/1.6, f/1.8, f/2, f/2.2, f/2.5, f/2.8, f/3.2, f/3.5, f/4, f/4.5, f/5, f/5.6, f/6.3, f/7.1, f/8, f/9, f/10, f/11, f/13, f/14, f/16, f/18, f/20, f/22', pitch: 7}, shape: 'sine', feel: {strength: 0.5, clickAmp: 0.15, clickMs: 3, viscous: 0.01}},
+	{name: 'Aperture', icon: 'mdi:camera-outline', note: 'an aperture ring: third-stop clicks, f/1.4 to f/22', category: 'control', type: 'enum', opts: {labels: 'f/1.4, f/1.6, f/1.8, f/2, f/2.2, f/2.5, f/2.8, f/3.2, f/3.5, f/4, f/4.5, f/5, f/5.6, f/6.3, f/7.1, f/8, f/9, f/10, f/11, f/13, f/14, f/16, f/18, f/20, f/22', pitch: 7}, shape: 'sine', feel: {strength: 0.5, clickAmp: 0.15, clickMs: 3, viscous: 0.01}},
 
 	// ---- Driven by the page (dial.pulse on a timer)
 	{name: 'Metronome', icon: 'mdi:metronome', note: '120 bpm ticks sent by the page, accent on one', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'metronome'},
@@ -576,6 +580,7 @@ export function fromPreset(p: Preset): Composer {
 		feel: {} as Feel,
 		view: p.view ?? null,
 		host: p.host ?? null,
+		finger: p.finger ?? null,
 	}
 	c.feel = {...feelOf(build(c, false, true).binding.profile), ...p.feel}
 	return c

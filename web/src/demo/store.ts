@@ -182,6 +182,7 @@ export function setType(type: ParamType) {
 	composer.type = type
 	composer.view = null
 	composer.host = null
+	composer.finger = null
 	composer.opts = {...typeDefaults[type]}
 	composer.feel = feelOf(build(composer, false, true).binding.profile)
 	activePreset.value = null
@@ -309,12 +310,19 @@ export function calibrate(what: number) {
 			? 'Motor calibration started. Do not touch the knob.'
 			: what === Calibrate.MOTOR_DIAGNOSE
 				? 'Motor diagnosis started. Do not touch the knob. Results appear in the Log tab.'
-				: what === Calibrate.STRAIN_TARE
-				? 'Strain tare: keep hands off'
-				: 'Strain pressed level: hold the knob down'
+				: what === Calibrate.ROTOR_MEASURE
+					? 'Measuring the rotor: the knob spins by itself for about 10 s. Do not touch it. The values are stored on the knob.'
+					: what === Calibrate.ROTOR_STORE
+						? 'Rotor values stored on the knob'
+						: what === Calibrate.STRAIN_TARE
+							? 'Strain tare: keep hands off'
+							: 'Strain pressed level: hold the knob down'
 	)
 	recordEvent('calibrate', {what})
 	dial.calibrate(what).catch(e => notify((e as Error).message, 'error'))
+	// The measurement changes the rotor globals on the device: read them back.
+	if (what === Calibrate.ROTOR_MEASURE)
+		for (const ms of [1500, 12000, 16000]) window.setTimeout(() => dial.getInfo().catch(() => {}), ms)
 }
 
 export function testClick() {
@@ -503,7 +511,7 @@ function forgetLabels() {
 watch([hasDisplay, feelName], sendName)
 
 dial.on('state', s => {
-	trace.push(s.torque)
+	trace.push(s.torque, s.hand)
 	recordState(s)
 	if (hasDisplay.value) {
 		const text = built.value.format(s)

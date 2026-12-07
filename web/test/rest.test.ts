@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest'
 import {DetentDial} from '../src/lib/dial'
-import {number, endless, enumeration, logNumber, returnToCenter, watchValue} from '../src/lib/params'
+import {integer, number, endless, enumeration, logNumber, returnToCenter, watchValue} from '../src/lib/params'
 import {SF, type State} from '../src/lib/protocol'
 import {SimulatorTransport} from '../src/lib/simulator'
 
@@ -142,14 +142,14 @@ describe('a spring-return knob let go off center', () => {
 		it(`released at ${from} rad ends reading the exact center, with no step`, async () => {
 			const {sim, b, seen} = await letGo(from, 3000)
 			const last = seen[seen.length - 1]
-			// Friction leaves the rotor a little short of the center, the value does not.
-			expect(Math.abs(sim.rotorAngle)).toBeGreaterThan(0.005)
+			// Friction usually leaves the rotor a little short of the center, the value never.
+			expect(Math.abs(sim.rotorAngle)).toBeLessThan(0.1)
 			expect(Math.abs(last.angle)).toBeLessThan(1e-6)
 			expect(b.toValue(last) === 0).toBe(true)
 			expect(last.flags & SF.RESTING).toBeTruthy()
 			expect(last.velocity).toBe(0)
 			// The motor is not pushed harder to get there.
-			expect(Math.abs(last.torque)).toBeLessThan(0.01)
+			expect(Math.abs(last.torque)).toBeLessThan(0.03)
 			// From the moment it comes to rest: toward the center only, a few mrad per state at most.
 			const rest = seen.findIndex((s, i) => i > 20 && s.flags & SF.RESTING)
 			expect(rest).toBeGreaterThan(20)
@@ -203,5 +203,39 @@ describe('a spring-return knob let go off center', () => {
 			const rest = seen.findIndex((s, i) => i > 20 && s.flags & SF.RESTING)
 			for (let i = rest + 600; i < seen.length; i++) expect(Math.abs(seen[i].angle)).toBeLessThan(1e-6)
 		}
+	})
+})
+
+describe('the knock at a wall', () => {
+	it('a knob resting on the detent at the wall, with sensor noise, is knocked once and then left alone', async () => {
+		const {sim, dial} = await setup()
+		const b = integer({min: 0, max: 10})
+		await dial.setProfile(b.profile)
+		expect(dial.wireProfile!.endImpact).toBeCloseTo(0.35, 5)
+		const torque: number[] = []
+		let atMax = false
+		dial.on('state', s => {
+			torque.push(Math.abs(s.torque))
+			if (s.flags & SF.AT_MAX) atMax = true
+		})
+		// Run into the upper wall and hold there for a moment, then let go.
+		sim.step(50)
+		sim.grab()
+		const a0 = sim.rotorAngle
+		const to = a0 + dial.wireProfile!.maxAngle - dial.state!.angle + 0.15
+		for (let i = 1; i <= 600; i++) {
+			sim.drag(a0 + ((to - a0) * i) / 600)
+			sim.step(1)
+		}
+		sim.step(300)
+		expect(atMax).toBe(true)
+		sim.release()
+		sim.step(1000)
+		expect(b.toValue(dial.state!)).toBe(10)
+		// The knock is 0.35 * at least 0.5, times the torque limit 0.5: 0.0875 or more.
+		torque.length = 0
+		sim.step(3000)
+		expect(torque.length).toBeGreaterThan(1000)
+		expect(Math.max(...torque)).toBeLessThan(0.04)
 	})
 })

@@ -42,6 +42,14 @@ const globalFields = [
 	{id: Global.STRAIN_FF, label: 'Strain feedfwd', icon: 'mdi:scale-balance', min: -20000, max: 20000, step: 100, precision: 0, scale: 1, suffix: '', hint: 'Cancels motor torque leaking into the strain gauge (raw units per torque)'},
 	{id: Global.LED_BRIGHTNESS, label: 'LED brightness', icon: 'mdi:brightness-6', min: 0, max: 100, step: 1, precision: 0, scale: 100, suffix: '%', hint: undefined},
 ]
+// The rotor model: what the motor needs just to turn its own rotor and knob. In
+// percent of full torque (after the torque limit), like the torque readouts.
+const rotorFields = [
+	{id: Global.ROTOR_INERTIA, label: 'Inertia', icon: 'mdi:weight', min: 0, max: 2, step: 0.001, precision: 3, scale: 100, suffix: ' %·s²/rad', hint: 'Torque to speed the rotor and knob up by 1 rad/s per second. A heavier knob cap needs more.'},
+	{id: Global.ROTOR_DRAG, label: 'Drag', icon: 'mdi:hand-back-right-outline', min: 0, max: 30, step: 0.1, precision: 1, scale: 100, suffix: '%', hint: 'Torque that keeps the rotor just turning: its own friction. Free-wheel, turntable and the finger meter all cancel or subtract it.'},
+	{id: Global.ROTOR_DRAG_SPEED, label: 'Drag per speed', icon: 'mdi:speedometer', min: 0, max: 3, step: 0.01, precision: 2, scale: 100, suffix: ' %·s/rad', hint: 'How much that torque grows per rad/s of speed (mostly the motor acting as a generator)'},
+]
+const hasRotor = computed(() => (info.value?.globals.length ?? 0) > Global.ROTOR_DRAG_SPEED)
 const rates = [30, 60, 100, 200, 400]
 
 const firmware = computed(() => {
@@ -64,7 +72,23 @@ function onCalibrateMotor() {
 	armed.value = false
 	calibrate(Calibrate.MOTOR)
 }
-onBeforeUnmount(() => clearTimeout(armTimer))
+// Measuring the rotor spins the knob too: ask twice.
+const rotorArmed = ref(false)
+let rotorTimer = 0
+function onMeasureRotor() {
+	clearTimeout(rotorTimer)
+	if (!rotorArmed.value) {
+		rotorArmed.value = true
+		rotorTimer = window.setTimeout(() => (rotorArmed.value = false), 6000)
+		return
+	}
+	rotorArmed.value = false
+	calibrate(Calibrate.ROTOR_MEASURE)
+}
+onBeforeUnmount(() => {
+	clearTimeout(armTimer)
+	clearTimeout(rotorTimer)
+})
 </script>
 
 <template>
@@ -120,6 +144,48 @@ onBeforeUnmount(() => clearTimeout(armTimer))
 			</Parameter>
 		</ParameterGroup>
 
+		<ParameterGroup name="rotor" label="Rotor" icon="mdi:rotate-3d-variant">
+			<Parameter v-for="g in rotorFields" :key="g.id" :label="g.label" :icon="g.icon" :hint="g.hint">
+				<InputNumber
+					:data-global="g.id"
+					:model-value="shown(globals[g.id], g.scale, g.step)"
+					:min="g.min"
+					:max="g.max"
+					:step="g.step"
+					:precision="g.precision"
+					:suffix="g.suffix"
+					:bar="false"
+					:disabled="!hasRotor"
+					clamp-min
+					clamp-max
+					@update:model-value="setGlobal(g.id, $event, g.scale, g.step)"
+				/>
+			</Parameter>
+			<Parameter label="Measure" hint="For a knob with another motor or cap. The knob spins by itself for about 10 seconds: take your hand off. The result is stored on the knob.">
+				<InputGroup>
+					<InputButton
+						id="rotor-measure"
+						icon="mdi:rotate-right"
+						:label="rotorArmed ? 'Click again: the knob will spin' : 'Measure rotor'"
+						:subtle="!rotorArmed"
+						:blink="rotorArmed"
+						:disabled="!hasRotor"
+						@click="onMeasureRotor"
+					/>
+					<InputButton
+						id="rotor-store"
+						icon="mdi:content-save-outline"
+						label="Store"
+						subtle
+						:disabled="!hasRotor"
+						v-tooltip="'Keep the three values above on the knob, so they survive a power cycle'"
+						@click="calibrate(Calibrate.ROTOR_STORE)"
+					/>
+				</InputGroup>
+			</Parameter>
+			<li v-if="!hasRotor && info" class="wide note">This firmware has no rotor model (protocol 6 and later).</li>
+		</ParameterGroup>
+
 		<ParameterGroup name="leds" label="LEDs and haptics" icon="mdi:led-on">
 			<Parameter label="LED color" icon="mdi:palette-outline">
 				<InputGroup>
@@ -172,6 +238,13 @@ onBeforeUnmount(() => clearTimeout(armTimer))
 	gap: var(--tq-gap-related);
 	min-height: var(--tq-input-height);
 	color: var(--tq-color-text-mute);
+}
+.wide {
+	grid-column: 1 / -1;
+}
+.note {
+	color: var(--tq-color-text-mute);
+	line-height: 1.4;
 }
 .lamps span {
 	margin-right: var(--tq-gap-control);

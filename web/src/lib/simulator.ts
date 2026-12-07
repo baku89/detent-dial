@@ -2,7 +2,7 @@
 // binary protocol as the firmware so the library code path is identical.
 // Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 
-import {Engine} from './engine'
+import {defaultGlobals, Engine} from './engine'
 import {
 	FrameReader,
 	Global,
@@ -41,12 +41,17 @@ export interface RotorModel {
 	velocityNoise: number
 }
 
+const MAX_TORQUE = 0.035 // N m at ratio 1
+const G0 = defaultGlobals()
+
 export const defaultRotor: RotorModel = {
-	// Tuned so a flicked knob stops within about 0.15 s, like the real one.
-	inertia: 1.2e-5,
-	maxTorque: 0.035,
-	friction: 8e-4,
-	viscous: 1e-4,
+	// The rotor the firmware assumes by default (its rotor globals, measured on the
+	// real motor). The simulated device knows its own rotor: the engine's rotor
+	// globals are set from these, and setting those globals changes the rotor.
+	maxTorque: MAX_TORQUE,
+	inertia: G0[Global.ROTOR_INERTIA] * MAX_TORQUE, // 2.1e-5
+	friction: G0[Global.ROTOR_DRAG] * MAX_TORQUE, // 1.12e-3
+	viscous: G0[Global.ROTOR_DRAG_SPEED] * MAX_TORQUE, // 1.33e-4
 	handStiffness: 0.4,
 	handDamping: 0.004,
 	handMaxTorque: 0.12,
@@ -102,11 +107,13 @@ export class SimulatorTransport implements Transport {
 	private pressCount = 0
 
 	// Stream
+	private finger = 0
 	private streamHz = 0
 	private streamAcc = 0
 
 	constructor(options: SimulatorOptions = {}) {
 		this.rotor = {...defaultRotor, ...options.rotor}
+		this.knowRotor()
 		this.autoRun = options.autoRun ?? typeof requestAnimationFrame !== 'undefined'
 	}
 
@@ -143,6 +150,11 @@ export class SimulatorTransport implements Transport {
 		return this.angle
 	}
 
+	/** True rotor speed, rad/s (the device only sees it through its noisy sensor). */
+	get rotorSpeed(): number {
+		return this.omega
+	}
+
 	/** Take hold of the knob. The hand follows `target` (absolute rotor angle). */
 	grab(target = this.angle) {
 		this.grabbed = true
@@ -156,6 +168,14 @@ export class SimulatorTransport implements Transport {
 
 	release() {
 		this.grabbed = false
+	}
+
+	/**
+	 * A finger resting on the knob: a braking torque against whatever way it
+	 * turns, in output torque units (the same as State.hand; 0.05 is a light touch).
+	 */
+	setFinger(torque: number) {
+		this.finger = Math.max(0, torque)
 	}
 
 	get isGrabbed(): boolean {
@@ -219,15 +239,16 @@ export class SimulatorTransport implements Transport {
 				const hand = r.handStiffness * (this.target - this.angle) - r.handDamping * this.omega
 				t += Math.max(-r.handMaxTorque, Math.min(r.handMaxTorque, hand))
 			}
-			// Coulomb friction with sticking.
-			if (Math.abs(this.omega) < 1e-3 && Math.abs(t) <= r.friction) {
+			// Coulomb friction with sticking. A finger laid on the knob adds to it.
+			const friction = r.friction + this.finger * r.maxTorque
+			if (Math.abs(this.omega) < 1e-3 && Math.abs(t) <= friction) {
 				this.omega = 0
 			} else {
 				const fr = this.omega !== 0 ? Math.sign(this.omega) : Math.sign(t)
 				const before = this.omega
-				this.omega += ((t - fr * r.friction) / r.inertia) * h
+				this.omega += ((t - fr * friction) / r.inertia) * h
 				// Friction cannot reverse the motion within a substep.
-				if (before !== 0 && Math.sign(this.omega) !== Math.sign(before) && Math.abs(t) <= r.friction)
+				if (before !== 0 && Math.sign(this.omega) !== Math.sign(before) && Math.abs(t) <= friction)
 					this.omega = 0
 			}
 			this.angle += this.omega * h
@@ -281,8 +302,33 @@ export class SimulatorTransport implements Transport {
 				flags: e.flags | SF.CALIBRATED | SF.STRAIN_OK | (this.pressed ? SF.PRESSED : 0) | (e.resting ? SF.RESTING : 0),
 				pressCount: this.pressCount,
 				profileId: e.profile.profileId,
+				hand: e.hand,
 			})
 		)
+	}
+
+	private sendInfo() {
+		this.emit(
+			Msg.INFO,
+			encodeInfo({
+				protocolVersion: PROTOCOL_VERSION,
+				hardware: SIMULATOR_HARDWARE,
+				fwMajor: 0,
+				fwMinor: 1,
+				flags: SF.CALIBRATED | SF.STRAIN_OK,
+				numLeds: 8,
+				loopHz: LOOP_HZ,
+				globals: this.engine.globals,
+			})
+		)
+	}
+
+	/** The device's rotor globals, from the rotor as it is (what a measurement finds). */
+	private knowRotor() {
+		const r = this.rotor
+		this.engine.setGlobal(Global.ROTOR_INERTIA, r.inertia / r.maxTorque)
+		this.engine.setGlobal(Global.ROTOR_DRAG, r.friction / r.maxTorque)
+		this.engine.setGlobal(Global.ROTOR_DRAG_SPEED, r.viscous / r.maxTorque)
 	}
 
 	private log(msg: string) {
@@ -301,19 +347,7 @@ export class SimulatorTransport implements Transport {
 				break
 			}
 			case Msg.GET_INFO:
-				this.emit(
-					Msg.INFO,
-					encodeInfo({
-						protocolVersion: PROTOCOL_VERSION,
-						hardware: SIMULATOR_HARDWARE,
-						fwMajor: 0,
-						fwMinor: 1,
-						flags: SF.CALIBRATED | SF.STRAIN_OK,
-						numLeds: 8,
-						loopHz: LOOP_HZ,
-						globals: this.engine.globals,
-					})
-				)
+				this.sendInfo()
 				break
 			case Msg.SET_STREAM:
 				if (payload.length >= 2) this.streamHz = Math.min(MAX_STREAM_HZ, v.getUint16(0, true))
@@ -330,6 +364,20 @@ export class SimulatorTransport implements Transport {
 				break
 			}
 			case Msg.CALIBRATE:
+				if (payload[0] === 4) {
+					// "Measure" the rotor: the simulator knows it exactly.
+					this.knowRotor()
+					const g = (id: number) => this.engine.global(id)
+					this.log(
+						`Simulator: rotor measured: inertia ${g(Global.ROTOR_INERTIA).toFixed(5)}, drag ${g(Global.ROTOR_DRAG).toFixed(4)} + ${g(Global.ROTOR_DRAG_SPEED).toFixed(5)} per rad/s`
+					)
+					this.sendInfo()
+					break
+				}
+				if (payload[0] === 5) {
+					this.log('Simulator: rotor values stored (until the page reloads)')
+					break
+				}
 				this.log(
 					payload[0] === 3
 						? 'Simulator: motor diagnosis: nothing to measure'
@@ -341,6 +389,11 @@ export class SimulatorTransport implements Transport {
 			case Msg.SET_GLOBAL:
 				if (payload.length >= 6) {
 					this.engine.setGlobal(payload[1], v.getFloat32(2, true))
+					// Rotor globals describe the rotor: here they are the rotor.
+					const r = this.rotor
+					if (payload[1] === Global.ROTOR_INERTIA) r.inertia = Math.max(1e-7, this.engine.global(payload[1]) * r.maxTorque)
+					if (payload[1] === Global.ROTOR_DRAG) r.friction = this.engine.global(payload[1]) * r.maxTorque
+					if (payload[1] === Global.ROTOR_DRAG_SPEED) r.viscous = this.engine.global(payload[1]) * r.maxTorque
 					this.emit(Msg.ACK, new Uint8Array([payload[0], 0]))
 				}
 				break

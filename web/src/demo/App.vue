@@ -10,8 +10,6 @@ import {
 	InputGroup,
 	PaneExpandable,
 	PaneSplit,
-	PaneTab,
-	PaneTabs,
 	Parameter,
 	ParameterGrid,
 	Popover,
@@ -24,6 +22,7 @@ import {Calibrate} from '../lib'
 import ComposerPane from './ComposerPane.vue'
 import {presets} from './composer'
 import DevicePane from './DevicePane.vue'
+import GalleryPane from './GalleryPane.vue'
 import IncidentsPane from './IncidentsPane.vue'
 import LogPane from './LogPane.vue'
 import Stage from './Stage.vue'
@@ -62,6 +61,21 @@ const noticeIcon = computed(
 		]
 )
 const anchor = useTemplateRef<HTMLElement>('anchor')
+
+// Right panel: a row of text tabs. The Feel tab is split: feels above, their parameters below.
+const tabs = [
+	{id: 'feel', label: 'Feel', icon: 'mdi:tune-variant'},
+	{id: 'device', label: 'Device', icon: 'mdi:chip'},
+	{id: 'log', label: 'Log', icon: 'mdi:console-line'},
+	{id: 'incidents', label: 'Incidents', icon: 'mdi:flag-outline'},
+] as const
+const TAB_KEY = 'detent-dial.tab'
+const saved = localStorage.getItem(TAB_KEY)
+const tab = ref<string>(tabs.some(t => t.id === saved) ? saved! : 'feel')
+function showTab(id: string) {
+	tab.value = id
+	localStorage.setItem(TAB_KEY, id)
+}
 const helpOpen = ref(false)
 
 // App menu (click the title bar icon), command palette (Cmd/Ctrl+P) and keys.
@@ -198,12 +212,32 @@ onMounted(() => void useSimulator())
 			<PaneSplit class="split" name="main" :direction="wide ? 'horizontal' : 'vertical'" :size="wide ? 42 : 55" :scroll="[true, false]">
 				<template #first><Stage /></template>
 				<template #second>
-					<PaneTabs name="side" default-tab="feel">
-						<PaneTab id="feel" label="Feel" icon="mdi:tune-variant"><ComposerPane /></PaneTab>
-						<PaneTab id="device" label="Device" icon="mdi:chip"><DevicePane /></PaneTab>
-						<PaneTab id="log" label="Log" icon="mdi:console-line"><LogPane /></PaneTab>
-						<PaneTab id="incidents" label="Incidents" icon="mdi:flag-outline"><IncidentsPane /></PaneTab>
-					</PaneTabs>
+					<div class="side">
+						<div class="tabs" role="tablist">
+							<button
+								v-for="t in tabs"
+								:id="'tab-' + t.id"
+								:key="t.id"
+								class="tab"
+								:class="{active: tab === t.id}"
+								type="button"
+								role="tab"
+								:aria-selected="tab === t.id"
+								@click="showTab(t.id)"
+							>
+								<Icon class="icon" :icon="t.icon" />{{ t.label }}
+							</button>
+						</div>
+						<div v-show="tab === 'feel'" class="panel">
+							<PaneSplit name="feel" direction="vertical" :size="50">
+								<template #first><GalleryPane /></template>
+								<template #second><ComposerPane /></template>
+							</PaneSplit>
+						</div>
+						<div v-show="tab === 'device'" class="panel scroll"><DevicePane /></div>
+						<div v-show="tab === 'log'" class="panel scroll"><LogPane /></div>
+						<div v-show="tab === 'incidents'" class="panel scroll"><IncidentsPane /></div>
+					</div>
 				</template>
 			</PaneSplit>
 			<footer>
@@ -217,6 +251,55 @@ onMounted(() => void useSimulator())
 </template>
 
 <style scoped>
+.side {
+	display: flex;
+	flex-direction: column;
+	width: 100%;
+	height: 100%;
+}
+.tabs {
+	display: flex;
+	flex: none;
+	gap: var(--tq-gap-group);
+	padding: var(--tq-gap-related) var(--tq-gap-related) 0;
+	background: var(--tq-color-input);
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+.tab {
+	display: flex;
+	align-items: center;
+	gap: var(--tq-gap-related);
+	height: var(--tq-input-height);
+	padding: 0 0.9em;
+	border-radius: var(--tq-radius-input) var(--tq-radius-input) 0 0;
+	color: var(--tq-color-text-mute);
+	white-space: nowrap;
+	cursor: pointer;
+}
+.tab:hover {
+	color: var(--tq-color-text);
+	background: var(--tq-color-input-hover);
+}
+.tab:focus-visible {
+	box-shadow: inset 0 0 0 1px var(--tq-color-accent);
+}
+.tab.active {
+	color: var(--tq-color-text);
+	background: var(--tq-color-background);
+}
+.tab .icon {
+	width: var(--tq-icon-size);
+	height: var(--tq-icon-size);
+}
+.panel {
+	position: relative;
+	flex: 1;
+	min-height: 0;
+}
+.panel.scroll {
+	overflow-y: auto;
+}
 .layout {
 	position: absolute;
 	inset: 0;

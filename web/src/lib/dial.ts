@@ -279,7 +279,7 @@ export class DetentDial {
 		await this.send(frameSetLabel(kind, text))
 	}
 
-	/** what: Calibrate.MOTOR | STRAIN_TARE | STRAIN_PRESSED | MOTOR_DIAGNOSE */
+	/** what: Calibrate.MOTOR | STRAIN_TARE | STRAIN_PRESSED | MOTOR_DIAGNOSE | ROTOR_MEASURE | ROTOR_STORE */
 	async calibrate(what: number): Promise<void> {
 		await this.send(frameCalibrate(what))
 	}

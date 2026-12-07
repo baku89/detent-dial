@@ -32,13 +32,17 @@ class Engine {
     float update(float raw_angle, float velocity, float dt);
 
     float angle() const { return value_angle_; }
-    bool resting() const { return resting_; }  // the reported angle is being held still
+    bool resting() const { return resting_; }
+    // Estimated torque from the hand, signed like the motor torque (a finger braking a
+    // knob that turns in + reads negative). Output units, i.e. after torque_limit.
+    float hand() const { return hand_; }  // the reported angle is being held still
     float rawAngle() const { return theta_; }
     int32_t index() const { return index_; }
     uint8_t flags() const { return flags_; }
 
     // Landscape torque at a value angle, before strength limiting (for tests and plots).
     float tableTorque(float angle, float* slope = nullptr) const;
+    float rotorDrag(float w) const;
 
    private:
     Profile p_;
@@ -50,6 +54,8 @@ class Engine {
     bool resting_ = false;
     float rest_time_ = 0, rest_value_ = 0, rest_band_ = 0, rest_offset_ = 0;
     float rest_tv_ = 0, rest_target_ = 0, rest_ease_ = 0.06f;
+    bool wall_armed_ = true;
+    float hand_ = 0, last_out_ = 0;
     int32_t index_ = 0;
     uint8_t flags_ = 0;
     float max_table_slope_ = 0;

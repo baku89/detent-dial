@@ -136,15 +136,49 @@ describe('engine', () => {
 		expect(still - moving).toBeCloseTo(2 * 0.003 * 2, 4) // k * delay comp * (v - deadband)
 	})
 
-	it('plays an impact pulse proportional to the entry speed', () => {
-		const e = engine({bounded: true, minAngle: 0, maxAngle: 1, endStiffness: 0, endDamping: 0, endImpact: 0.1})
-		e.update(0.99, 3, DT)
-		// Above IMPACT_MIN_SPEED (1.5 rad/s): 0.1 * (3 - 1.5)
-		expect(e.update(1.001, 3, DT)).toBeCloseTo(-0.15, 2)
-		// A slow crossing (sensor noise at rest on the wall) plays nothing.
-		const slow = engine({bounded: true, minAngle: 0, maxAngle: 1, endStiffness: 0, endDamping: 0, endImpact: 0.1})
+	it('knocks on hitting a wall: there on a slow arrival, harder on a fast one, once per visit', () => {
+		const wall = {bounded: true, minAngle: 0, maxAngle: 1, endStiffness: 0, endDamping: 0, endImpact: 0.1}
+		// end_impact * (IMPACT_BASE 0.5 + IMPACT_PER_SPEED 0.12 * entry speed)
+		const slow = engine(wall)
 		slow.update(0.99, 1, DT)
-		expect(slow.update(1.001, 1, DT)).toBe(0)
+		const gentle = slow.update(1.001, 1, DT)
+		expect(gentle).toBeCloseTo(-0.1 * (0.5 + 0.12 * 1), 4)
+		const fast = engine(wall)
+		fast.update(0.99, 5, DT)
+		const hard = fast.update(1.001, 5, DT)
+		expect(hard).toBeCloseTo(-0.1 * (0.5 + 0.12 * 5), 4)
+		expect(Math.abs(hard)).toBeGreaterThan(Math.abs(gentle) * 1.5)
+		// It lasts IMPACT_MS (6 ms), one-sided: always pushing back out.
+		for (let i = 0; i < 4; i++) expect(fast.update(1.001, 0, DT)).toBeCloseTo(hard, 4)
+		for (let i = 0; i < 4; i++) fast.update(1.001, 0, DT)
+		expect(fast.update(1.001, 0, DT)).toBe(0)
+		// Below IMPACT_MIN_SPEED (0.4 rad/s): nothing. The lower wall pushes the other way.
+		const creep = engine(wall)
+		creep.update(0.99, 0.3, DT)
+		expect(creep.update(1.001, 0.3, DT)).toBe(0)
+		const low = engine(wall, 0.5)
+		low.update(0.51, -2, DT)
+		expect(low.update(0.499, -2, DT)).toBeCloseTo(0.1 * (0.5 + 0.12 * 2), 4)
+	})
+
+	it('a knob sitting on the edge with noise is not knocked again until it has come back inside', () => {
+		const e = engine({bounded: true, minAngle: 0, maxAngle: 1, endStiffness: 0, endDamping: 0, endImpact: 0.1})
+		e.update(0.99, 2, DT)
+		expect(e.update(1.001, 2, DT)).toBeLessThan(0)
+		for (let i = 0; i < 20; i++) e.update(1.001, 0, DT)
+		// 3 s of jitter across the edge, with velocity noise above the knock threshold.
+		let pulses = 0
+		for (let i = 0; i < 3000; i++) {
+			const out = i % 2 === 0
+			if (e.update(out ? 1.003 : 0.997, out ? 0.8 : -0.8, DT) !== 0) pulses++
+		}
+		expect(pulses).toBe(0)
+		// Less than IMPACT_REARM (0.03 rad) back inside: still not armed.
+		e.update(0.98, -1, DT)
+		expect(e.update(1.001, 2, DT)).toBe(0)
+		// Properly back inside, then in again: a new knock.
+		e.update(0.9, -1, DT)
+		expect(e.update(1.001, 2, DT)).toBeLessThan(0)
 	})
 
 	it('clutch slips the wall past the limit', () => {
@@ -278,23 +312,45 @@ describe('engine', () => {
 		expect(slow.flywheelSpeed).toBe(0)
 		// A flick above it: the wheel takes the hand's speed without any torque.
 		const e = engine(fly)
-		expect(run(e, 12, 200)).toBe(0)
-		expect(e.flywheelSpeed).toBeCloseTo(12, 0)
-		// Released (the knob slows a little): the wheel pulls it along, coupling * slip.
+		// (once it spins it only follows a knob that is more than FLY_RELATCH 1.2 rad/s
+		// faster; a knob ahead of the wheel is never braked, and hardly pushed)
+		const flick = run(e, 12, 200)
+		expect(flick).toBeGreaterThanOrEqual(0)
+		expect(flick).toBeLessThan(0.01)
+		expect(e.flywheelSpeed).toBeGreaterThan(12 - 1.2 - 0.6)
+		expect(e.flywheelSpeed).toBeLessThanOrEqual(12)
+		// Released (the knob slows a little): the motor cancels 90% of the rotor drag
+		// (0.032 + 0.0038 per rad/s, plus what it has learned, at most 0.02) and
+		// pulls a little, never more than FLY_PULL 0.03.
 		const t = run(e, 10, 60)
-		expect(t).toBeGreaterThan(0.02)
-		expect(t).toBeCloseTo(0.05 * (e.flywheelSpeed - 10), 2)
+		const wheel = e.flywheelSpeed
+		expect(wheel).toBeGreaterThan(11)
+		expect(t).toBeGreaterThan(0.9 * (0.032 + 0.0038 * wheel) + 0.03 - 1e-6)
+		expect(t).toBeLessThan(0.9 * (0.032 + 0.0038 * wheel) + 0.03 + 0.02)
 		// It runs down by itself (decay plus the coast friction).
 		const before = e.flywheelSpeed
 		run(e, 10, 500)
 		expect(e.flywheelSpeed).toBeLessThan(before)
-		// Held back (more than 3 rad/s + 30% behind for 30 ms): it lets go.
+		// Held back: the wheel has no weight, it slows with the knob (never more than
+		// 0.3 rad/s + 20% ahead of it) and is gone once the knob stands still. On the
+		// way the torque stays within friction feed-forward + pull: nothing to fight.
 		const held = engine(fly)
 		run(held, 12, 200)
-		run(held, 0, 20)
-		expect(held.flywheelSpeed).toBeGreaterThan(0)
-		expect(run(held, 0, 40)).toBe(0)
+		for (let i = 0; i < 150; i++) {
+			const t = held.update(0, 0, DT)
+			const w = held.flywheelSpeed
+			expect(t).toBeGreaterThanOrEqual(0)
+			expect(t).toBeLessThanOrEqual(0.9 * (0.032 + 0.0038 * w) + 0.03 + 0.02 + 1e-9)
+		}
 		expect(held.flywheelSpeed).toBe(0)
+		expect(held.update(0, 0, DT)).toBe(0)
+		// A knob that is only slowed keeps a slower wheel: at most speed + reach
+		// (5 + 0.3 + 20% of the wheel), from where it runs down as usual.
+		const slowed = engine(fly)
+		run(slowed, 12, 200)
+		run(slowed, 5, 60)
+		expect(slowed.flywheelSpeed).toBeLessThanOrEqual((5 + 0.3) / (1 - 0.2) + 1e-6)
+		expect(slowed.flywheelSpeed).toBeGreaterThan(6)
 		// Clicks: faded away at speed, but 40% is kept while the wheel spins.
 		const peakOver = (e: Engine, turns: number) => {
 			let peak = 0
@@ -307,7 +363,10 @@ describe('engine', () => {
 		}
 		const ticks = {period: 0.2, clickAmp: 0.25, clickMs: 3, fadeSpeed: 2}
 		expect(peakOver(engine(ticks), 400)).toBe(0)
-		expect(peakOver(engine({...ticks, ...fly}), 400)).toBeCloseTo(0.1, 2)
+		// (on top of the wheel's own torque, which is there without clicks too)
+		const kept = peakOver(engine({...ticks, ...fly}), 400) - peakOver(engine({period: 0.2, ...fly}), 400)
+		expect(kept).toBeGreaterThan(0.07)
+		expect(kept).toBeLessThan(0.11)
 		// A wall stops the wheel dead.
 		const w = engine({...fly, bounded: true, minAngle: 0, maxAngle: 1, endStiffness: 0, endDamping: 0, endImpact: 0, initialAngle: 0.5})
 		run(w, 12, 200, 0.5)
@@ -329,25 +388,26 @@ describe('engine', () => {
 		// Held still: gain 0.05 per rad/s of slip at first...
 		expect(run(e, 0, 1)).toBeCloseTo(0.05 * 3.5, 2)
 		// ...then the integral winds up to the clutch limit and no further.
-		// (the limit is the clutch torque plus 0.07 for the motor's own friction)
-		expect(run(e, 0, 1000)).toBeCloseTo(0.27, 5)
+		// (the limit is the clutch torque plus 1.3 times the rotor's own drag at that speed)
+		const allow = 1.3 * (0.032 + 0.0038 * 3.5) // 0.059
+		expect(run(e, 0, 1000)).toBeCloseTo(0.2 + allow, 5)
 		// At the set speed a fresh drive asks for (almost) nothing.
 		expect(Math.abs(run(engine({driveSpeed: 3.5, driveTorque: 0.2}), 3.5))).toBeLessThan(0.02)
 		// Against friction the integral makes up the difference: a knob that needs
 		// 0.06 to keep turning is still driven with it when 0.2 rad/s slow.
 		const worn = engine({driveSpeed: 3.5, driveTorque: 0.2})
-		expect(run(worn, 3.3, 8000)).toBeCloseTo(0.27, 2)
+		expect(run(worn, 3.3, 8000)).toBeCloseTo(0.2 + allow, 2)
 		// Scratched backwards hard: never more than the clutch limit.
-		expect(run(e, -20)).toBeCloseTo(0.27, 3)
+		expect(run(e, -20)).toBeCloseTo(0.2 + allow, 3)
 		// The coupling sets the gain, and the limit is capped at 0.4.
-		expect(run(engine({driveSpeed: 3.5, driveTorque: 0.9, flyCoupling: 0.5}), -20)).toBeCloseTo(0.47, 3)
-		expect(run(engine({driveSpeed: -3.5, driveTorque: 0.2, flyCoupling: 0.1}), 0, 1000)).toBeCloseTo(-0.27, 3)
+		expect(run(engine({driveSpeed: 3.5, driveTorque: 0.9, flyCoupling: 0.5}), -20)).toBeCloseTo(0.4 + allow, 3)
+		expect(run(engine({driveSpeed: -3.5, driveTorque: 0.2, flyCoupling: 0.1}), 0, 1000)).toBeCloseTo(-(0.2 + allow), 3)
 		// Press: nothing below 0.4, then the limit shrinks to zero at full press and damping is added.
 		const f = engine({driveSpeed: 3.5, driveTorque: 0.2})
 		f.setPress(0.3)
 		expect(run(f, 0, 1)).toBeCloseTo(0.175, 2)
 		e.setPress(0.7)
-		expect(run(e, -20)).toBeCloseTo(0.27 * 0.5 + 0.08 * 0.5 * 20, 3)
+		expect(run(e, -20)).toBeCloseTo((0.2 + allow) * 0.5 + 0.08 * 0.5 * 20, 3)
 		e.setPress(1)
 		expect(run(e, 0)).toBeCloseTo(0, 3)
 		expect(run(e, 5)).toBeCloseTo(-0.08 * 5, 3)
@@ -388,7 +448,7 @@ describe('engine', () => {
 		d.setProfile(toWire(makeProfile({driveSpeed: 40, driveTorque: 0.4, flyCoupling: 1, initialAngle: 0})), 0)
 		let t = 0
 		for (let i = 0; i < 100; i++) t = d.update(0, 20, DT)
-		expect(t).toBeCloseTo(0.47 * 0.5, 3)
+		expect(t).toBeCloseTo((0.4 + (1.3 * (0.032 + 0.0038 * 40)) / 0.5) * 0.5, 3)
 	})
 
 	it('speed fade: detents and clicks fade out as the knob spins faster', () => {

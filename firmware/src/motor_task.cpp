@@ -3,6 +3,8 @@
 // calibrate() is upstream code. Modifications Copyright 2026 Baku Hashimoto, GPL-3.0-or-later.
 #include "motor_task.h"
 
+#include "rotor_store.h"
+
 #include "upstream/motors/motor_config.h"
 #include "upstream/mt6701_sensor.h"
 #include "upstream/util.h"
@@ -43,6 +45,19 @@ void MotorTask::run() {
     calibrated_ = c.motor.calibrated;
     motor.pole_pairs = c.motor.calibrated ? c.motor.pole_pairs : 7;
     motor.initFOC(c.motor.zero_electrical_offset, c.motor.direction_cw ? Direction::CW : Direction::CCW);
+    {
+        RotorModel rm;
+        if (loadRotor(rm, nullptr)) {
+            engine_.setGlobal(dd::G_ROTOR_INERTIA, rm.inertia);
+            engine_.setGlobal(dd::G_ROTOR_DRAG, rm.drag);
+            engine_.setGlobal(dd::G_ROTOR_DRAG_SPEED, rm.drag_speed);
+            snprintf(buf_, sizeof(buf_), "Rotor: inertia %.5f, drag %.4f + %.5f per rad/s (stored)", rm.inertia, rm.drag, rm.drag_speed);
+        } else {
+            snprintf(buf_, sizeof(buf_), "Rotor: no stored measurement, using defaults");
+        }
+        log(buf_);
+        publishRotor();
+    }
     if (calibrated_) {
         snprintf(buf_, sizeof(buf_), "Motor calibration: pole pairs %d, offset %.2f, %s", (int)motor.pole_pairs,
                  c.motor.zero_electrical_offset, c.motor.direction_cw ? "CW" : "CCW");
@@ -102,6 +117,16 @@ void MotorTask::run() {
                     break;
                 case CommandType::GLOBAL:
                     engine_.setGlobal(command.id, command.a);
+                    publishRotor();
+                    break;
+                case CommandType::ROTOR:
+                    if (calibrated_) measureRotor();
+                    else log("Rotor: calibrate the motor first");
+                    last_micros = micros();
+                    break;
+                case CommandType::ROTOR_SAVE:
+                    storeRotor();
+                    last_micros = micros();
                     break;
                 case CommandType::DIAGNOSE:
                     diagnose();
@@ -165,6 +190,7 @@ void MotorTask::run() {
                 engine_.profile().h.period,
                 engine_.profile().h.min_angle,
                 engine_.profile().h.max_angle,
+                engine_.hand(),
             };
             xQueueOverwrite(snapshot_queue_, &s);
             last_publish = ms;
@@ -235,6 +261,116 @@ void MotorTask::diagnose() {
     motor.pole_pairs = saved_pp;
     motor.zero_electric_angle = saved_zero;
     motor.sensor_direction = saved_dir;
+}
+
+void MotorTask::runRotorCalibration() {
+    Command command = {CommandType::ROTOR, 0, 0, 0, nullptr};
+    xQueueSend(queue_, &command, pdMS_TO_TICKS(50));
+}
+
+void MotorTask::saveRotorGlobals() {
+    Command command = {CommandType::ROTOR_SAVE, 0, 0, 0, nullptr};
+    xQueueSend(queue_, &command, pdMS_TO_TICKS(50));
+}
+
+void MotorTask::publishRotor() {
+    rotor_pub_[0] = engine_.global(dd::G_ROTOR_INERTIA);
+    rotor_pub_[1] = engine_.global(dd::G_ROTOR_DRAG);
+    rotor_pub_[2] = engine_.global(dd::G_ROTOR_DRAG_SPEED);
+}
+
+void MotorTask::storeRotor() {
+    publishRotor();
+    bool ok = saveRotor(engine_.global(dd::G_ROTOR_INERTIA), engine_.global(dd::G_ROTOR_DRAG), engine_.global(dd::G_ROTOR_DRAG_SPEED), nullptr);
+    snprintf(buf_, sizeof(buf_), "Rotor: inertia %.5f, drag %.4f + %.5f per rad/s %s", engine_.global(dd::G_ROTOR_INERTIA),
+             engine_.global(dd::G_ROTOR_DRAG), engine_.global(dd::G_ROTOR_DRAG_SPEED), ok ? "stored" : "NOT stored");
+    log(buf_);
+}
+
+// Holds a speed with a small PI loop for `secs` and returns the mean torque (output
+// units) over the second half. False if the speed was not reached (a hand on the knob).
+bool MotorTask::spinAt(float target, float secs, float& mean_torque) {
+    float integ = 0, sum = 0, vsum = 0;
+    int n = 0;
+    uint32_t start = micros(), last = start;
+    while (true) {
+        motor.loopFOC();
+        uint32_t now = micros();
+        float dt = (now - last) * 1e-6f;
+        last = now;
+        float t = (now - start) * 1e-6f;
+        if (t > secs) break;
+        float err = target - motor.shaft_velocity;
+        integ = constrain(integ + 0.4f * err * dt, -0.3f, 0.3f);
+        float tq = constrain(0.03f * err + integ, -0.3f, 0.3f);
+        motor.move(tq * FOC_VOLTAGE_LIMIT);
+        if (t > secs * 0.5f) { sum += tq; vsum += motor.shaft_velocity; n++; }
+        delayMicroseconds(250);
+    }
+    if (n == 0) return false;
+    mean_torque = sum / n;
+    return fabsf(vsum / n - target) < 0.15f * fabsf(target);
+}
+
+// Measures the rotor: the torque needed to hold two speeds in both directions gives the
+// drag and how it grows with speed; the time to coast down from the faster speed, against
+// that drag, gives the inertia. Everything is in output torque units.
+void MotorTask::measureRotor() {
+    log("Rotor: measuring, the knob spins by itself. Do not touch it");
+    static const float V1 = 4, V2 = 12;
+    float d1 = 0, d2 = 0, inertia_sum = 0;
+    int inertia_n = 0;
+    bool ok = true;
+    for (int dir = 1; dir >= -1 && ok; dir -= 2) {
+        float t1 = 0, t2 = 0;
+        ok = spinAt(dir * V1, 1.6f, t1) && spinAt(dir * V2, 1.6f, t2);
+        if (!ok) break;
+        d1 += fabsf(t1) * 0.5f;
+        d2 += fabsf(t2) * 0.5f;
+        // Coast down with the motor off: from 0.75 V2 to 0.4 V2.
+        float v_hi = 0.75f * V2, v_lo = 0.4f * V2;
+        float t_hi = -1, t_lo = -1;
+        uint32_t start = micros();
+        while (micros() - start < 3000000) {
+            motor.loopFOC();
+            motor.move(0);
+            float v = fabsf(motor.shaft_velocity);
+            float t = (micros() - start) * 1e-6f;
+            if (t_hi < 0 && v < v_hi) t_hi = t;
+            if (t_hi >= 0 && v < v_lo) { t_lo = t; break; }
+            delayMicroseconds(250);
+        }
+        if (t_lo > t_hi && t_hi >= 0) {
+            // Filled in below once the drag is known: keep the time only.
+            inertia_sum += t_lo - t_hi;
+            inertia_n++;
+        }
+        for (int i = 0; i < 1200; i++) { motor.loopFOC(); motor.move(0); delayMicroseconds(250); }
+    }
+    motor.move(0);
+    if (!ok || inertia_n == 0) {
+        log("Rotor: FAILED, the knob did not reach the speed (is something touching it?). Nothing changed");
+        return;
+    }
+    float slope = (d2 - d1) / (V2 - V1);
+    if (slope < 0) slope = 0;
+    float drag = d1 - slope * V1;
+    if (drag < 0) drag = 0;
+    // J dv/dt = -(drag + slope v)  =>  time from v_hi to v_lo = J/slope * ln((drag + slope v_hi) / (drag + slope v_lo))
+    float t_coast = inertia_sum / inertia_n;
+    float v_hi = 0.75f * V2, v_lo = 0.4f * V2;
+    float inertia = slope > 1e-5f ? t_coast * slope / logf((drag + slope * v_hi) / (drag + slope * v_lo))
+                                  : t_coast * drag / (v_hi - v_lo);
+    snprintf(buf_, sizeof(buf_), "Rotor: hold %.0f rad/s %.4f, %.0f rad/s %.4f, coast %.3f s", V1, d1, V2, d2, t_coast);
+    log(buf_);
+    if (!(inertia > 1e-5f && inertia < 0.02f) || !(d1 > 0.002f && d1 < 0.3f)) {
+        log("Rotor: FAILED, the result is out of range. Nothing changed");
+        return;
+    }
+    engine_.setGlobal(dd::G_ROTOR_INERTIA, inertia);
+    engine_.setGlobal(dd::G_ROTOR_DRAG, drag);
+    engine_.setGlobal(dd::G_ROTOR_DRAG_SPEED, slope);
+    storeRotor();
 }
 
 void MotorTask::runCalibration() {

@@ -1,8 +1,9 @@
 import {describe, expect, it} from 'vitest'
 import {build, fromPreset, presets} from '../src/demo/composer'
 import {DetentDial} from '../src/lib/dial'
-import {makeProfile} from '../src/lib/profile'
-import {SF} from '../src/lib/protocol'
+import {Engine} from '../src/lib/engine'
+import {makeProfile, toWire} from '../src/lib/profile'
+import {brakingForce, Global, SF} from '../src/lib/protocol'
 import {SimulatorTransport} from '../src/lib/simulator'
 
 // Every demo preset must be accepted by the engine and come to rest after
@@ -19,7 +20,8 @@ describe('driven presets', () => {
 			await dial.connect(sim)
 			await dial.setProfile(build(fromPreset(p), true, true).binding.profile)
 			const target = p.feel!.driveSpeed!
-			const limit = (Math.min(p.feel!.driveTorque!, 0.4) + 0.07) * 0.5 // clutch + friction allowance, after the torque limit
+			// Clutch torque after the torque limit 0.5, plus 1.3 times the rotor drag at that speed.
+			const limit = Math.min(p.feel!.driveTorque!, 0.4) * 0.5 + 1.3 * (0.032 + 0.0038 * Math.abs(target))
 			let guard = false
 			const seen: number[] = []
 			const torque: number[] = []
@@ -139,7 +141,7 @@ describe('continuous presets', () => {
 	const list = presets.filter(p => p.category === 'continuous')
 	it('are first in the gallery', () => {
 		expect(list.length).toBeGreaterThanOrEqual(4)
-		expect(presets[0].name).toBe('Continuous value')
+		expect(presets[0].name).toBe('Value')
 		expect(presets.slice(0, list.length).every(p => p.category === 'continuous')).toBe(true)
 	})
 	for (const p of list) {
@@ -187,13 +189,201 @@ describe('continuous presets', () => {
 	}
 	it('Continuous angle wraps to 0..360 and the unbounded number keeps counting', async () => {
 		const state = (angle: number) => ({angle, index: 0, velocity: 0, torque: 0, flags: 0}) as any
-		const wrapped = build(fromPreset(presets.find(p => p.name === 'Continuous angle')!), true, true)
+		const wrapped = build(fromPreset(presets.find(p => p.name === 'Angle')!), true, true)
 		expect(wrapped.format(state(Math.PI / 2))).toBe('90.0°')
 		expect(wrapped.format(state(-Math.PI / 2))).toBe('270.0°')
 		expect(wrapped.format(state(5 * Math.PI))).toBe('180.0°')
 		expect(wrapped.format(state(2 * Math.PI - 1e-5))).toBe('0.0°')
-		const free = build(fromPreset(presets.find(p => p.name === 'Continuous, unbounded')!), true, true)
+		const free = build(fromPreset(presets.find(p => p.name === 'Endless')!), true, true)
 		expect(free.format(state(5 * Math.PI))).toBe('2.500')
 		expect(free.format(state(-3 * Math.PI))).toBe('-1.500')
 	})
+})
+
+// The free-wheel has no weight: a finger stops it like a light wheel on a good
+// bearing, and the motor never fights back.
+describe('a finger on a spinning free-wheel', () => {
+	for (const name of ['Inertial', 'Smart scroll', 'Ice']) {
+		it(`${name}: a braking torque of 0.05 stops it within a second, without a fight`, async () => {
+			const p = presets.find(p => p.name === name)!
+			const sim = new SimulatorTransport({autoRun: false})
+			const dial = new DetentDial({streamHz: 400})
+			await dial.connect(sim)
+			await dial.setProfile(build(fromPreset(p), true, true).binding.profile)
+			sim.grab()
+			const s0 = sim.rotorAngle
+			for (let i = 0; i <= 150; i++) {
+				sim.drag(s0 + (1.8 * i) / 150)
+				sim.step(1)
+			}
+			sim.release()
+			sim.step(1000)
+			// Coasting by itself: still fast after a second.
+			expect(sim.engine.flywheelSpeed).toBeGreaterThan(6)
+			expect(dial.state!.velocity).toBeGreaterThan(6)
+			let over = 0
+			let stoppedAt = -1
+			let t = 0
+			dial.on('state', s => {
+				// 90% of the rotor drag, all it can have learned (0.02) and FLY_PULL
+				// (0.03), those two after the torque limit 0.5. Clicks and detents of
+				// the ticking feels come on top.
+				const w = Math.abs(sim.engine.flywheelSpeed)
+				const bound = 0.9 * (0.032 + 0.0038 * w) + (0.02 + 0.03) * 0.5
+				const extra = (p.feel?.clickAmp ?? 0) * 0.5 + (p.feel?.strength ?? 0) * 0.5
+				if (s.torque > bound + extra + 1e-6) over++
+			})
+			sim.setFinger(0.05)
+			for (; t < 3000; t += 5) {
+				const a = sim.rotorAngle
+				sim.step(5)
+				if (stoppedAt < 0 && Math.abs(sim.rotorAngle - a) < 1e-5) stoppedAt = t
+			}
+			expect(over).toBe(0)
+			expect(stoppedAt).toBeGreaterThan(0)
+			expect(stoppedAt).toBeLessThan(1000)
+			expect(sim.engine.flywheelSpeed).toBe(0)
+			// And it stays stopped when the finger lifts.
+			sim.setFinger(0)
+			const a = sim.rotorAngle
+			sim.step(1000)
+			expect(Math.abs(sim.rotorAngle - a)).toBeLessThan(0.01)
+		})
+	}
+})
+
+describe('a free-wheel whose rotor drag is over-estimated', () => {
+	for (const name of ['Inertial', 'Ice', 'Smart scroll']) {
+		it(`${name}: with the drag globals 30% too high it never speeds up by itself`, async () => {
+			const p = presets.find(p => p.name === name)!
+			const sim = new SimulatorTransport({autoRun: false})
+			const dial = new DetentDial({streamHz: 400})
+			await dial.connect(sim)
+			// Straight into the engine: over the wire the simulator would take them as its rotor.
+			sim.engine.setGlobal(Global.ROTOR_DRAG, 0.032 * 1.3)
+			sim.engine.setGlobal(Global.ROTOR_DRAG_SPEED, 0.0038 * 1.3)
+			await dial.setProfile(build(fromPreset(p), true, true).binding.profile)
+			sim.grab()
+			const s0 = sim.rotorAngle
+			for (let i = 0; i <= 150; i++) {
+				sim.drag(s0 + (1.8 * i) / 150)
+				sim.step(1)
+			}
+			sim.release()
+			sim.step(100)
+			const wheel0 = Math.abs(sim.engine.flywheelSpeed)
+			expect(wheel0).toBeGreaterThan(8)
+			let wheelMax = 0
+			let knobMax = 0
+			for (let t = 0; t < 10000; t += 5) {
+				sim.step(5)
+				wheelMax = Math.max(wheelMax, Math.abs(sim.engine.flywheelSpeed))
+				knobMax = Math.max(knobMax, Math.abs(sim.rotorSpeed))
+			}
+			expect(wheelMax).toBeLessThanOrEqual(wheel0)
+			// The knob itself may run a little ahead of the wheel, never away from it.
+			expect(knobMax).toBeLessThan(wheel0 + 1.2)
+		})
+	}
+})
+
+// State.hand: the estimated torque of the hand, in output units.
+describe('the hand estimate', () => {
+	async function turntable(name = 'Turntable 33') {
+		const p = presets.find(p => p.name === name)!
+		const sim = new SimulatorTransport({autoRun: false})
+		const dial = new DetentDial({streamHz: 400})
+		await dial.connect(sim)
+		await dial.setProfile(build(fromPreset(p), true, true).binding.profile)
+		sim.step(3000)
+		const hand: number[] = []
+		const brake: number[] = []
+		dial.on('state', s => {
+			hand.push(s.hand)
+			brake.push(brakingForce(s, 0.1, p.feel!.driveSpeed!))
+		})
+		return {sim, dial, hand, brake}
+	}
+	const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length
+	const rms = (a: number[]) => Math.sqrt(mean(a.map(v => v * v)))
+
+	for (const name of ['Turntable 33', 'Turntable 45']) {
+		it(`${name} with no hand on it reads zero`, async () => {
+			const {sim, hand, brake} = await turntable(name)
+			sim.step(3000)
+			expect(Math.abs(mean(hand))).toBeLessThan(0.003)
+			expect(rms(hand)).toBeLessThan(0.012)
+			expect(mean(brake)).toBeLessThan(0.05)
+		})
+	}
+	it('a finger braking the platter reads as that torque, and more for more', async () => {
+		const {sim, hand, brake} = await turntable()
+		const read = (finger: number) => {
+			sim.setFinger(finger)
+			sim.step(1500)
+			hand.length = brake.length = 0
+			sim.step(1500)
+			return {hand: mean(hand), brake: mean(brake)}
+		}
+		const light = read(0.03)
+		const firm = read(0.08)
+		// The platter turns in +: the finger pushes in -.
+		expect(light.hand).toBeCloseTo(-0.03, 2)
+		expect(firm.hand).toBeCloseTo(-0.08, 2)
+		expect(light.brake).toBeCloseTo(0.3, 1)
+		expect(firm.brake).toBeCloseTo(0.8, 1)
+		const off = read(0)
+		expect(Math.abs(off.hand)).toBeLessThan(0.003)
+	})
+	it('holding the platter still by hand reads the whole clutch torque', async () => {
+		const {sim, dial, hand, brake} = await turntable()
+		sim.grab()
+		sim.step(1500)
+		hand.length = brake.length = 0
+		sim.step(1000)
+		// The drive pushes with its clutch limit; friction may hide up to 0.032 of it.
+		const out = dial.state!.torque
+		expect(out).toBeGreaterThan(0.1)
+		expect(mean(hand)).toBeLessThan(-(out - 0.032) + 0.01)
+		expect(mean(hand)).toBeGreaterThan(-out - 0.01)
+		expect(mean(brake)).toBe(1)
+	})
+})
+
+// The speed fade applies after the stiffness cap: a steep shape that the cap
+// already cut down must still fade at its fade speed.
+describe('speed fade on a steep shape', () => {
+	const landscapePeak = (name: string, speed: number) => {
+		const p = presets.find(p => p.name === name)!
+		// The same feel with only its landscape left: no clicks, wheel or drag.
+		const c = fromPreset(p)
+		Object.assign(c.feel, {clickAmp: 0, flyEngage: 0, viscous: 0, coulomb: 0})
+		const e = new Engine() // device defaults: torque limit 0.5, max stiffness 8
+		e.setGlobal(Global.IDLE_CORRECTION, 0)
+		e.setGlobal(Global.DELAY_COMP, 0) // no automatic damping: the landscape alone
+		expect(e.setProfile(toWire(build(c, true, true).binding.profile), 0)).toBe(true)
+		let peak = 0
+		let a = 0
+		const dt = 0.00025
+		for (let i = 0; i < 8000; i++) {
+			const t = Math.abs(e.update((a += speed * dt), speed, dt))
+			if (i > 2000) peak = Math.max(peak, t)
+		}
+		return peak
+	}
+	it('Smart scroll (ratchet, 40 per turn) at 12 rad/s has under 20% of its landscape torque at 0.5 rad/s', () => {
+		const slow = landscapePeak('Smart scroll', 0.5)
+		const fast = landscapePeak('Smart scroll', 12)
+		expect(slow).toBeGreaterThan(0.01)
+		expect(fast / slow).toBeLessThan(0.2)
+		// fade = 1 / (1 + (v / 5)^2): 0.99 and 0.148
+		expect(fast / slow).toBeCloseTo(0.148 / 0.99, 1)
+	})
+	for (const p of presets.filter(p => (p.feel?.fadeSpeed ?? 0) > 0 && (p.feel?.strength ?? 0.5) > 0 && p.type === 'endless')) {
+		it(`${p.name} fades by its fade speed`, () => {
+			const f = p.feel!.fadeSpeed!
+			const ratio = landscapePeak(p.name, 12) / landscapePeak(p.name, 0.3)
+			expect(ratio).toBeCloseTo((1 + (0.3 / f) ** 2) / (1 + (12 / f) ** 2), 1)
+		})
+	}
 })

@@ -206,7 +206,8 @@ export function drawDial(canvas: HTMLCanvasElement, v: DialView) {
  * walls).
  */
 /** A record that turns with the knob, for the turntable feels. */
-export function drawRecord(canvas: HTMLCanvasElement, s: State | null) {
+/** `finger`: braking force of a finger on the record, 0..1, shown as a meter beside it. */
+export function drawRecord(canvas: HTMLCanvasElement, s: State | null, finger = 0) {
 	const {ctx, w, h} = fit(canvas, 0.42)
 	ctx.clearRect(0, 0, w, h)
 	const cx = w / 2
@@ -257,6 +258,24 @@ export function drawRecord(canvas: HTMLCanvasElement, s: State | null) {
 		ctx.textBaseline = 'alphabetic'
 		ctx.fillText(`${((s.velocity * 60) / (2 * Math.PI)).toFixed(1)} rpm`, 6, h - 6)
 	}
+	// Finger meter: how hard a finger brakes the record.
+	const bw = 10
+	const bx = Math.round(w - 16 - bw) + 0.5
+	const top = 22.5
+	const bh = h - 30 - top
+	const f = Math.min(1, Math.max(0, finger))
+	ctx.fillStyle = C.fg
+	ctx.fillRect(bx, top + bh * (1 - f), bw, bh * f)
+	ctx.strokeStyle = C.dim
+	ctx.lineWidth = 1
+	ctx.strokeRect(bx, top, bw, bh)
+	ctx.fillStyle = C.dim
+	ctx.font = LABEL_FONT
+	ctx.textBaseline = 'alphabetic'
+	ctx.textAlign = 'right'
+	ctx.fillText('finger', w - 6, 14)
+	ctx.fillText(`${Math.round(f * 100)}%`, w - 6, h - 6)
+	ctx.textAlign = 'left'
 }
 
 const ROW = 30
@@ -426,9 +445,12 @@ export function drawLandscape(canvas: HTMLCanvasElement, plot: Engine, wire: Wir
 
 export class Trace {
 	private buf = new Float32Array(600)
+	private hand = new Float32Array(600)
 	private head = 0
-	push(v: number) {
-		this.buf[this.head] = v
+	/** torque: the motor command. hand: the estimated torque of the hand (State.hand). */
+	push(torque: number, hand = 0) {
+		this.buf[this.head] = torque
+		this.hand[this.head] = hand
 		this.head = (this.head + 1) % this.buf.length
 	}
 	/** Fixed scale: -100%..+100% of the motor's torque, with the torque limit marked. */
@@ -449,18 +471,46 @@ export class Trace {
 			ctx.fillStyle = C.dim
 			ctx.fillText(`limit ${Math.round(limit * 100)}%`, 4, Y(limit) - 3)
 		}
+		const n = this.buf.length
+		const plot = (buf: Float32Array) => {
+			ctx.beginPath()
+			for (let i = 0; i < n; i++) {
+				const x = (i / (n - 1)) * w
+				const y = Y(buf[(this.head + i) % n])
+				if (i === 0) ctx.moveTo(x, y)
+				else ctx.lineTo(x, y)
+			}
+			ctx.stroke()
+		}
+		// The hand estimate: thinner, dimmer and dashed, under the motor torque.
+		ctx.strokeStyle = C.dim
+		ctx.lineWidth = 1
+		ctx.setLineDash([4, 3])
+		plot(this.hand)
+		ctx.setLineDash([])
+		ctx.strokeStyle = C.curve
+		ctx.lineWidth = 1.25
+		plot(this.buf)
+		// Legend, top right.
+		ctx.textAlign = 'right'
+		ctx.fillStyle = C.dim
+		ctx.fillText('motor', w - 30, 12)
+		ctx.fillText('hand', w - 30, 24)
+		ctx.textAlign = 'left'
 		ctx.strokeStyle = C.curve
 		ctx.lineWidth = 1.25
 		ctx.beginPath()
-		const n = this.buf.length
-		for (let i = 0; i < n; i++) {
-			const v = this.buf[(this.head + i) % n]
-			const x = (i / (n - 1)) * w
-			const y = Y(v)
-			if (i === 0) ctx.moveTo(x, y)
-			else ctx.lineTo(x, y)
-		}
+		ctx.moveTo(w - 26, 8.5)
+		ctx.lineTo(w - 4, 8.5)
 		ctx.stroke()
+		ctx.strokeStyle = C.dim
+		ctx.lineWidth = 1
+		ctx.setLineDash([4, 3])
+		ctx.beginPath()
+		ctx.moveTo(w - 26, 20.5)
+		ctx.lineTo(w - 4, 20.5)
+		ctx.stroke()
+		ctx.setLineDash([])
 	}
 }
 

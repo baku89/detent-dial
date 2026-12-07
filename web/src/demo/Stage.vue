@@ -3,7 +3,7 @@
 import {InputButton, InputNumber, InputSwitch, Parameter, ParameterGrid, ParameterHeading} from 'tweeq'
 import {onBeforeUnmount, onMounted, ref, useTemplateRef, watch} from 'vue'
 
-import {Global, SF} from '../lib'
+import {brakingForce, Global, SF} from '../lib'
 import CanvasView from './CanvasView.vue'
 import {drawDial, drawLandscape, drawRecord, drawScroll, refreshColors} from './draw'
 import {Scratch} from './scratch'
@@ -15,6 +15,10 @@ const detail = ref('')
 const live = ref({angle: 0, velocity: 0, torque: 0, press: 0})
 const pressing = ref(false)
 const grabbing = ref(false)
+/** Hand torque (output units) that reads as 100% on the finger meter. */
+const FINGER_FULL = 0.1
+let finger = 0
+const fingerShown = ref<number | null>(null)
 const dialView = useTemplateRef<InstanceType<typeof CanvasView>>('dialView')
 
 let colorTick = 0
@@ -30,8 +34,14 @@ function paintDial(canvas: HTMLCanvasElement) {
 	})
 	if (s && colorTick % 4 === 0)
 		live.value = {angle: s.angle * DEG, velocity: s.velocity, torque: s.torque * 100, press: s.press * 100}
+	// Motor driven feels: how hard a finger brakes the knob, from the hand estimate
+	// (smoothed over about 0.15 s; the raw estimate carries the sensor noise).
+	const driven = !!w && w.driveSpeed !== 0
+	const force = s && driven ? brakingForce(s, FINGER_FULL, w.driveSpeed) : 0
+	finger += (force - finger) * 0.12
+	if (colorTick % 4 === 0) fingerShown.value = driven ? finger * 100 : null
 	if (s && w && s.profileId === w.profileId) {
-		value.value = built.value.format(s)
+		value.value = composer.finger ? `${Math.round(finger * 100)}%` : built.value.format(s)
 		const bits = [`${(s.angle * DEG).toFixed(1)}°`]
 		if (w.period > 0) bits.push(`#${s.index}`)
 		if (s.flags & SF.AT_MIN) bits.push('min')
@@ -54,8 +64,11 @@ function setSound(on: boolean) {
 }
 function paintRecord(c: HTMLCanvasElement) {
 	const s = dial.state
-	drawRecord(c, s)
-	if (sound.value && s) scratch.setRate(s.velocity / (Math.abs(wire.value?.driveSpeed ?? 0) || 3.49))
+	drawRecord(c, s, finger)
+	if (sound.value && s) {
+		scratch.setRate(s.velocity / (Math.abs(wire.value?.driveSpeed ?? 0) || 3.49))
+		scratch.setMuffle(composer.finger === 'muffle' ? finger : 0)
+	}
 }
 watch(
 	() => composer.view,
@@ -179,6 +192,11 @@ onBeforeUnmount(() => {
 				</Parameter>
 			</ParameterGrid>
 		</template>
+		<ParameterGrid v-if="fingerShown !== null">
+			<Parameter label="Finger" icon="mdi:gesture-tap" hint="How hard a finger is braking the turning knob, estimated without a sensor. 100% = 10% of the motor's torque">
+				<InputNumber id="finger" :model-value="fingerShown" :precision="0" suffix="%" :min="0" :max="100" disabled />
+			</Parameter>
+		</ParameterGrid>
 		<ParameterGrid class="live">
 			<Parameter label="Angle" icon="mdi:angle-acute" hint="Value angle, clockwise positive">
 				<InputNumber :model-value="live.angle" :precision="1" suffix="°" :bar="false" disabled />
@@ -197,7 +215,7 @@ onBeforeUnmount(() => {
 		<p v-if="limitNote" id="limit" class="limit">{{ limitNote }}</p>
 		<CanvasView id="landscape" class="plot" :draw="paintLandscape" />
 		<ParameterGrid>
-			<ParameterHeading>Torque</ParameterHeading>
+			<ParameterHeading>Torque: motor and hand</ParameterHeading>
 		</ParameterGrid>
 		<CanvasView id="trace" class="plot" :draw="paintTrace" />
 	</div>

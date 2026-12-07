@@ -12,6 +12,7 @@ import {
 	crc16,
 	decodeInfo,
 	decodeProfile,
+	brakingForce,
 	decodeState,
 	encodeInfo,
 	encodeProfile,
@@ -208,15 +209,30 @@ describe('structs', () => {
 			flags: 0x19,
 			pressCount: 200,
 			profileId: 4,
+			hand: -0.0625,
 		}
 		const b = encodeState(s)
-		expect(b.length).toBe(32)
+		expect(b.length).toBe(36)
 		expect([...b.subarray(0, 4)]).toEqual([0x40, 0xe2, 0x01, 0x00])
 		expect([...b.subarray(24, 31)]).toEqual([0xfd, 0xff, 0xff, 0xff, 0x19, 200, 4])
 		expect(decodeState(b)).toEqual(s)
+		// Protocol 5 and older send 32 bytes: no hand estimate.
+		expect(decodeState(b.subarray(0, 32))).toEqual({...s, hand: 0})
+		expect(decodeState(b.subarray(0, 31))).toBeNull()
+	})
+	it('braking force is the hand torque against the motion, 0..1', () => {
+		expect(brakingForce({hand: -0.05, velocity: 3})).toBeCloseTo(0.5, 6)
+		expect(brakingForce({hand: 0.05, velocity: -3})).toBeCloseTo(0.5, 6)
+		expect(brakingForce({hand: 0.05, velocity: 3})).toBe(0) // pushing it along is not braking
+		expect(brakingForce({hand: -0.5, velocity: 3})).toBe(1)
+		expect(brakingForce({hand: -0.05, velocity: 3}, 0.2)).toBeCloseTo(0.25, 6)
+		// Held to a stop: no velocity to take the direction from, so give the drive's.
+		expect(brakingForce({hand: -0.08, velocity: 0})).toBe(0)
+		expect(brakingForce({hand: -0.08, velocity: 0}, 0.1, 3.49)).toBeCloseTo(0.8, 6)
+		expect(brakingForce({hand: 0.08, velocity: 0}, 0.1, -3)).toBeCloseTo(0.8, 6)
 	})
 	it('round-trips info', () => {
-		expect(INFO_SIZE).toBe(40)
+		expect(INFO_SIZE).toBe(52) // 8 + 11 globals
 		const info = {
 			protocolVersion: 1,
 			hardware: 0,
@@ -225,12 +241,13 @@ describe('structs', () => {
 			flags: 8,
 			numLeds: 8,
 			loopHz: 1000,
-			globals: [1, 8, 0.5, 1, 0, 0.25, 1, 0.5],
+			globals: [1, 8, 0.5, 1, 0, 0.25, 1, 0.5, 0.0625, 0.03125, 0.00390625],
 		}
 		const b = encodeInfo(info)
 		expect([...b.subarray(0, 8)]).toEqual([1, 0, 0, 1, 8, 8, 0xe8, 0x03])
 		expect(decodeInfo(b)).toEqual(info)
 		// Older firmware sends fewer globals: they are parsed by length.
 		expect(decodeInfo(b.subarray(0, 36))!.globals).toHaveLength(7)
+		expect(decodeInfo(b.subarray(0, 40))!.globals).toHaveLength(8) // protocol 5: no rotor model
 	})
 })

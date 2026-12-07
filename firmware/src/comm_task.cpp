@@ -158,6 +158,10 @@ void CommTask::handleFrame(uint8_t type, const uint8_t* p, size_t len) {
                 motor_task_.runCalibration();
             } else if (p[0] == 3) {
                 motor_task_.runDiagnosis();
+            } else if (p[0] == 4) {
+                motor_task_.runRotorCalibration();
+            } else if (p[0] == 5) {
+                motor_task_.saveRotorGlobals();
             } else if (p[0] == 1) {
                 strain_baseline_ = strain_last_;
                 strain_has_baseline_ = strain_found_;
@@ -257,6 +261,7 @@ void CommTask::sendState() {
     s.velocity = m.velocity;
     s.torque = m.torque;
     s.press = press_;
+    s.hand = m.hand;
     s.index = m.index;
     s.flags = m.flags | (pressed_ ? SF_PRESSED : 0) | (strain_found_ && strain_delta_ != 0 ? SF_STRAIN_OK : 0);
     s.press_count = press_count_;
@@ -277,6 +282,7 @@ void CommTask::sendInfo() {
     info.flags = (m.flags & SF_CALIBRATED) | (strain_found_ && strain_delta_ != 0 ? SF_STRAIN_OK : 0) | (display_ ? SF_DISPLAY : 0);
     info.num_leds = NUM_LEDS;
     info.loop_hz = m.loop_hz;
+    for (uint8_t i = 0; i < 3; i++) globals_[G_ROTOR_INERTIA + i] = motor_task_.rotorGlobal(i);  // measured on the device
     memcpy(info.globals, globals_, sizeof(globals_));
     send(MSG_INFO, &info, sizeof(info));
 }

@@ -224,6 +224,13 @@ int main() {
         for (int i = 0; i < 300; i++) { th += 20 * dt; e.update(th, 20, dt); }
         for (int i = 0; i < 100; i++) t = e.update(th, 0, dt);
         CHECK(fabsf(t) < 1e-4f, "free-wheel releases a held knob: %g", t);
+        // and while the knob is being stopped it never pulls hard
+        e.setProfile(p, 0);
+        th = 0;
+        float worst = 0;
+        for (int i = 0; i < 300; i++) { th += 20 * dt; e.update(th, 20, dt); }
+        for (int i = 0; i < 400; i++) { float v = 20 - i * 0.05f; th += v * dt; worst = fmaxf(worst, fabsf(e.update(th, v, dt))); }
+        CHECK(worst < 0.5f * 0.3f, "free-wheel pulls gently against a finger: %g", worst);
     }
     printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails != 0;

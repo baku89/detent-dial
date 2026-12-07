@@ -1,8 +1,7 @@
-<!-- Presets, parameter type, detent shape and feel. -->
+<!-- Parameter type, detent shape and feel of the current feel. -->
 <script setup lang="ts">
 import {
 	Icon,
-	InputButton,
 	InputDropdown,
 	InputNumber,
 	InputRadio,
@@ -17,11 +16,9 @@ import {computed, ref} from 'vue'
 import {Global, PF, shapes, type ShapeName} from '../lib'
 import CanvasView from './CanvasView.vue'
 import {
-	categories,
 	EDITOR_SAMPLES,
 	feelFields,
 	feelGroups,
-	presets,
 	typeFields,
 	typeIcons,
 	typeLabels,
@@ -30,12 +27,10 @@ import {
 } from './composer'
 import {drawEditor, editorHit} from './draw'
 import {
-	activePreset,
 	built,
 	composer,
 	feelDefaults,
 	globals,
-	selectPreset,
 	setFeel,
 	setOpt,
 	setShape,
@@ -62,11 +57,6 @@ const shapeIcons: Record<string, string> = {
 }
 const shapeLabels: Record<string, string> = {twoScale: 'Coarse and fine'}
 const shapeLabel = (n: string) => shapeLabels[n] ?? n[0].toUpperCase() + n.slice(1)
-const gallery = categories.map(c => ({...c, items: presets.filter(p => p.category === c.id)}))
-const keyOf = (name: string) => {
-	const i = presets.findIndex(p => p.name === name)
-	return i < 9 ? ` (key ${i + 1})` : ''
-}
 const fields = computed(() => typeFields[composer.type])
 // The firmware clamps the wall spring to the max-stiffness global.
 const wallCap = computed(() => {
@@ -110,26 +100,6 @@ function onUp() {
 
 <template>
 	<ParameterGrid class="ComposerPane">
-		<ParameterGroup name="presets" label="Feels" icon="mdi:star-four-points-outline">
-			<li id="presets" class="wide">
-				<template v-for="c in gallery" :key="c.id">
-					<h3 class="category"><Icon class="icon" :icon="c.icon" />{{ c.label }}</h3>
-					<div class="presets">
-						<InputButton
-							v-for="p in c.items"
-							:key="p.name"
-							:icon="p.icon"
-							:label="p.name"
-							:tooltip="p.note + keyOf(p.name)"
-							:subtle="activePreset !== p.name"
-							:class="{active: activePreset === p.name}"
-							@click="selectPreset(p)"
-						/>
-					</div>
-				</template>
-			</li>
-		</ParameterGroup>
-
 		<ParameterGroup name="parameter" label="Parameter" icon="mdi:tune-variant">
 			<Parameter label="Type" icon="mdi:shape-outline" hint="What the knob edits: sets range, walls and value mapping">
 				<InputDropdown
@@ -257,30 +227,6 @@ function onUp() {
 }
 .wide {
 	grid-column: 1 / -1;
-}
-.presets {
-	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-	gap: var(--tq-gap-related);
-}
-.category {
-	display: flex;
-	align-items: center;
-	gap: var(--tq-gap-related);
-	margin: 0.9em 0 0.4em;
-	font-size: inherit;
-	font-weight: normal;
-	color: var(--tq-color-text-mute);
-}
-.category:first-child {
-	margin-top: 0;
-}
-.category .icon {
-	width: var(--tq-icon-size);
-	height: var(--tq-icon-size);
-}
-.presets :deep(button) {
-	justify-content: flex-start;
 }
 .editor {
 	background: var(--tq-color-input);

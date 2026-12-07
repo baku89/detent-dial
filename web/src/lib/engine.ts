@@ -15,10 +15,8 @@ const IDLE_MAX_SHIFT = 0.087 // rad (5 deg)
 const IDLE_RATE = 0.5 // 1/s
 const IMPACT_MS = 6.0
 const BUZZ_FULL_SPEED = 5.0 // rad/s where a PF.BUZZ_MOVING texture reaches full strength
-const FLY_MAX_TORQUE = 0.35 // ratio, limit of the free-wheel drive: enough to beat friction, easy to stop by hand
 const BRAKE_MIN_TORQUE = 0.05 // ratio always available for braking
 const DRIVE_MAX_TORQUE = 0.4 // ratio
-const DRIVE_FRICTION = 0.07 // ratio, allowance for the rotor friction (measured: about 0.045 at 3.5 rad/s)
 const DRIVE_KI = 6.0 // 1/s, integral rate of the drive relative to its coupling
 const PRESS_BRAKE_START = 0.4 // normalized press where braking begins
 const PRESS_BRAKE = 0.08 // ratio per rad/s at full press
@@ -26,10 +24,25 @@ const FLY_MAX_SPEED = 40.0 // rad/s
 const FLY_COAST_FRICTION = 0.4 // rad/s^2, so the wheel really stops
 const FLY_CLICK_KEEP = 0.4 // share of click_amp kept while free-wheeling
 const FLY_STOP_SPEED = 0.5 // rad/s
-const FLY_GRAB_LAG = 3.0 // rad/s behind the wheel (plus 30% of its speed) = held back
-const FLY_GRAB_TIME = 0.03 // s
+const FLY_REACH = 0.3 // rad/s the knob may lag before the wheel slows with it
+const FLY_REACH_PER_SPEED = 0.2 // with the knob held still the wheel ends below the stop speed and lets go
+const FLY_PULL = 0.03 // ratio, the most the wheel pulls a lagging knob beyond its friction
+const FLY_LEARN = 0.5 // 1/s, slow: a finger must not be learned as friction
+const FLY_LEARN_MAX = 0.02 // ratio
+const FLY_FADE_IN = 1.5 // rad/s above the stop speed over which the friction cancelling fades in
+const FLY_AHEAD = 0.5 // rad/s ahead of the wheel at which the friction cancelling is fully off
+const FLY_RELATCH = 1.2 // rad/s faster than the wheel before a spinning wheel takes the knob's speed
+const FLY_DRAG_SHARE = 0.9 // share of the rotor drag the free-wheel cancels outright (the rest is learned)
+const DRIVE_DRAG_MARGIN = 1.3 // the drive may use this much of the rotor drag on top of the clutch torque
+const REST_DRAG_MARGIN = 1.0 // a resting knob counts as let go where the landscape pushes less than the drag
+const HAND_V0 = 0.3 // rad/s
+const HAND_TF = 0.03 // s
 const DAMP_DEADBAND = 0.25 // rad/s, just above the velocity noise at rest
-const IMPACT_MIN_SPEED = 1.5 // rad/s
+const IMPACT_MIN_SPEED = 0.4 // rad/s, slower arrivals get no knock
+const IMPACT_BASE = 0.5 // share of end_impact at a gentle arrival
+const IMPACT_PER_SPEED = 0.12 // more per rad/s: full end_impact at about 4 rad/s
+const IMPACT_REARM = 0.03 // rad back inside the range before the next knock
+const WALL_SLOW_ENTRY = 1.5 // rad/s, below this the entry speed does not stiffen the damping
 const REST_VELOCITY = 0.35 // rad/s of the smoothed velocity: below this nobody is turning
 const REST_DELAY = 0.12 // s
 const REST_BAND = 0.006 // rad (0.34 deg): encoder jitter stays inside
@@ -38,7 +51,6 @@ const REST_SNAP = 0.25 // share of the period around a detent that reads as the 
 const REST_BLEND = 0.1 // s
 const REST_EASE = 0.06 // s, how fast the held value eases to the valley bottom
 const REST_SNAP_MAX = 1.5 // rad, furthest valley bottom that a resting knob is taken to have reached
-const REST_FRICTION = 0.06 // ratio, a little above the rotor friction (about 0.045)
 const REST_EASE_PER_RAD = 0.3 // s/rad
 const WALL_DAMP_RAMP = 0.02 // rad of penetration over which the wall damping fades in
 const WALL_EXIT_DAMPING = 0.4 // fraction of end_damping applied while leaving a hard wall
@@ -97,6 +109,9 @@ export function defaultGlobals(): number[] {
 	g[Global.LED_BRIGHTNESS] = 0.3
 	g[Global.IDLE_CORRECTION] = 1.0
 	g[Global.BRAKE_DERATE] = 0.006
+	g[Global.ROTOR_INERTIA] = 0.0006 // view_base motor with the stock knob, measured 2026-12-08
+	g[Global.ROTOR_DRAG] = 0.032
+	g[Global.ROTOR_DRAG_SPEED] = 0.0038
 	return g
 }
 
@@ -114,6 +129,9 @@ export class Engine {
 
 	private wall = 0 // -1 at min, +1 at max, 0 free
 	private entrySpeed = 0
+	private wallArmed = true
+	private hand_ = 0
+	private lastOut = 0
 
 	private pulses = Array.from({length: PULSES}, () => ({amp: 0, total: 0, t: 0, biphasic: true}))
 
@@ -148,7 +166,17 @@ export class Engine {
 		if (id === Global.MAX_SLOPE) value = clamp(value, 0.1, 200)
 		if (id === Global.DELAY_COMP) value = clamp(value, 0, 0.02)
 		if (id === Global.BRAKE_DERATE) value = clamp(value, 0, 0.1)
+		if (id === Global.ROTOR_INERTIA) value = clamp(value, 0, 0.02)
+		if (id === Global.ROTOR_DRAG) value = clamp(value, 0, 0.3)
+		if (id === Global.ROTOR_DRAG_SPEED) value = clamp(value, 0, 0.03)
 		this.g[id] = Math.fround(value)
+	}
+
+	/** Torque to keep the rotor turning at speed w, in the engine's own units (before torque_limit). */
+	rotorDrag(w: number): number {
+		const g = this.g
+		const limit = g[Global.TORQUE_LIMIT] > 0.05 ? g[Global.TORQUE_LIMIT] : 0.05
+		return (g[Global.ROTOR_DRAG] + g[Global.ROTOR_DRAG_SPEED] * w) / limit
 	}
 
 	global(id: number): number {
@@ -229,6 +257,7 @@ export class Engine {
 		this.driveI = 0
 		this.resting_ = false
 		this.restTime = this.restOffset = 0
+		this.wallArmed = true
 		this.guardScale_ = 1
 		this.guardCount = 0
 
@@ -361,13 +390,17 @@ export class Engine {
 
 		// Energy landscape (the table already holds -dE/dtheta).
 		if (h.table.length >= 2 && h.strength > 0) {
-			let gain = h.strength * this.guardScale_ * fade
+			let gain = h.strength * this.guardScale_
 			if (bounded && h.warnRange > 0 && h.warnGain !== 0) {
 				const d = Math.min(tv - h.minAngle, h.maxAngle - tv)
 				if (d < h.warnRange) gain *= 1 + h.warnGain * (1 - d / h.warnRange)
 			}
 			if (this.maxTableSlope > 0 && this.maxTableSlope * gain > g[Global.MAX_SLOPE])
 				gain = g[Global.MAX_SLOPE] / this.maxTableSlope
+			// The speed fade comes after the stiffness cap. Before it, a steep shape
+			// (ratchet) that was already cut down by the cap did not fade until far
+			// higher speeds.
+			gain *= fade
 			const s = {slope: 0}
 			land = gain * this.tableTorque(tv, s)
 			landSlope = gain * s.slope
@@ -400,11 +433,19 @@ export class Engine {
 				flags |= wall > 0 ? SF.AT_MAX : SF.AT_MIN
 				if (wall !== this.wall) {
 					this.entrySpeed = Math.abs(velocity)
-					// Only a real hit gets an impact. A knob resting on a detent that sits
-					// at the wall crosses the edge all the time with sensor noise.
-					if (h.endImpact > 0 && this.entrySpeed > IMPACT_MIN_SPEED)
-						this.pulse(-wall * clamp(h.endImpact * (this.entrySpeed - IMPACT_MIN_SPEED), 0, 1), IMPACT_MS, false)
-					if (this.entrySpeed <= IMPACT_MIN_SPEED) this.entrySpeed = 0
+					// The knock of hitting the end: one short push back, there even on a
+					// gentle arrival and harder with speed. It fires once per visit: the
+					// knob has to come back inside the range before it is armed again, so
+					// a knob resting on the edge does not tick with sensor noise.
+					if (h.endImpact > 0 && this.wallArmed && this.entrySpeed > IMPACT_MIN_SPEED) {
+						this.pulse(
+							-wall * clamp(h.endImpact * (IMPACT_BASE + IMPACT_PER_SPEED * this.entrySpeed), 0, 1),
+							IMPACT_MS,
+							false
+						)
+						this.wallArmed = false
+					}
+					if (this.entrySpeed <= WALL_SLOW_ENTRY) this.entrySpeed = 0
 				}
 				// Same limit as detents: stiffer rings.
 				const k = Math.min(h.endStiffness, g[Global.MAX_SLOPE]) * this.guardScale_
@@ -425,6 +466,7 @@ export class Engine {
 				torque -= d * wv
 			}
 		}
+		if (bounded && theta > h.minAngle + IMPACT_REARM && theta < h.maxAngle - IMPACT_REARM) this.wallArmed = true
 		this.wall = wall
 
 		// Velocity dependent terms.
@@ -464,19 +506,43 @@ export class Engine {
 		// behind (a hand holds it, or a wall), the wheel lets go at once.
 		if (h.flyEngage > 0 && h.flyCoupling > 0 && wall === 0) {
 			const v = fv
-			if (Math.abs(v) > Math.abs(this.flyW) && Math.abs(v) > h.flyEngage && (this.flyW === 0 || v * this.flyW > 0)) {
+			// Only a hand makes the knob clearly faster than the wheel: the motor's own
+			// push stops short of that (see FLY_AHEAD), so the wheel cannot wind itself up.
+			if (
+				Math.abs(v) > Math.abs(this.flyW) + (this.flyW !== 0 ? FLY_RELATCH : 0) &&
+				Math.abs(v) > h.flyEngage &&
+				(this.flyW === 0 || v * this.flyW > 0)
+			) {
 				this.flyW = clamp(v, -FLY_MAX_SPEED, FLY_MAX_SPEED)
 				this.flyLag = 0
 			} else if (this.flyW !== 0) {
 				const dir = this.flyW > 0 ? 1 : -1
 				this.flyW -= (h.flyDecay * this.flyW + dir * FLY_COAST_FRICTION) * dt
-				const lag = (this.flyW - v) * dir // how far the knob is behind the wheel
-				this.flyLag = lag > FLY_GRAB_LAG + 0.3 * Math.abs(this.flyW) ? this.flyLag + dt : 0
-				if (this.flyW * dir < FLY_STOP_SPEED || this.flyLag > FLY_GRAB_TIME) {
+				let lag = (this.flyW - v) * dir // how far the knob is behind the wheel
+				// The wheel has no weight of its own: when something slows the knob, the
+				// wheel slows with it at once. So the motor only ever cancels the rotor's
+				// friction (plus a small pull), and a finger laid on the knob stops it the
+				// way it stops a light wheel on a good bearing: no fight, no knock when
+				// the wheel lets go. Up to `reach` behind, the wheel keeps its own speed
+				// (friction that varies around the turn must not eat it); the pull is
+				// capped well before that.
+				const reach = FLY_REACH + FLY_REACH_PER_SPEED * Math.abs(this.flyW)
+				if (lag > reach) {
+					this.flyW = v + dir * reach
+					lag = reach
+				}
+				if (this.flyW * dir < FLY_STOP_SPEED) {
 					this.flyW = 0
 					this.flyLag = 0
 				} else {
-					torque += clamp(h.flyCoupling * (this.flyW - v), -FLY_MAX_TORQUE, FLY_MAX_TORQUE)
+					// flyLag learns what the friction guess misses (slowly: a finger is not friction).
+					this.flyLag = clamp(this.flyLag + FLY_LEARN * h.flyCoupling * lag * dt, -FLY_LEARN_MAX, FLY_LEARN_MAX)
+					const w = Math.abs(this.flyW)
+					let ff =
+						(FLY_DRAG_SHARE * this.rotorDrag(w) + this.flyLag) * clamp((w - FLY_STOP_SPEED) / FLY_FADE_IN, 0, 1)
+					ff *= clamp(1 + lag / FLY_AHEAD, 0, 1) // knob ahead of the wheel: stop pushing
+					// No braking when the knob is ahead: that is a hand adding speed, and it should feel free.
+					torque += dir * (ff + clamp(h.flyCoupling * lag, 0, FLY_PULL))
 				}
 			}
 		} else {
@@ -491,7 +557,8 @@ export class Engine {
 			const k = h.flyCoupling > 0 ? h.flyCoupling : 0.05
 			// The clutch torque is what the hand feels on top of the motor's own friction,
 			// so a weak clutch still reaches the speed: it only spins up slower and yields easier.
-			const limit = (Math.min(h.driveTorque, DRIVE_MAX_TORQUE) + DRIVE_FRICTION) * (1 - brake)
+			const limit =
+				(Math.min(h.driveTorque, DRIVE_MAX_TORQUE) + DRIVE_DRAG_MARGIN * this.rotorDrag(Math.abs(h.driveSpeed))) * (1 - brake)
 			const err = clamp(h.driveSpeed, -FLY_MAX_SPEED, FLY_MAX_SPEED) - fv
 			// The integral makes up for friction so the platter reaches its speed; held
 			// by a hand it winds up to the clutch limit and no further.
@@ -554,7 +621,7 @@ export class Engine {
 				) {
 					x = this.index_ * h.period
 					ok = true
-				} else if (Math.abs(land) < REST_FRICTION) {
+				} else if (Math.abs(land) < REST_DRAG_MARGIN * this.rotorDrag(0)) {
 					// Only where the landscape pushes less than the motor's own friction:
 					// there the knob may have been let go. A stronger push means a hand
 					// is holding it.
@@ -637,6 +704,22 @@ export class Engine {
 			flags |= SF.RUNAWAY
 		}
 		this.flags_ = flags
+		// What the hand is doing, without a torque sensor: whatever the motion needs
+		// beyond the motor's command and the rotor's own drag must come from the hand.
+		// Best while the knob turns steadily (turntable, free-wheel); during fast
+		// changes it is only rough.
+		{
+			const fvel = this.feelVelocity
+			const drag = clamp(fvel / HAND_V0, -1, 1) * (g[Global.ROTOR_DRAG] + g[Global.ROTOR_DRAG_SPEED] * Math.abs(fvel))
+			let est = g[Global.ROTOR_INERTIA] * this.accel - this.lastOut + drag
+			if (Math.abs(fvel) < HAND_V0) {
+				// At rest static friction can hide up to the rotor drag either way.
+				const hd = g[Global.ROTOR_DRAG]
+				est = -this.lastOut
+				est = est > hd ? est - hd : est < -hd ? est + hd : 0
+			}
+			this.hand_ += (est - this.hand_) * (dt / (HAND_TF + dt))
+		}
 		let out = clamp(torque, -1, 1) * g[Global.TORQUE_LIMIT]
 		// Power guard: when the torque opposes the motion, leave room for the back-EMF
 		// (braking a spinning motor adds it to the drive voltage: a current spike).
@@ -644,6 +727,7 @@ export class Engine {
 			const room = Math.max(BRAKE_MIN_TORQUE, g[Global.TORQUE_LIMIT] - g[Global.BRAKE_DERATE] * Math.abs(velocity))
 			out = clamp(out, -room, room)
 		}
+		this.lastOut = out
 		return out
 	}
 
@@ -660,6 +744,13 @@ export class Engine {
 		return this.flags_
 	}
 	/** 1 normally; below 1 while the oscillation guard is cutting the spring gains. */
+	/**
+	 * Estimated torque from the hand, signed like the motor torque (a finger braking
+	 * a knob that turns in + reads negative). Output units, i.e. after torque_limit.
+	 */
+	get hand(): number {
+		return this.hand_
+	}
 	/** Speed of the free-wheel, rad/s (0 while it is not engaged). */
 	get flywheelSpeed(): number {
 		return this.flyW
