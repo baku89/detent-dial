@@ -1,0 +1,155 @@
+{
+ "add_components": [
+  {
+   "designator": "LED2",
+   "value": "SK6812MINI-HS",
+   "part_uuid": "972807eb796e4ace8ec478a07625ad6a",
+   "block_name": "LED",
+   "search_query": "SK6812MINI-HS",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 2,
+     "name": "DIN",
+     "signal_name": "LED_D2"
+    },
+    {
+     "pin_number": 3,
+     "name": "VDD",
+     "signal_name": "VSYS"
+    },
+    {
+     "pin_number": 4,
+     "name": "DOUT",
+     "signal_name": "LED_D3"
+    }
+   ]
+  },
+  {
+   "designator": "C23",
+   "value": "100nF",
+   "part_uuid": "2eaf9ba597d94b93917d2b625402739a",
+   "block_name": "LED",
+   "search_query": "100nF 0402",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "VSYS"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "LED3",
+   "value": "SK6812MINI-HS",
+   "part_uuid": "972807eb796e4ace8ec478a07625ad6a",
+   "block_name": "LED",
+   "search_query": "SK6812MINI-HS",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 2,
+     "name": "DIN",
+     "signal_name": "LED_D3"
+    },
+    {
+     "pin_number": 3,
+     "name": "VDD",
+     "signal_name": "VSYS"
+    },
+    {
+     "pin_number": 4,
+     "name": "DOUT",
+     "signal_name": "LED_D4"
+    }
+   ]
+  },
+  {
+   "designator": "C24",
+   "value": "100nF",
+   "part_uuid": "2eaf9ba597d94b93917d2b625402739a",
+   "block_name": "LED",
+   "search_query": "100nF 0402",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "VSYS"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "LED4",
+   "value": "SK6812MINI-HS",
+   "part_uuid": "972807eb796e4ace8ec478a07625ad6a",
+   "block_name": "LED",
+   "search_query": "SK6812MINI-HS",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 2,
+     "name": "DIN",
+     "signal_name": "LED_D4"
+    },
+    {
+     "pin_number": 3,
+     "name": "VDD",
+     "signal_name": "VSYS"
+    },
+    {
+     "pin_number": 4,
+     "name": "DOUT",
+     "signal_name": ""
+    }
+   ]
+  },
+  {
+   "designator": "C25",
+   "value": "100nF",
+   "part_uuid": "2eaf9ba597d94b93917d2b625402739a",
+   "block_name": "LED",
+   "search_query": "100nF 0402",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "VSYS"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  }
+ ],
+ "external_connect": [
+  {
+   "designator": "LED1",
+   "pin_number": "4",
+   "signal_name": "LED_D2"
+  }
+ ]
+}

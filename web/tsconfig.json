@@ -1,0 +1,35 @@
+{
+	"compilerOptions": {
+		"target": "ES2022",
+		"module": "ESNext",
+		"moduleResolution": "bundler",
+		"lib": [
+			"ES2022",
+			"DOM",
+			"DOM.Iterable"
+		],
+		"types": [
+			"node",
+			"w3c-web-serial"
+		],
+		"strict": true,
+		"noUnusedLocals": true,
+		"noUnusedParameters": true,
+		"skipLibCheck": true,
+		"isolatedModules": true,
+		"noEmit": true,
+		"paths": {
+			"tweeq": [
+				"./dev_modules/tweeq/src/index.ts"
+			]
+		},
+		"baseUrl": ".",
+		"jsx": "preserve"
+	},
+	"include": [
+		"src/**/*.ts",
+		"src/**/*.vue",
+		"test",
+		"scripts/*.ts"
+	]
+}

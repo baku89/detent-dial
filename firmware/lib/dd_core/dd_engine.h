@@ -1,0 +1,76 @@
+// Detent Dial haptic engine: turns (angle, velocity) into a torque command.
+// Portable C++ (no Arduino dependency) so it can be unit-tested on the host.
+// web/src/engine.ts is a line-by-line port used by the browser simulator.
+// Copyright 2026 baku89. GPL-3.0-or-later.
+#pragma once
+#include "dd_protocol.h"
+
+namespace dd {
+
+struct Profile {
+    ProfileHeader h;
+    int8_t table[MAX_TABLE];
+};
+
+class Engine {
+   public:
+    Engine();
+
+    void setGlobal(uint8_t id, float value);
+    float global(uint8_t id) const { return id < G_COUNT ? g_[id] : 0; }
+
+    // raw_angle: current absolute angle in the user frame. Returns false (and keeps the
+    // previous profile) when the profile is invalid.
+    bool setProfile(const Profile& p, float raw_angle);
+    const Profile& profile() const { return p_; }
+
+    // Biphasic: +amp for the first half, -amp for the second. Monophasic: amp throughout.
+    void pulse(float amp, float ms, bool biphasic = true);
+    void setPress(float press) { press_ = press; }
+
+    // One control tick. Returns the torque ratio (-1..1), already scaled by G_TORQUE_LIMIT.
+    float update(float raw_angle, float velocity, float dt);
+
+    float angle() const { return value_angle_; }
+    float rawAngle() const { return theta_; }
+    int32_t index() const { return index_; }
+    uint8_t flags() const { return flags_; }
+
+    // Landscape torque at a value angle, before strength limiting (for tests and plots).
+    float tableTorque(float angle, float* slope = nullptr) const;
+
+   private:
+    Profile p_;
+    float g_[G_COUNT];
+    float origin_ = 0;       // raw angle that maps to 0
+    float theta_ = 0;        // raw - origin
+    float theta_e_ = 0;      // theta after backlash
+    float value_angle_ = 0;
+    int32_t index_ = 0;
+    uint8_t flags_ = 0;
+    float max_table_slope_ = 0;
+    bool has_origin_ = false;
+
+    int wall_ = 0;           // -1 at min, +1 at max, 0 free
+    float entry_speed_ = 0;
+
+    static const int PULSES = 3;
+    struct Pulse {
+        float amp = 0, total = 0, t = 0;
+        bool biphasic = true;
+    } pulses_[PULSES];
+
+    float last_velocity_ = 0, accel_ = 0, feel_velocity_ = 0;
+    float friction_anchor_ = 0;
+    float fly_w_ = 0;        // free-wheel speed, rad/s
+    float fly_lag_ = 0;      // time the knob has been held back
+    float press_ = 0;        // normalized press from the strain gauge
+    float drive_i_ = 0;      // integral of the drive
+    float buzz_phase_ = 0;
+    float idle_ewma_ = 0, idle_time_ = 0;
+
+    float guard_scale_ = 1, guard_t_ = 0;
+    int guard_dir_ = 0, guard_count_ = 0;
+};
+
+}  // namespace dd

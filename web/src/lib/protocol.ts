@@ -1,0 +1,528 @@
+// Detent Dial wire protocol. Mirrors firmware/lib/dd_core/dd_protocol.h.
+// Copyright 2026 baku89. GPL-3.0-or-later.
+//
+// Framing: COBS([type u8][payload ...][crc16-ccitt LE]) followed by 0x00.
+// Little-endian, float32. Angles in radians (positive = clockwise seen from
+// above), torques as ratios (-1..1) of the available torque.
+
+/**
+ * 5: drive (turntable) fields, ProfileHeader is 112 bytes. 4: free-wheel
+ * (flyEngage replaces the flywheel inertia of version 3). 3: flywheel, speed
+ * fade and buzz, 104 bytes. 1: 80 bytes, none of these.
+ */
+export const PROTOCOL_VERSION = 5
+export const MAX_TABLE = 256
+export const MAX_FRAME = 400
+export const MAX_STREAM_HZ = 400
+
+export const Msg = {
+	STATE: 0x01,
+	ACK: 0x02,
+	LOG: 0x03,
+	INFO: 0x04,
+	SET_PROFILE: 0x10,
+	GET_INFO: 0x11,
+	SET_STREAM: 0x12,
+	PULSE: 0x14,
+	SET_LEDS: 0x15,
+	CALIBRATE: 0x16,
+	SET_GLOBAL: 0x17,
+	SET_LABEL: 0x18,
+} as const
+
+/** Kinds of text for a board with a display (Msg.SET_LABEL). */
+export const Label = {NAME: 0, VALUE: 1} as const
+export const MAX_LABEL = 31
+
+/** Profile.flags */
+/** BUZZ_MOVING: the buzz only sounds while the knob turns (a texture). */
+export const PF = {BOUNDED: 1, END_SOFT: 2, TABLE_SPAN: 4, BUZZ_MOVING: 8} as const
+
+/** State.flags */
+export const SF = {
+	PRESSED: 1,
+	AT_MIN: 2,
+	AT_MAX: 4,
+	CALIBRATED: 8,
+	STRAIN_OK: 16,
+	RUNAWAY: 32,
+	/** Info.flags only: the board has a display and takes Msg.SET_LABEL. */
+	DISPLAY: 64,
+} as const
+
+/** MSG_SET_GLOBAL ids */
+export const Global = {
+	TORQUE_LIMIT: 0,
+	MAX_SLOPE: 1,
+	DELAY_COMP: 2,
+	PRESS_THRESHOLD: 3,
+	STRAIN_FF: 4,
+	LED_BRIGHTNESS: 5,
+	IDLE_CORRECTION: 6,
+	/** ratio per rad/s: torque that opposes the motion is cut by this times the speed (power guard) */
+	BRAKE_DERATE: 7,
+	COUNT: 8,
+} as const
+
+/** MOTOR_DIAGNOSE (protocol 4) runs a motor diagnosis that reports in log lines. */
+export const Calibrate = {MOTOR: 0, STRAIN_TARE: 1, STRAIN_PRESSED: 2, MOTOR_DIAGNOSE: 3} as const
+
+export const PROFILE_HEADER_SIZE = 112
+/** Header size of protocol version 1 (no flywheel, fade or buzz fields). */
+export const PROFILE_HEADER_SIZE_V1 = 80
+const PROFILE_HEADER_SIZE_V2 = 92
+const PROFILE_HEADER_SIZE_V3 = 104 // also version 4
+const headerSize = (version: number) =>
+	version >= 5 ? PROFILE_HEADER_SIZE : version >= 3 ? PROFILE_HEADER_SIZE_V3 : version === 2 ? PROFILE_HEADER_SIZE_V2 : PROFILE_HEADER_SIZE_V1
+export const STATE_SIZE = 32
+export const INFO_SIZE = 8 + 4 * Global.COUNT
+
+/** The profile exactly as it travels on the wire (ProfileHeader + table). */
+export interface WireProfile {
+	flags: number
+	/** Angle to assign to the current pose. NaN keeps the current angle. */
+	initialAngle: number
+	/** rad. Detent pitch: table period, index grid, click grid. 0 = none. */
+	period: number
+	strength: number
+	/** ratio per rad/s */
+	viscous: number
+	/** ratio */
+	coulomb: number
+	/** ratio per rad/s^2 */
+	inertia: number
+	/** rad of play before the landscape follows a reversal */
+	backlash: number
+	clickAmp: number
+	clickMs: number
+	minAngle: number
+	maxAngle: number
+	/** ratio per rad */
+	endStiffness: number
+	/** ratio per rad/s */
+	endDamping: number
+	/** ratio per rad/s of entry speed */
+	endImpact: number
+	/** rad past the wall where the wall starts to slip. 0 = never */
+	clutchAngle: number
+	warnRange: number
+	warnGain: number
+	pressClickAmp: number
+	profileId: number
+	/** Free-wheel (inertial scrolling): flick speed that starts the wheel, rad/s. 0 = off */
+	flyEngage: number
+	/** ratio per rad/s of slip between the wheel and the knob */
+	flyCoupling: number
+	/** 1/s, how fast the wheel loses speed on its own */
+	flyDecay: number
+	/** rad/s. Detents and clicks fade as 1 / (1 + (v / fadeSpeed)^2). 0 = never */
+	fadeSpeed: number
+	/** ratio (capped at 0.5). Steady vibration, or a texture with PF.BUZZ_MOVING */
+	buzzAmp: number
+	/** Hz, 5..400 */
+	buzzHz: number
+	/** Drive (turntable): the motor turns the knob at this speed, rad/s, signed. 0 = off */
+	driveSpeed: number
+	/** ratio (capped at 0.4). The most the drive's slipping clutch transmits */
+	driveTorque: number
+	/** Torque samples, ratio * 127, before strength. Length 0 or 2..256. */
+	table: Int8Array
+}
+
+export interface State {
+	millis: number
+	/** Value angle: backlash applied, clamped to the range. */
+	angle: number
+	/** Unclamped angle (shows overscroll past a wall). */
+	rawAngle: number
+	velocity: number
+	torque: number
+	/** Normalized press, 1 = calibrated press. */
+	press: number
+	/** round(angle / period) */
+	index: number
+	flags: number
+	pressCount: number
+	profileId: number
+}
+
+export interface Ack {
+	nonce: number
+	status: number
+}
+
+export interface Info {
+	protocolVersion: number
+	/** 0 = SmartKnob view_base, 1 = Detent Dial, 255 = simulator */
+	hardware: number
+	fwMajor: number
+	fwMinor: number
+	flags: number
+	numLeds: number
+	loopHz: number
+	globals: number[]
+}
+
+export interface Frame {
+	type: number
+	payload: Uint8Array
+}
+
+/** CRC-16/CCITT-FALSE */
+export function crc16(data: Uint8Array): number {
+	let crc = 0xffff
+	for (let i = 0; i < data.length; i++) {
+		crc ^= data[i] << 8
+		for (let b = 0; b < 8; b++) {
+			crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff
+		}
+	}
+	return crc
+}
+
+export function cobsEncode(src: Uint8Array): Uint8Array {
+	const dst = new Uint8Array(src.length + Math.floor(src.length / 254) + 2)
+	let out = 1
+	let codeAt = 0
+	let code = 1
+	for (let i = 0; i < src.length; i++) {
+		if (src[i] === 0) {
+			dst[codeAt] = code
+			codeAt = out++
+			code = 1
+		} else {
+			dst[out++] = src[i]
+			if (++code === 0xff) {
+				dst[codeAt] = code
+				codeAt = out++
+				code = 1
+			}
+		}
+	}
+	dst[codeAt] = code
+	return dst.subarray(0, out)
+}
+
+/** Returns null on malformed input. */
+export function cobsDecode(src: Uint8Array): Uint8Array | null {
+	const dst = new Uint8Array(src.length)
+	let i = 0
+	let out = 0
+	while (i < src.length) {
+		const code = src[i++]
+		if (code === 0 || i + code - 1 > src.length) return null
+		for (let k = 1; k < code; k++) dst[out++] = src[i++]
+		if (code !== 0xff && i < src.length) dst[out++] = 0
+	}
+	return dst.subarray(0, out)
+}
+
+/** Complete frame: COBS(type + payload + crc16) + trailing 0. */
+export function buildFrame(type: number, payload?: Uint8Array): Uint8Array {
+	const len = payload ? payload.length : 0
+	if (len + 3 > MAX_FRAME) throw new Error(`payload too long: ${len}`)
+	const tmp = new Uint8Array(len + 3)
+	tmp[0] = type
+	if (payload) tmp.set(payload, 1)
+	const crc = crc16(tmp.subarray(0, len + 1))
+	tmp[len + 1] = crc & 0xff
+	tmp[len + 2] = crc >> 8
+	const enc = cobsEncode(tmp)
+	const out = new Uint8Array(enc.length + 1)
+	out.set(enc)
+	return out
+}
+
+/** Accumulates bytes and yields validated frames. */
+export class FrameReader {
+	private raw = new Uint8Array(MAX_FRAME + Math.floor(MAX_FRAME / 254) + 2)
+	private len = 0
+	private overflow = false
+
+	push(bytes: Uint8Array): Frame[] {
+		const frames: Frame[] = []
+		for (let i = 0; i < bytes.length; i++) {
+			const b = bytes[i]
+			if (b !== 0) {
+				if (this.len < this.raw.length) this.raw[this.len++] = b
+				else this.overflow = true
+				continue
+			}
+			const n = this.len
+			const bad = this.overflow
+			this.len = 0
+			this.overflow = false
+			if (bad || n < 4) continue
+			const d = cobsDecode(this.raw.subarray(0, n))
+			if (!d || d.length < 3) continue
+			const crc = d[d.length - 2] | (d[d.length - 1] << 8)
+			if (crc !== crc16(d.subarray(0, d.length - 2))) continue
+			frames.push({type: d[0], payload: d.slice(1, d.length - 2)})
+		}
+		return frames
+	}
+}
+
+// ---------------------------------------------------------------- encoders
+
+/**
+ * `version` 1 writes the old 80-byte header without the flywheel fields, for
+ * firmware that has not been updated.
+ */
+export function encodeProfile(p: WireProfile, nonce: number, version = PROTOCOL_VERSION): Uint8Array {
+	const n = p.table.length
+	if (n > MAX_TABLE || n === 1) throw new Error(`bad table length: ${n}`)
+	const header = headerSize(version)
+	const buf = new Uint8Array(header + n)
+	const v = new DataView(buf.buffer)
+	v.setUint8(0, nonce & 0xff)
+	v.setUint8(1, p.flags)
+	v.setUint16(2, n, true)
+	const floats = [
+		p.initialAngle,
+		p.period,
+		p.strength,
+		p.viscous,
+		p.coulomb,
+		p.inertia,
+		p.backlash,
+		p.clickAmp,
+		p.clickMs,
+		p.minAngle,
+		p.maxAngle,
+		p.endStiffness,
+		p.endDamping,
+		p.endImpact,
+		p.clutchAngle,
+		p.warnRange,
+		p.warnGain,
+		p.pressClickAmp,
+	]
+	floats.forEach((f, i) => v.setFloat32(4 + i * 4, f, true))
+	v.setUint8(76, p.profileId & 0xff)
+	if (version >= 2) {
+		// Before version 4 this float was a flywheel inertia: leave the wheel off there.
+		v.setFloat32(80, version >= 4 ? p.flyEngage : 0, true)
+		v.setFloat32(84, p.flyCoupling, true)
+		v.setFloat32(88, p.flyDecay, true)
+	}
+	if (version >= 3) {
+		v.setFloat32(92, p.fadeSpeed, true)
+		v.setFloat32(96, p.buzzAmp, true)
+		v.setFloat32(100, p.buzzHz, true)
+	}
+	if (version >= 5) {
+		v.setFloat32(104, p.driveSpeed, true)
+		v.setFloat32(108, p.driveTorque, true)
+	}
+	buf.set(new Uint8Array(p.table.buffer, p.table.byteOffset, n), header)
+	return buf
+}
+
+export function decodeProfile(payload: Uint8Array): {nonce: number; profile: WireProfile} | null {
+	if (payload.length < PROFILE_HEADER_SIZE_V1) return null
+	const v = new DataView(payload.buffer, payload.byteOffset, payload.byteLength)
+	const n = v.getUint16(2, true)
+	// The payload length tells the two header versions apart.
+	const version =
+		payload.length >= PROFILE_HEADER_SIZE + n ? 5 : payload.length >= PROFILE_HEADER_SIZE_V3 + n ? 3 : payload.length >= PROFILE_HEADER_SIZE_V2 + n ? 2 : 1
+	const v2 = version >= 2
+	const v3 = version >= 3
+	const header = headerSize(version)
+	if (n > MAX_TABLE || payload.length < header + n) return null
+	const f = (i: number) => v.getFloat32(4 + i * 4, true)
+	const table = new Int8Array(n)
+	for (let i = 0; i < n; i++) table[i] = v.getInt8(header + i)
+	return {
+		nonce: v.getUint8(0),
+		profile: {
+			flags: v.getUint8(1),
+			initialAngle: f(0),
+			period: f(1),
+			strength: f(2),
+			viscous: f(3),
+			coulomb: f(4),
+			inertia: f(5),
+			backlash: f(6),
+			clickAmp: f(7),
+			clickMs: f(8),
+			minAngle: f(9),
+			maxAngle: f(10),
+			endStiffness: f(11),
+			endDamping: f(12),
+			endImpact: f(13),
+			clutchAngle: f(14),
+			warnRange: f(15),
+			warnGain: f(16),
+			pressClickAmp: f(17),
+			profileId: v.getUint8(76),
+			flyEngage: v2 ? v.getFloat32(80, true) : 0,
+			flyCoupling: v2 ? v.getFloat32(84, true) : 0,
+			flyDecay: v2 ? v.getFloat32(88, true) : 0,
+			fadeSpeed: v3 ? v.getFloat32(92, true) : 0,
+			buzzAmp: v3 ? v.getFloat32(96, true) : 0,
+			buzzHz: v3 ? v.getFloat32(100, true) : 0,
+			driveSpeed: version >= 5 ? v.getFloat32(104, true) : 0,
+			driveTorque: version >= 5 ? v.getFloat32(108, true) : 0,
+			table,
+		},
+	}
+}
+
+export function encodeState(s: State): Uint8Array {
+	const buf = new Uint8Array(STATE_SIZE)
+	const v = new DataView(buf.buffer)
+	v.setUint32(0, s.millis >>> 0, true)
+	v.setFloat32(4, s.angle, true)
+	v.setFloat32(8, s.rawAngle, true)
+	v.setFloat32(12, s.velocity, true)
+	v.setFloat32(16, s.torque, true)
+	v.setFloat32(20, s.press, true)
+	v.setInt32(24, s.index, true)
+	v.setUint8(28, s.flags)
+	v.setUint8(29, s.pressCount & 0xff)
+	v.setUint8(30, s.profileId & 0xff)
+	return buf
+}
+
+export function decodeState(payload: Uint8Array): State | null {
+	if (payload.length < STATE_SIZE) return null
+	const v = new DataView(payload.buffer, payload.byteOffset, payload.byteLength)
+	return {
+		millis: v.getUint32(0, true),
+		angle: v.getFloat32(4, true),
+		rawAngle: v.getFloat32(8, true),
+		velocity: v.getFloat32(12, true),
+		torque: v.getFloat32(16, true),
+		press: v.getFloat32(20, true),
+		index: v.getInt32(24, true),
+		flags: v.getUint8(28),
+		pressCount: v.getUint8(29),
+		profileId: v.getUint8(30),
+	}
+}
+
+export function encodeInfo(info: Info): Uint8Array {
+	const buf = new Uint8Array(INFO_SIZE)
+	const v = new DataView(buf.buffer)
+	v.setUint8(0, info.protocolVersion)
+	v.setUint8(1, info.hardware)
+	v.setUint8(2, info.fwMajor)
+	v.setUint8(3, info.fwMinor)
+	v.setUint8(4, info.flags)
+	v.setUint8(5, info.numLeds)
+	v.setUint16(6, info.loopHz, true)
+	for (let i = 0; i < Global.COUNT; i++) v.setFloat32(8 + i * 4, info.globals[i] ?? 0, true)
+	return buf
+}
+
+export function decodeInfo(payload: Uint8Array): Info | null {
+	if (payload.length < 8) return null
+	const v = new DataView(payload.buffer, payload.byteOffset, payload.byteLength)
+	const globals: number[] = []
+	for (let o = 8; o + 4 <= payload.length; o += 4) globals.push(v.getFloat32(o, true))
+	return {
+		protocolVersion: v.getUint8(0),
+		hardware: v.getUint8(1),
+		fwMajor: v.getUint8(2),
+		fwMinor: v.getUint8(3),
+		flags: v.getUint8(4),
+		numLeds: v.getUint8(5),
+		loopHz: v.getUint16(6, true),
+		globals,
+	}
+}
+
+export function decodeAck(payload: Uint8Array): Ack | null {
+	if (payload.length < 2) return null
+	return {nonce: payload[0], status: payload[1]}
+}
+
+export function decodeLog(payload: Uint8Array): string {
+	return new TextDecoder().decode(payload)
+}
+
+// ------------------------------------------------------- host -> device frames
+
+export function frameSetProfile(p: WireProfile, nonce: number, version = PROTOCOL_VERSION): Uint8Array {
+	return buildFrame(Msg.SET_PROFILE, encodeProfile(p, nonce, version))
+}
+
+export function frameGetInfo(): Uint8Array {
+	return buildFrame(Msg.GET_INFO)
+}
+
+export function frameSetStream(rateHz: number): Uint8Array {
+	const b = new Uint8Array(2)
+	new DataView(b.buffer).setUint16(0, Math.max(0, Math.min(MAX_STREAM_HZ, Math.round(rateHz))), true)
+	return buildFrame(Msg.SET_STREAM, b)
+}
+
+/** `oneSided`: amplitude throughout instead of +amp then -amp (protocol 3; older firmware ignores it). */
+export function framePulse(amplitude: number, durationMs: number, oneSided = false): Uint8Array {
+	const b = new Uint8Array(oneSided ? 9 : 8)
+	if (oneSided) b[8] = 1
+	const v = new DataView(b.buffer)
+	v.setFloat32(0, amplitude, true)
+	v.setFloat32(4, durationMs, true)
+	return buildFrame(Msg.PULSE, b)
+}
+
+export type RGB = [number, number, number]
+
+export function frameSetLeds(colors: RGB[]): Uint8Array {
+	const b = new Uint8Array(1 + colors.length * 3)
+	b[0] = colors.length
+	colors.forEach((c, i) => {
+		b[1 + i * 3] = c[0]
+		b[2 + i * 3] = c[1]
+		b[3 + i * 3] = c[2]
+	})
+	return buildFrame(Msg.SET_LEDS, b)
+}
+
+const ASCII_FOLD: Record<string, string> = {
+	'°': ' deg', '…': '...', '→': '->', '←': '<-', '↑': '^', '↓': 'v', '↔': '<->',
+	'–': '-', '—': '-', '−': '-', '×': 'x', '÷': '/', '·': '.', '•': '*', '±': '+/-',
+	'µ': 'u', 'μ': 'u', 'Ω': 'ohm', '∞': 'inf', '≤': '<=', '≥': '>=', '≈': '~',
+	'‘': "'", '’': "'", '“': '"', '”': '"', '²': '2', '³': '3', '½': '1/2', '¼': '1/4',
+}
+
+/**
+ * Text for the device's display: printable ASCII only (its fonts have nothing
+ * else), at most 31 characters. Common symbols are spelled out ("180°" becomes
+ * "180 deg"), accents are dropped, anything else becomes "?".
+ */
+export function asciiLabel(text: string): string {
+	let out = ''
+	for (const ch of text) {
+		const folded = ASCII_FOLD[ch] ?? ch.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+		for (const c of folded) {
+			const code = c.charCodeAt(0)
+			out += code >= 0x20 && code < 0x7f ? c : code < 0x20 ? ' ' : '?'
+		}
+	}
+	return out.replace(/ +/g, ' ').trim().slice(0, MAX_LABEL)
+}
+
+/** kind: Label.NAME (feel name) or Label.VALUE (value readout). No ack. */
+export function frameSetLabel(kind: number, text: string): Uint8Array {
+	const t = asciiLabel(text)
+	const b = new Uint8Array(1 + t.length)
+	b[0] = kind
+	for (let i = 0; i < t.length; i++) b[1 + i] = t.charCodeAt(i)
+	return buildFrame(Msg.SET_LABEL, b)
+}
+
+export function frameCalibrate(what: number): Uint8Array {
+	return buildFrame(Msg.CALIBRATE, new Uint8Array([what]))
+}
+
+export function frameSetGlobal(nonce: number, id: number, value: number): Uint8Array {
+	const b = new Uint8Array(6)
+	const v = new DataView(b.buffer)
+	v.setUint8(0, nonce & 0xff)
+	v.setUint8(1, id)
+	v.setFloat32(2, value, true)
+	return buildFrame(Msg.SET_GLOBAL, b)
+}

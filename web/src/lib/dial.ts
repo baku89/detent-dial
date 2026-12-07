@@ -1,0 +1,303 @@
+// DetentDial: the device object. Framing, acks and events over any Transport.
+// Copyright 2026 baku89. GPL-3.0-or-later.
+
+import {toWire, type Profile} from './profile'
+import {
+	PROTOCOL_VERSION,
+	FrameReader,
+	Msg,
+	decodeAck,
+	decodeInfo,
+	decodeLog,
+	decodeState,
+	frameCalibrate,
+	frameSetLabel,
+	frameGetInfo,
+	framePulse,
+	frameSetGlobal,
+	frameSetLeds,
+	frameSetProfile,
+	frameSetStream,
+	type Info,
+	type RGB,
+	type State,
+	type WireProfile,
+} from './protocol'
+import type {Transport} from './transport'
+
+export interface DialEvents {
+	state: State
+	log: string
+	info: Info
+	connect: Transport
+	/** `lost`: the transport closed by itself (unplugged, reset, brown-out), with its last error if any. */
+	disconnect: {reason: 'closed' | 'lost'; error?: string}
+	/** State.pressCount changed. */
+	press: State
+	/** State.index changed. */
+	index: State
+}
+
+type Listener<T> = (payload: T) => void
+
+export interface DialOptions {
+	/** State stream rate requested on connect. Default 100 Hz (max 400). */
+	streamHz?: number
+	/**
+	 * How long connect() keeps asking for the device info. Opening the serial
+	 * port resets the ESP32 (on macOS at least) and the firmware needs about
+	 * 2.5 s before it answers. Default 5000 ms.
+	 */
+	bootTimeoutMs?: number
+	/** Interval between GET_INFO attempts while waiting for the boot. Default 300 ms. */
+	bootPollMs?: number
+	ackTimeoutMs?: number
+	retries?: number
+}
+
+export class DetentDial {
+	transport: Transport | null = null
+	/** Latest state received. */
+	state: State | null = null
+	info: Info | null = null
+	/** Wire profile last acknowledged by the device. */
+	wireProfile: WireProfile | null = null
+
+	private listeners: {[K in keyof DialEvents]?: Set<Listener<DialEvents[K]>>} = {}
+	private reader = new FrameReader()
+	private nonce = Math.floor(Math.random() * 256)
+	private pending = new Map<number, (status: number) => void>()
+	private infoWaiters: ((info: Info) => void)[] = []
+	private streamHz: number
+	private ackTimeoutMs: number
+	private retries: number
+	private bootTimeoutMs: number
+	private bootPollMs: number
+	private profileSeq = 0
+
+	constructor(options: DialOptions = {}) {
+		this.streamHz = options.streamHz ?? 100
+		this.ackTimeoutMs = options.ackTimeoutMs ?? 300
+		this.retries = options.retries ?? 3
+		this.bootTimeoutMs = options.bootTimeoutMs ?? 5000
+		this.bootPollMs = options.bootPollMs ?? 300
+	}
+
+	get connected(): boolean {
+		return this.transport !== null
+	}
+
+	on<K extends keyof DialEvents>(event: K, fn: Listener<DialEvents[K]>): () => void {
+		const set = ((this.listeners[event] as Set<Listener<DialEvents[K]>> | undefined) ??= new Set())
+		;(this.listeners as Record<string, unknown>)[event] = set
+		set.add(fn)
+		return () => set.delete(fn)
+	}
+
+	private emit<K extends keyof DialEvents>(event: K, payload: DialEvents[K]) {
+		const set = this.listeners[event] as Set<Listener<DialEvents[K]>> | undefined
+		if (set) for (const fn of [...set]) fn(payload)
+	}
+
+	/**
+	 * Open the transport, wait until the device answers GET_INFO (polling while
+	 * it boots) and start the state stream. Rejects, with the transport closed,
+	 * when no info arrives within `bootTimeoutMs`.
+	 */
+	async connect(transport: Transport): Promise<void> {
+		if (this.transport) await this.disconnect()
+		this.reader = new FrameReader()
+		transport.onData = bytes => this.receive(bytes)
+		transport.onClose = error => this.dropped(transport, error)
+		await transport.open()
+		this.transport = transport
+		this.state = null
+		this.info = null
+		this.wireProfile = null
+		this.emit('connect', transport)
+		const deadline = Date.now() + this.bootTimeoutMs
+		for (;;) {
+			try {
+				await this.getInfo(this.bootPollMs)
+				break
+			} catch {
+				if (this.transport !== transport) throw new Error('disconnected')
+				if (Date.now() >= deadline) {
+					await this.disconnect()
+					throw new Error('the device did not answer (is the Detent Dial firmware flashed?)')
+				}
+			}
+		}
+		await this.setStream(this.streamHz)
+	}
+
+	async disconnect(): Promise<void> {
+		const t = this.transport
+		if (!t) return
+		this.transport = null
+		try {
+			await t.send(frameSetStream(0))
+		} catch {
+			// ignore
+		}
+		t.onData = null
+		t.onClose = null
+		await t.close()
+		this.failPending()
+		this.emit('disconnect', {reason: 'closed'})
+	}
+
+	private dropped(t: Transport, error?: unknown) {
+		if (this.transport !== t) return
+		this.transport = null
+		this.failPending()
+		this.emit('disconnect', {reason: 'lost', error: error === undefined ? undefined : String((error as Error)?.message ?? error)})
+	}
+
+	private failPending() {
+		for (const resolve of this.pending.values()) resolve(-1)
+		this.pending.clear()
+	}
+
+	private async send(frame: Uint8Array) {
+		if (!this.transport) throw new Error('not connected')
+		await this.transport.send(frame)
+	}
+
+	private receive(bytes: Uint8Array) {
+		for (const f of this.reader.push(bytes)) {
+			switch (f.type) {
+				case Msg.STATE: {
+					const s = decodeState(f.payload)
+					if (!s) break
+					const prev = this.state
+					this.state = s
+					this.emit('state', s)
+					if (prev && prev.pressCount !== s.pressCount) this.emit('press', s)
+					if (prev && prev.index !== s.index && prev.profileId === s.profileId) this.emit('index', s)
+					break
+				}
+				case Msg.ACK: {
+					const a = decodeAck(f.payload)
+					if (!a) break
+					const resolve = this.pending.get(a.nonce)
+					if (resolve) {
+						this.pending.delete(a.nonce)
+						resolve(a.status)
+					}
+					break
+				}
+				case Msg.LOG:
+					this.emit('log', decodeLog(f.payload))
+					break
+				case Msg.INFO: {
+					const info = decodeInfo(f.payload)
+					if (!info) break
+					this.info = info
+					this.emit('info', info)
+					for (const w of this.infoWaiters.splice(0)) w(info)
+					break
+				}
+			}
+		}
+	}
+
+	private nextNonce(): number {
+		this.nonce = (this.nonce + 1) & 0xff
+		return this.nonce
+	}
+
+	/** Send a frame carrying `nonce` and wait for its ack, retrying on timeout. */
+	private async sendAcked(build: (nonce: number) => Uint8Array): Promise<void> {
+		let lastError = 'no ack'
+		for (let attempt = 0; attempt <= this.retries; attempt++) {
+			const nonce = this.nextNonce()
+			const status = await new Promise<number | null>((resolve, reject) => {
+				const timer = setTimeout(() => {
+					this.pending.delete(nonce)
+					resolve(null)
+				}, this.ackTimeoutMs)
+				this.pending.set(nonce, s => {
+					clearTimeout(timer)
+					resolve(s)
+				})
+				this.send(build(nonce)).catch(e => {
+					clearTimeout(timer)
+					this.pending.delete(nonce)
+					reject(e)
+				})
+			})
+			if (status === 0) return
+			if (status === -1) throw new Error('disconnected')
+			if (status !== null) throw new Error(`device rejected the request (status ${status})`)
+			lastError = `no ack after ${attempt + 1} attempts`
+		}
+		throw new Error(lastError)
+	}
+
+	/**
+	 * Apply a profile. Resolves when the device acknowledges it. A newer call
+	 * supersedes an older one that is still waiting.
+	 */
+	async setProfile(profile: Profile | WireProfile): Promise<WireProfile> {
+		const wire = 'table' in profile ? profile : toWire(profile)
+		const seq = ++this.profileSeq
+		// Firmware that still speaks protocol 1 gets the old 80-byte header (no free-wheel, fade or buzz).
+		const version = this.info?.protocolVersion ?? PROTOCOL_VERSION
+		await this.sendAcked(nonce => frameSetProfile(wire, nonce, Math.min(version, PROTOCOL_VERSION)))
+		if (seq === this.profileSeq) this.wireProfile = wire
+		return wire
+	}
+
+	async setGlobal(id: number, value: number): Promise<void> {
+		await this.sendAcked(nonce => frameSetGlobal(nonce, id, value))
+		if (this.info && id < this.info.globals.length) this.info.globals[id] = value
+	}
+
+	async setStream(rateHz: number): Promise<void> {
+		this.streamHz = rateHz
+		await this.send(frameSetStream(rateHz))
+	}
+
+	/** Biphasic torque pulse (a click). */
+	/** A torque pulse: +amp then -amp over `durationMs`, or one-sided (amp throughout). */
+	async pulse(amplitude: number, durationMs = 6, oneSided = false): Promise<void> {
+		await this.send(framePulse(amplitude, durationMs, oneSided))
+	}
+
+	async setLeds(colors: RGB[]): Promise<void> {
+		await this.send(frameSetLeds(colors))
+	}
+
+	/**
+	 * Text for a board with a display (Info.flags & SF.DISPLAY): the feel name
+	 * (Label.NAME) or the value readout (Label.VALUE). Folded to ASCII, 31
+	 * characters at most. The device falls back to its own readout when no value
+	 * text arrives for 700 ms, so keep sending it. Boards without a display ignore it.
+	 */
+	async setLabel(kind: number, text: string): Promise<void> {
+		await this.send(frameSetLabel(kind, text))
+	}
+
+	/** what: Calibrate.MOTOR | STRAIN_TARE | STRAIN_PRESSED | MOTOR_DIAGNOSE */
+	async calibrate(what: number): Promise<void> {
+		await this.send(frameCalibrate(what))
+	}
+
+	async getInfo(timeoutMs = 500): Promise<Info> {
+		const p = new Promise<Info>((resolve, reject) => {
+			const timer = setTimeout(() => {
+				const i = this.infoWaiters.indexOf(done)
+				if (i >= 0) this.infoWaiters.splice(i, 1)
+				reject(new Error('no info'))
+			}, timeoutMs)
+			const done = (info: Info) => {
+				clearTimeout(timer)
+				resolve(info)
+			}
+			this.infoWaiters.push(done)
+		})
+		await this.send(frameGetInfo())
+		return p
+	}
+}

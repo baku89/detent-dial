@@ -1,0 +1,160 @@
+# detent-dial (web)
+
+Browser library and demo for the Detent Dial haptic knob. Based on
+[SmartKnob](https://github.com/scottbez1/smartknob) by Scott Bezek
+(Copyright 2022 Scott Bezek, Apache 2.0 / CC BY 4.0), modified.
+This code: Copyright 2026 baku89, GPL-3.0-or-later.
+
+```
+npm install
+npm run setup:tweeq   # once: clone Tweeq into dev_modules/ and install its deps (needs yarn)
+npm run dev           # demo with hot reload
+npm test              # vitest: protocol, engine, simulator, demo presets
+npm run build         # type-check, then static site in dist/ (relative paths, host anywhere)
+npm run hw-check      # real knob over serial from Node (see below)
+```
+
+The demo runs without hardware: a simulator (the same haptic engine as the
+firmware plus a rotor model) stands in for the knob. "Connect knob" switches to
+a real device over Web Serial (Chrome or Edge on desktop).
+
+## Library (`src/lib`)
+
+```ts
+import {DetentDial, SimulatorTransport, WebSerialTransport, params, shapes, makeProfile} from './lib'
+
+const dial = new DetentDial({streamHz: 100})
+await dial.connect(new WebSerialTransport())   // or new SimulatorTransport()
+
+// High level: say what the knob controls.
+const volume = params.number({min: 0, max: 100, step: 1, value: 40})
+await dial.setProfile(volume.profile)
+dial.on('state', s => console.log(volume.toValue(s)))
+
+// Low level: describe the feel yourself. Energy is E(phase) over one detent
+// period with a minimum at phase 0; the library sends tau = -dE/dtheta.
+await dial.setProfile(
+	makeProfile({
+		period: (2 * Math.PI) / 24,
+		strength: 0.6,          // peak torque ratio of the landscape
+		energy: shapes.sine,    // or any (phase) => number, or an array of samples
+		viscous: 0.005,
+		clickAmp: 0.2,
+	})
+)
+
+dial.on('press', s => console.log('pressed', s.pressCount))
+await dial.pulse(0.6, 6)                       // a click
+await dial.setLeds([[255, 120, 0]])
+await dial.setGlobal(Global.TORQUE_LIMIT, 0.5)
+```
+
+- `DetentDial`: `connect(transport)`, `disconnect()`, `setProfile(profile)` (resolves
+  on the device's ack, retries on timeout, rejects when the device refuses the
+  profile), `setGlobal(id, value)`, `setStream(hz)`, `pulse(amp, ms)`,
+  `setLeds(colors)`, `calibrate(what)`, `getInfo()`. Events: `state`, `press`,
+  `index`, `log`, `info`, `connect`, `disconnect`. Latest values: `dial.state`,
+  `dial.info`, `dial.wireProfile`.
+- `params`: `number`, `integer`, `logNumber`, `enumeration`, `boolean`, `endless`,
+  `returnToCenter`, `magnetic`. Each returns `{profile, toValue(state), fromValue(value)}`;
+  `fromValue` gives the angle for a value (use it as `profile.initialAngle`).
+  Pass `feel: {...}` to override any profile field.
+- `Profile` / `makeProfile` / `toWire`: the typed profile and its conversion to the
+  wire format (differentiation, int8 quantization, scale folded into `strength`).
+- `protocol.ts`: framing (COBS + CRC-16/CCITT-FALSE) and the struct layouts. It
+  mirrors `firmware/lib/dd_core/dd_protocol.h`, which is the source of truth.
+- `engine.ts`: port of `firmware/lib/dd_core/dd_engine.cpp`. Keep both in sync.
+
+Units: angles in radians (clockwise positive seen from above), torques as a
+ratio (-1..1) of the available torque.
+
+## Transports
+
+The library does all framing, so a transport is only a byte pipe:
+
+```ts
+interface Transport {
+	readonly name: string
+	open(): Promise<void>
+	close(): Promise<void>
+	send(bytes: Uint8Array): Promise<void>
+	onData: ((bytes: Uint8Array) => void) | null   // set by the library
+	onClose: (() => void) | null                   // set by the library
+}
+```
+
+- `WebSerialTransport`: 230400 8N1 by default (the SmartKnob view_base talks
+  through a CH340, and the macOS CH340 driver corrupts data at 460800 and
+  above); `new WebSerialTransport({baudRate})` changes it, and the demo accepts
+  `?baud=115200`. DTR and RTS are released after opening so the ESP32 is not
+  held in the bootloader.
+- Opening the port can reset the ESP32, which then needs about 2.5 s before it
+  answers. `DetentDial.connect()` therefore asks for the device info every
+  300 ms for up to 5 s (`bootPollMs`, `bootTimeoutMs`) and rejects if nothing
+  answers; send profiles after it resolves. The state stream is at most 400 Hz.
+- `scripts/node-serial.ts`: `NodeSerialTransport` over the `serialport`
+  package, used by `scripts/hw-check.ts`
+  (`npx tsx scripts/hw-check.ts /dev/cu.usbserial-410 230400`, or `--sim`):
+  reads the info, sets three modest profiles, streams each for 1 s, sends a
+  pulse and sets the LEDs. It never changes the torque limit.
+- `SimulatorTransport`: engine + rotor model at 4 kHz (the firmware loop rate), speaking the same binary
+  protocol, so the library code path is identical with and without hardware.
+  Extra methods for the UI: `grab(target)`, `drag(target)`, `release()`,
+  `nudge(delta)`, `setPress(level)`, and `step(ms)` for deterministic tests
+  (`new SimulatorTransport({autoRun: false})`).
+- A WebHID transport for the Detent Dial board (native USB) can be added by
+  implementing the same interface; reports would carry the same frames.
+
+## Demo (`index.html`, `src/demo`)
+
+Preset feels, a composer (parameter type, range and step, every profile field,
+a freehand editor for one period of E(θ)), an energy landscape plot with the
+knob as a ball, a torque trace, and a device panel (info, globals, calibration,
+LEDs, log). In the console, `__dd.dial` is the `DetentDial` instance.
+
+Numbers carry units (angles in degrees, torques in percent of full torque,
+stiffness in % per degree); the wire format stays in radians and ratios. Keys:
+1 to 9 pick a feel, arrows nudge the simulated knob, Space presses, T test
+click, C connect (reuses the port granted last time, no chooser), Shift+C
+choose another port, D disconnect and free the serial port (for flashing),
+Cmd/Ctrl+P command palette. The simulator adds about 0.2 rad/s rms of velocity
+noise like the real sensor (`new SimulatorTransport({rotor: {velocityNoise: 0}})`
+turns it off).
+
+Protocol versions 3 and 4 (104-byte profile header) add to the profile:
+
+- a free-wheel for inertial scrolling, like a free-spinning mouse wheel
+  (`flyEngage`, `flyCoupling`, `flyDecay`; protocol 4, older firmware gets it off)
+- speed fade (`fadeSpeed`): detents and clicks fade out as the knob spins faster
+- buzz (`buzzAmp`, `buzzHz`, `buzzMoving`): a steady vibration, or a texture that
+  only sounds while turning
+- `dial.pulse(amp, ms, oneSided)`: an optional one-sided pulse
+- a drive for a turntable feel (`driveSpeed`, `driveTorque`; protocol 5): the
+  motor turns the knob through a slipping clutch. Pressing the knob brakes the
+  drive and the free-wheel
+- a power guard (global `BRAKE_DERATE`): torque that opposes the motion is cut
+  as the speed rises, because braking a spinning motor spikes the supply current
+- `dial.setLabel(Label.NAME | Label.VALUE, text)`: feel name and value readout for
+  a board with a display (`info.flags & SF.DISPLAY`). Text is folded to ASCII
+  ("180°" becomes "180 deg"), 31 characters at most. The demo sends both when
+  such a board is connected
+
+Firmware that still speaks version 1 gets the old 80-byte header without these
+fields, and the demo shows a notice that the firmware is older (or newer) than
+the page.
+
+The demo's feel gallery is grouped (detents, smooth, scrolling, textures,
+switches, springs and landscapes, controls, driven by the page). The scrolling
+feels show a list that moves with the knob; the "driven by the page" feels send
+pulses on a timer. `test/presets.test.ts` runs every feel in the simulator
+(sensor noise on): it must come to rest after a slow turn and after a flick,
+must not trip the oscillation guard and must stay within the torque limit.
+
+The UI is Vue 3 with [Tweeq](https://github.com/baku89/tweeq) (dark theme);
+the library in `src/lib` has no framework dependency. Tweeq is not on npm, so
+it is used as source: `npm run setup:tweeq` clones it into `dev_modules/tweeq`
+(git-ignored) and `vite.config.ts` aliases `tweeq` to its `src/`. Its code
+editor is not used, so Monaco is replaced by a stub to keep the bundle small.
+Tweeq loads the Geist fonts from Google Fonts and its icons through Iconify at
+run time. The canvases (dial, landscape, torque trace, shape editor) are plain
+canvas code in `draw.ts`, colored from Tweeq's `--tq-*` theme variables.

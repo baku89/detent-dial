@@ -1,0 +1,13 @@
+// detent-dial: browser library for the Detent Dial haptic knob.
+// Based on SmartKnob by Scott Bezek (Apache 2.0 / CC BY 4.0).
+// Copyright 2026 baku89. GPL-3.0-or-later.
+
+export * from './protocol'
+export * from './engine'
+export * from './profile'
+export * from './shapes'
+export * from './transport'
+export * from './simulator'
+export * from './dial'
+export * as params from './params'
+export type {Binding} from './params'

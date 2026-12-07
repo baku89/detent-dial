@@ -1,0 +1,467 @@
+{
+ "add_components": [
+  {
+   "designator": "J1",
+   "value": "TYPE-C-31-M-12",
+   "part_uuid": "730e76758f9742ca9ca85c73f4ec0ecd",
+   "block_name": "USB_IN",
+   "search_query": "TYPE-C-31-M-12",
+   "pins": [
+    {
+     "pin_number": "A1B12",
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "B1A12",
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "A4B9",
+     "name": "VBUS",
+     "signal_name": "VSYS"
+    },
+    {
+     "pin_number": "B4A9",
+     "name": "VBUS",
+     "signal_name": "VSYS"
+    },
+    {
+     "pin_number": "A5",
+     "name": "CC1",
+     "signal_name": "CC1"
+    },
+    {
+     "pin_number": "B5",
+     "name": "CC2",
+     "signal_name": "CC2"
+    },
+    {
+     "pin_number": "A6",
+     "name": "DP1",
+     "signal_name": "USB_DP"
+    },
+    {
+     "pin_number": "B6",
+     "name": "DP2",
+     "signal_name": "USB_DP"
+    },
+    {
+     "pin_number": "A7",
+     "name": "DN1",
+     "signal_name": "USB_DN"
+    },
+    {
+     "pin_number": "B7",
+     "name": "DN2",
+     "signal_name": "USB_DN"
+    },
+    {
+     "pin_number": "A8",
+     "name": "SBU1",
+     "signal_name": ""
+    },
+    {
+     "pin_number": "B8",
+     "name": "SBU2",
+     "signal_name": ""
+    },
+    {
+     "pin_number": "1",
+     "name": "EH",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "2",
+     "name": "EH",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "3",
+     "name": "EH",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "4",
+     "name": "EH",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "R1",
+   "value": "5.1k",
+   "part_uuid": "3614094eae9e47dbbbde1f877b2c30ef",
+   "block_name": "USB_IN",
+   "search_query": "5.1k 0402 1%",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "CC1"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "R2",
+   "value": "5.1k",
+   "part_uuid": "3614094eae9e47dbbbde1f877b2c30ef",
+   "block_name": "USB_IN",
+   "search_query": "5.1k 0402 1%",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "CC2"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "U1",
+   "value": "USBLC6-2SC6",
+   "part_uuid": "5f9a995bc73746278024add8c7b330e3",
+   "block_name": "USB_IN",
+   "search_query": "USBLC6-2SC6 ST",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "USB_DP"
+    },
+    {
+     "pin_number": 6,
+     "name": "6",
+     "signal_name": "USB_DP"
+    },
+    {
+     "pin_number": 3,
+     "name": "3",
+     "signal_name": "USB_DN"
+    },
+    {
+     "pin_number": 4,
+     "name": "4",
+     "signal_name": "USB_DN"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 5,
+     "name": "5",
+     "signal_name": "VSYS"
+    }
+   ]
+  },
+  {
+   "designator": "C1",
+   "value": "4.7uF",
+   "part_uuid": "15e034b4cdd64e4292f01bb80f418a78",
+   "block_name": "USB_IN",
+   "search_query": "4.7uF 0603 16V",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "VSYS"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "U2",
+   "value": "AP2112K-3.3",
+   "part_uuid": "8c72fdff8032447e8704660d377171f6",
+   "block_name": "LDO_3V3",
+   "search_query": "AP2112K-3.3TRG1 Diodes",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "VIN",
+     "signal_name": "VSYS"
+    },
+    {
+     "pin_number": 2,
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 3,
+     "name": "EN",
+     "signal_name": "VSYS"
+    },
+    {
+     "pin_number": 4,
+     "name": "NC",
+     "signal_name": ""
+    },
+    {
+     "pin_number": 5,
+     "name": "VOUT",
+     "signal_name": "3V3"
+    }
+   ]
+  },
+  {
+   "designator": "C2",
+   "value": "1uF",
+   "part_uuid": "115c3169541a48b3ba9c88523dfbcdee",
+   "block_name": "LDO_3V3",
+   "search_query": "1uF 0402 25V",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "VSYS"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "C3",
+   "value": "1uF",
+   "part_uuid": "115c3169541a48b3ba9c88523dfbcdee",
+   "block_name": "LDO_3V3",
+   "search_query": "1uF 0402 25V",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "C4",
+   "value": "10uF",
+   "part_uuid": "9f83e90cf78c4f3396a8045b3e521dd5",
+   "block_name": "LDO_3V3",
+   "search_query": "10uF 0603 10V",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "U3",
+   "value": "TPS2553",
+   "part_uuid": "c2b27fdddab34bb3b7e91313d5adac58",
+   "block_name": "MOTOR_PWR_SWITCH",
+   "search_query": "TPS2553DBVR",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "IN",
+     "signal_name": "VSYS"
+    },
+    {
+     "pin_number": 2,
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 3,
+     "name": "EN",
+     "signal_name": "MOT_EN"
+    },
+    {
+     "pin_number": 4,
+     "name": "/FAULT",
+     "signal_name": "MOT_FAULT"
+    },
+    {
+     "pin_number": 5,
+     "name": "ILIM",
+     "signal_name": "TPS_ILIM"
+    },
+    {
+     "pin_number": 6,
+     "name": "OUT",
+     "signal_name": "VMOT_RAW"
+    }
+   ]
+  },
+  {
+   "designator": "C5",
+   "value": "100nF",
+   "part_uuid": "2eaf9ba597d94b93917d2b625402739a",
+   "block_name": "MOTOR_PWR_SWITCH",
+   "search_query": "100nF 0402 16V",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "VSYS"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "R3",
+   "value": "24.9k",
+   "part_uuid": "aa8a7e8ede8f45ae97108d57c5a14767",
+   "block_name": "MOTOR_PWR_SWITCH",
+   "search_query": "24.9k 0402 1%",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "TPS_ILIM"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "R4",
+   "value": "100k",
+   "part_uuid": "a8fe6fdf29924f6c9dcbfa5a84a02fec",
+   "block_name": "MOTOR_PWR_SWITCH",
+   "search_query": "100k 0402 1%",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "MOT_EN"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "R5",
+   "value": "10k",
+   "part_uuid": "ffb8c4ed7d7244bc918e37313d4ca373",
+   "block_name": "MOTOR_PWR_SWITCH",
+   "search_query": "10k 0402 1%",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "MOT_FAULT"
+    }
+   ]
+  },
+  {
+   "designator": "R6",
+   "value": "50m",
+   "part_uuid": "3bcf56d05cbf4aa5a9584bd437ca1a80",
+   "block_name": "MOTOR_CURRENT_SENSE",
+   "search_query": "50mOhm 1206 1%",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "VMOT_RAW"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "VMOT"
+    }
+   ]
+  },
+  {
+   "designator": "U4",
+   "value": "INA180A2",
+   "part_uuid": "25d92ad693574bc7aaeed316d0d990ce",
+   "block_name": "MOTOR_CURRENT_SENSE",
+   "search_query": "INA180A2IDBVR",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "OUT",
+     "signal_name": "IMOT_SENSE"
+    },
+    {
+     "pin_number": 2,
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 3,
+     "name": "IN+",
+     "signal_name": "VMOT_RAW"
+    },
+    {
+     "pin_number": 4,
+     "name": "IN-",
+     "signal_name": "VMOT"
+    },
+    {
+     "pin_number": 5,
+     "name": "VS",
+     "signal_name": "3V3"
+    }
+   ]
+  },
+  {
+   "designator": "C6",
+   "value": "100nF",
+   "part_uuid": "2eaf9ba597d94b93917d2b625402739a",
+   "block_name": "MOTOR_CURRENT_SENSE",
+   "search_query": "100nF 0402 16V",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,509 @@
+// Canvas drawing for the demo: dial, energy landscape, torque trace, shape editor.
+// Copyright 2026 baku89. GPL-3.0-or-later.
+
+import {Engine, Global, PF, SF, type State, type WireProfile} from '../lib'
+
+const LABEL_FONT = '10px system-ui, sans-serif'
+
+// Everything is achromatic, from the theme's text and border colors. The accent
+// color is kept for the live marker only (needle, ball).
+const C = {
+	line: '#2a2f36',
+	dim: '#808894',
+	fg: '#e6e6e6',
+	curve: 'rgba(230,230,230,0.7)',
+	wall: 'rgba(230,230,230,0.07)',
+	accent: '#f2b84b',
+	knob: '#1b1f24',
+	knobHi: '#262b32',
+	knobEdge: '#343a43',
+}
+
+/** Take the canvas colors from Tweeq's theme variables (set on <body>). */
+export function refreshColors() {
+	const cs = getComputedStyle(document.body)
+	const v = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback
+	C.line = v('--tq-color-border', C.line)
+	C.dim = v('--tq-color-text-mute', C.dim)
+	C.fg = v('--tq-color-text', C.fg)
+	C.curve = `color-mix(in srgb, ${C.fg} 70%, transparent)`
+	C.wall = `color-mix(in srgb, ${C.fg} 7%, transparent)`
+	C.accent = v('--tq-color-accent', C.accent)
+	C.knob = v('--tq-color-input', C.knob)
+	C.knobHi = v('--tq-color-input-hover', C.knobHi)
+	C.knobEdge = v('--tq-color-neutral-hover', C.knobEdge)
+}
+
+/** Size a canvas for the device pixel ratio; returns CSS-pixel width/height. */
+export function fit(canvas: HTMLCanvasElement, aspect: number) {
+	const dpr = Math.min(2, window.devicePixelRatio || 1)
+	const w = canvas.clientWidth || canvas.width
+	// Wide panes would make the plots very tall: cap the height.
+	const h = aspect < 1 ? Math.min(220, Math.round(w * aspect)) : Math.round(w * aspect)
+	if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+		canvas.width = Math.round(w * dpr)
+		canvas.height = Math.round(h * dpr)
+	}
+	const ctx = canvas.getContext('2d')!
+	ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+	return {ctx, w, h}
+}
+
+export interface DialView {
+	state: State | null
+	wire: WireProfile | null
+	leds: [number, number, number][]
+	grabbed: boolean
+}
+
+/** Screen angle (rad, canvas convention) for a profile angle: 0 is up, clockwise positive. */
+function screenAngle(theta: number, offset: number) {
+	return theta + offset - Math.PI / 2
+}
+
+export function drawDial(canvas: HTMLCanvasElement, v: DialView) {
+	const {ctx, w, h} = fit(canvas, 1)
+	ctx.clearRect(0, 0, w, h)
+	const cx = w / 2
+	const cy = h / 2
+	const R = w * 0.36
+	const s = v.state
+	const p = v.wire
+	const angle = s?.angle ?? 0
+	const raw = s?.rawAngle ?? 0
+	const bounded = !!p && (p.flags & PF.BOUNDED) !== 0
+	const sweep = bounded ? p!.maxAngle - p!.minAngle : 0
+	const fitsTurn = bounded && sweep <= Math.PI * 1.9
+	// Center a bounded range at the top; otherwise 0 is up.
+	const offset = fitsTurn ? -(p!.minAngle + p!.maxAngle) / 2 : 0
+
+	// LEDs
+	const n = v.leds.length
+	for (let i = 0; i < n; i++) {
+		const a = (i / n) * Math.PI * 2 - Math.PI / 2
+		const [r, g, b] = v.leds[i]
+		ctx.fillStyle = `rgb(${r},${g},${b})`
+		ctx.beginPath()
+		ctx.arc(cx + Math.cos(a) * R * 1.33, cy + Math.sin(a) * R * 1.33, 3, 0, Math.PI * 2)
+		ctx.fill()
+	}
+
+	// Range track
+	const trackR = R * 1.16
+	ctx.lineWidth = 3
+	ctx.lineCap = 'round'
+	ctx.strokeStyle = C.line
+	ctx.beginPath()
+	if (fitsTurn) ctx.arc(cx, cy, trackR, screenAngle(p!.minAngle, offset), screenAngle(p!.maxAngle, offset))
+	else ctx.arc(cx, cy, trackR, 0, Math.PI * 2)
+	ctx.stroke()
+
+	if (fitsTurn) {
+		// Filled part and walls
+		ctx.strokeStyle = C.fg
+		ctx.beginPath()
+		ctx.arc(cx, cy, trackR, screenAngle(p!.minAngle, offset), screenAngle(Math.max(p!.minAngle, angle), offset))
+		ctx.stroke()
+		for (const [wall, flag] of [
+			[p!.minAngle, SF.AT_MIN],
+			[p!.maxAngle, SF.AT_MAX],
+		] as const) {
+			const a = screenAngle(wall, offset)
+			const hit = !!s && (s.flags & flag) !== 0
+			ctx.strokeStyle = hit ? C.fg : C.dim
+			ctx.lineWidth = hit ? 4 : 2
+			ctx.beginPath()
+			ctx.moveTo(cx + Math.cos(a) * (trackR - 9), cy + Math.sin(a) * (trackR - 9))
+			ctx.lineTo(cx + Math.cos(a) * (trackR + 9), cy + Math.sin(a) * (trackR + 9))
+			ctx.stroke()
+		}
+		// Overscroll past a wall
+		if (s && Math.abs(raw - angle) > 0.002 && s.flags & (SF.AT_MIN | SF.AT_MAX)) {
+			const wall = s.flags & SF.AT_MAX ? p!.maxAngle : p!.minAngle
+			ctx.strokeStyle = C.fg
+			ctx.lineWidth = 3
+			ctx.beginPath()
+			const a0 = screenAngle(wall, offset)
+			const a1 = screenAngle(raw, offset)
+			ctx.arc(cx, cy, trackR, Math.min(a0, a1), Math.max(a0, a1))
+			ctx.stroke()
+		}
+	}
+
+	// Detent ticks
+	if (p && p.period > 0) {
+		const perTurn = (Math.PI * 2) / p.period
+		if (perTurn <= 240) {
+			const i0 = Math.round(angle / p.period)
+			const span = Math.min(Math.ceil(perTurn / 2), 120)
+			ctx.lineWidth = 1.5
+			for (let i = i0 - span; i <= i0 + span; i++) {
+				const t = i * p.period
+				if (bounded && (t < p.minAngle - 1e-6 || t > p.maxAngle + 1e-6)) continue
+				if (Math.abs(t - angle) > Math.PI) continue
+				const a = screenAngle(t, offset)
+				const current = !!s && i === s.index
+				ctx.strokeStyle = current ? C.fg : C.dim
+				ctx.globalAlpha = current ? 1 : 0.55
+				const r0 = R * 1.04
+				const r1 = R * (current ? 1.11 : 1.085)
+				ctx.beginPath()
+				ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0)
+				ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1)
+				ctx.stroke()
+			}
+			ctx.globalAlpha = 1
+		}
+	}
+
+	// Knob body
+	const pressed = !!s && (s.flags & SF.PRESSED) !== 0
+	const press = Math.max(0, Math.min(1.5, s?.press ?? 0))
+	const kr = R * (1 - 0.025 * Math.min(1, press))
+	const grad = ctx.createRadialGradient(cx - R * 0.3, cy - R * 0.4, R * 0.1, cx, cy, R)
+	grad.addColorStop(0, C.knobHi)
+	grad.addColorStop(1, C.knob)
+	ctx.fillStyle = grad
+	ctx.beginPath()
+	ctx.arc(cx, cy, kr, 0, Math.PI * 2)
+	ctx.fill()
+	ctx.lineWidth = v.grabbed ? 2 : 1.5
+	ctx.strokeStyle = pressed ? C.accent : v.grabbed ? C.dim : C.knobEdge
+	ctx.stroke()
+	if (press > 0.02) {
+		ctx.strokeStyle = C.fg
+		ctx.globalAlpha = Math.min(1, press)
+		ctx.lineWidth = 3
+		ctx.beginPath()
+		ctx.arc(cx, cy, kr * 0.9, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, press))
+		ctx.stroke()
+		ctx.globalAlpha = 1
+	}
+
+	// Pointer mark (follows the raw angle so overscroll and backlash are visible)
+	const a = screenAngle(raw, offset)
+	ctx.strokeStyle = C.accent
+	ctx.lineWidth = 3
+	ctx.beginPath()
+	ctx.moveTo(cx + Math.cos(a) * kr * 0.72, cy + Math.sin(a) * kr * 0.72)
+	ctx.lineTo(cx + Math.cos(a) * kr * 0.95, cy + Math.sin(a) * kr * 0.95)
+	ctx.stroke()
+	if (Math.abs(raw - angle) > 0.002) {
+		// Value angle, when it differs (backlash, walls)
+		const av = screenAngle(angle, offset)
+		ctx.fillStyle = C.fg
+		ctx.beginPath()
+		ctx.arc(cx + Math.cos(av) * R * 1.04, cy + Math.sin(av) * R * 1.04, 2.5, 0, Math.PI * 2)
+		ctx.fill()
+	}
+}
+
+/**
+ * Energy around the current angle, integrated from the engine's own torque so
+ * the plot shows what the device really applies (strength cap, end warning,
+ * walls).
+ */
+/** A record that turns with the knob, for the turntable feels. */
+export function drawRecord(canvas: HTMLCanvasElement, s: State | null) {
+	const {ctx, w, h} = fit(canvas, 0.42)
+	ctx.clearRect(0, 0, w, h)
+	const cx = w / 2
+	const cy = h / 2
+	const R = Math.min(w, h) / 2 - 6
+	const a = (s?.rawAngle ?? 0) - Math.PI / 2 // clockwise positive, marker up at 0
+	ctx.fillStyle = C.knob
+	ctx.strokeStyle = C.knobEdge
+	ctx.lineWidth = 1.5
+	ctx.beginPath()
+	ctx.arc(cx, cy, R, 0, Math.PI * 2)
+	ctx.fill()
+	ctx.stroke()
+	// Grooves: arcs that do not close, so the rotation shows everywhere.
+	ctx.strokeStyle = C.line
+	ctx.lineWidth = 1
+	for (let i = 0; i < 9; i++) {
+		const r = R * (0.42 + 0.06 * i)
+		const start = a + i * 2.4
+		ctx.beginPath()
+		ctx.arc(cx, cy, r, start, start + Math.PI * 1.7)
+		ctx.stroke()
+	}
+	// Label and spindle
+	ctx.fillStyle = C.knobHi
+	ctx.beginPath()
+	ctx.arc(cx, cy, R * 0.34, 0, Math.PI * 2)
+	ctx.fill()
+	ctx.strokeStyle = C.dim
+	ctx.lineWidth = 2
+	ctx.beginPath()
+	ctx.moveTo(cx + Math.cos(a) * R * 0.1, cy + Math.sin(a) * R * 0.1)
+	ctx.lineTo(cx + Math.cos(a) * R * 0.3, cy + Math.sin(a) * R * 0.3)
+	ctx.stroke()
+	ctx.fillStyle = C.fg
+	ctx.beginPath()
+	ctx.arc(cx, cy, 2.5, 0, Math.PI * 2)
+	ctx.fill()
+	// Marker on the rim: the one accent, like the dial's needle.
+	ctx.fillStyle = C.accent
+	ctx.beginPath()
+	ctx.arc(cx + Math.cos(a) * R * 0.92, cy + Math.sin(a) * R * 0.92, 4, 0, Math.PI * 2)
+	ctx.fill()
+	// Speed readout
+	if (s) {
+		ctx.fillStyle = C.dim
+		ctx.font = LABEL_FONT
+		ctx.textBaseline = 'alphabetic'
+		ctx.fillText(`${((s.velocity * 60) / (2 * Math.PI)).toFixed(1)} rpm`, 6, h - 6)
+	}
+}
+
+const ROW = 30
+/** Pixels of list travel per radian of knob travel. */
+const SCROLL_PX_PER_RAD = 150
+
+/** A list that scrolls with the knob, to see inertial scrolling as well as feel it. */
+export function drawScroll(canvas: HTMLCanvasElement, wire: WireProfile | null, s: State | null) {
+	const {ctx, w, h} = fit(canvas, 0.42)
+	ctx.clearRect(0, 0, w, h)
+	if (!wire || !s) return
+	const bounded = (wire.flags & PF.BOUNDED) !== 0
+	const origin = bounded ? wire.minAngle : 0
+	// rawAngle goes past the walls, so overscroll shows as the list pulling away.
+	const px = (s.rawAngle - origin) * SCROLL_PX_PER_RAD
+	const rows = bounded ? Math.max(1, Math.round(((wire.maxAngle - wire.minAngle) * SCROLL_PX_PER_RAD + h) / ROW)) : Infinity
+	const first = Math.floor(px / ROW)
+	ctx.font = `13px ${getComputedStyle(document.body).getPropertyValue('--tq-font-ui') || 'system-ui'}`
+	ctx.textBaseline = 'middle'
+	for (let i = first - 1; i <= first + Math.ceil(h / ROW) + 1; i++) {
+		if (i < 0 && bounded) continue
+		if (i >= rows) break
+		const y = i * ROW - px
+		const n = ((i % 12) + 12) % 12
+		ctx.fillStyle = i % 2 ? C.knob : C.knobHi
+		ctx.fillRect(0, y, w, ROW - 1)
+		ctx.fillStyle = C.fg
+		ctx.globalAlpha = 0.25 + 0.06 * n
+		ctx.fillRect(10, y + 8, 14, ROW - 17)
+		ctx.globalAlpha = 1
+		ctx.fillStyle = C.dim
+		ctx.fillText(`Item ${i + 1}`, 36, y + ROW / 2)
+		ctx.fillRect(110, y + ROW / 2 - 2, 40 + ((i * 53) % 9) * 18, 4)
+	}
+	if (bounded) {
+		// Scrollbar.
+		const total = rows * ROW
+		const bar = Math.max(16, (h / total) * h)
+		const pos = Math.max(0, Math.min(h - bar, (px / (total - h)) * (h - bar)))
+		ctx.fillStyle = C.dim
+		ctx.fillRect(w - 5, pos, 3, bar)
+	}
+}
+
+/** Top of the energy plot, in torque ratio (after the torque limit) times rad. */
+const ENERGY_FULL_SCALE = 0.1
+
+function hline(ctx: CanvasRenderingContext2D, y: number, w: number, dash: number[] = []) {
+	ctx.strokeStyle = C.line
+	ctx.lineWidth = 1
+	ctx.setLineDash(dash)
+	ctx.beginPath()
+	ctx.moveTo(0, y)
+	ctx.lineTo(w, y)
+	ctx.stroke()
+	ctx.setLineDash([])
+}
+
+export function drawLandscape(canvas: HTMLCanvasElement, plot: Engine, wire: WireProfile | null, s: State | null) {
+	const {ctx, w, h} = fit(canvas, 0.3)
+	ctx.clearRect(0, 0, w, h)
+	if (!wire) return
+	const angle = s?.angle ?? 0
+	const raw = s?.rawAngle ?? angle
+	const bounded = (wire.flags & PF.BOUNDED) !== 0
+	const sweep = wire.maxAngle - wire.minAngle
+	let x0: number, x1: number
+	if (bounded && sweep <= 2.2) {
+		const m = Math.max(0.12, sweep * 0.12)
+		x0 = wire.minAngle - m
+		x1 = wire.maxAngle + m
+	} else {
+		const half = Math.min(1.1, Math.max(0.35, wire.period * 3))
+		x0 = raw - half
+		x1 = raw + half
+	}
+	const N = 320
+	const k = Math.min(wire.endStiffness, plot.global(Global.MAX_SLOPE))
+	const torqueAt = (t: number) => {
+		const tv = bounded ? Math.max(wire.minAngle, Math.min(wire.maxAngle, t)) : t
+		let tq = plot.effectiveGain(tv) * plot.tableTorque(tv)
+		if (bounded) {
+			if (t > wire.maxAngle) tq -= k * (t - wire.maxAngle)
+			else if (t < wire.minAngle) tq -= k * (t - wire.minAngle)
+		}
+		return tq
+	}
+	const xs = new Float64Array(N + 1)
+	const es = new Float64Array(N + 1)
+	const dx = (x1 - x0) / N
+	let prev = torqueAt(x0)
+	let lo = 0
+	for (let i = 0; i <= N; i++) {
+		xs[i] = x0 + i * dx
+		if (i > 0) {
+			const t = torqueAt(xs[i])
+			es[i] = es[i - 1] - 0.5 * (t + prev) * dx
+			prev = t
+		}
+		lo = Math.min(lo, es[i])
+	}
+	// Fixed vertical scale, the same for every feel: the height is the real depth
+	// (after the stiffness cap and the torque limit), so a weak detent looks
+	// shallow. Only the offset floats: the lowest point in view sits on the floor.
+	let inLo = Infinity
+	for (let i = 0; i <= N; i++) {
+		if (bounded && (xs[i] < wire.minAngle || xs[i] > wire.maxAngle)) continue
+		inLo = Math.min(inLo, es[i])
+	}
+	if (inLo !== Infinity) lo = inLo
+	const limit = plot.global(Global.TORQUE_LIMIT)
+	const pad = 14
+	const X = (t: number) => ((t - x0) / (x1 - x0)) * w
+	const Y = (e: number) => Math.max(-10, h - pad - (((e - lo) * limit) / ENERGY_FULL_SCALE) * (h - pad * 2))
+
+	// Scale: energy in torque % times rad
+	ctx.font = LABEL_FONT
+	ctx.textBaseline = 'alphabetic'
+	for (const g of [0, 0.5, 1]) {
+		const y = Math.round(h - pad - g * (h - pad * 2)) + 0.5
+		hline(ctx, y, w)
+		ctx.fillStyle = C.dim
+		ctx.fillText(g === 0 ? '0' : `${Math.round(g * ENERGY_FULL_SCALE * 100)} %·rad`, 4, y - 3)
+	}
+
+	// Walls
+	if (bounded) {
+		ctx.fillStyle = C.wall
+		ctx.globalAlpha = 0.5
+		if (wire.minAngle > x0) ctx.fillRect(0, 0, X(wire.minAngle), h)
+		if (wire.maxAngle < x1) ctx.fillRect(X(wire.maxAngle), 0, w - X(wire.maxAngle), h)
+		ctx.globalAlpha = 1
+	}
+	// Detent grid
+	if (wire.period > 0 && (x1 - x0) / wire.period < 80) {
+		ctx.strokeStyle = C.line
+		ctx.lineWidth = 1
+		ctx.beginPath()
+		for (let i = Math.ceil(x0 / wire.period); i * wire.period <= x1; i++) {
+			const x = Math.round(X(i * wire.period)) + 0.5
+			ctx.moveTo(x, 0)
+			ctx.lineTo(x, h)
+		}
+		ctx.stroke()
+	}
+	// Curve
+	ctx.strokeStyle = C.curve
+	ctx.lineWidth = 1.75
+	ctx.lineJoin = 'round'
+	ctx.beginPath()
+	for (let i = 0; i <= N; i++) {
+		const x = X(xs[i])
+		const y = Y(es[i])
+		if (i === 0) ctx.moveTo(x, y)
+		else ctx.lineTo(x, y)
+	}
+	ctx.stroke()
+	// Ball
+	const u = Math.max(0, Math.min(N, (raw - x0) / dx))
+	const i0 = Math.min(N - 1, Math.floor(u))
+	const e = es[i0] + (es[i0 + 1] - es[i0]) * (u - i0)
+	ctx.fillStyle = C.accent
+	ctx.beginPath()
+	ctx.arc(X(raw), Y(e) - 5, 5, 0, Math.PI * 2)
+	ctx.fill()
+}
+
+export class Trace {
+	private buf = new Float32Array(600)
+	private head = 0
+	push(v: number) {
+		this.buf[this.head] = v
+		this.head = (this.head + 1) % this.buf.length
+	}
+	/** Fixed scale: -100%..+100% of the motor's torque, with the torque limit marked. */
+	draw(canvas: HTMLCanvasElement, limit = 1) {
+		const {ctx, w, h} = fit(canvas, 0.17)
+		ctx.clearRect(0, 0, w, h)
+		const Y = (v: number) => h / 2 - v * (h / 2 - 4)
+		ctx.font = LABEL_FONT
+		ctx.textBaseline = 'alphabetic'
+		hline(ctx, Math.round(Y(0)) + 0.5, w)
+		ctx.fillStyle = C.dim
+		ctx.fillText('0', 4, Y(0) - 3)
+		ctx.fillText('+100%', 4, 12)
+		ctx.fillText('-100%', 4, h - 4)
+		if (limit < 0.95) {
+			hline(ctx, Math.round(Y(limit)) + 0.5, w, [3, 3])
+			hline(ctx, Math.round(Y(-limit)) + 0.5, w, [3, 3])
+			ctx.fillStyle = C.dim
+			ctx.fillText(`limit ${Math.round(limit * 100)}%`, 4, Y(limit) - 3)
+		}
+		ctx.strokeStyle = C.curve
+		ctx.lineWidth = 1.25
+		ctx.beginPath()
+		const n = this.buf.length
+		for (let i = 0; i < n; i++) {
+			const v = this.buf[(this.head + i) % n]
+			const x = (i / (n - 1)) * w
+			const y = Y(v)
+			if (i === 0) ctx.moveTo(x, y)
+			else ctx.lineTo(x, y)
+		}
+		ctx.stroke()
+	}
+}
+
+/** Shape editor: one period of energy with the detent (sample 0) in the middle. */
+export function drawEditor(canvas: HTMLCanvasElement, samples: number[]) {
+	const {ctx, w, h} = fit(canvas, 0.28)
+	ctx.clearRect(0, 0, w, h)
+	const n = samples.length
+	const pad = 10
+	ctx.strokeStyle = C.line
+	ctx.lineWidth = 1
+	ctx.beginPath()
+	ctx.moveTo(Math.round(w / 2) + 0.5, 0)
+	ctx.lineTo(Math.round(w / 2) + 0.5, h)
+	ctx.stroke()
+	// Fixed scale: energy 0 (bottom of the detent) to 1.
+	ctx.font = LABEL_FONT
+	ctx.textBaseline = 'alphabetic'
+	for (const g of [0, 0.5, 1]) {
+		const y = Math.round(h - pad - g * (h - pad * 2)) + 0.5
+		hline(ctx, y, w)
+		ctx.fillStyle = C.dim
+		ctx.fillText(String(g), 4, y - 3)
+	}
+	ctx.strokeStyle = C.curve
+	ctx.lineWidth = 2
+	ctx.lineJoin = 'round'
+	ctx.beginPath()
+	for (let k = 0; k <= n; k++) {
+		const i = (k + n / 2) % n // leftmost column is phase 0.5
+		const x = (k / n) * w
+		const y = h - pad - ((samples[i] + 1) / 2) * (h - pad * 2)
+		if (k === 0) ctx.moveTo(x, y)
+		else ctx.lineTo(x, y)
+	}
+	ctx.stroke()
+}
+
+/** Pointer position on the editor -> sample index and value. */
+export function editorHit(canvas: HTMLCanvasElement, clientX: number, clientY: number, n: number) {
+	const r = canvas.getBoundingClientRect()
+	const pad = 10
+	const k = Math.max(0, Math.min(n - 1, Math.floor(((clientX - r.left) / r.width) * n)))
+	const y = (clientY - r.top) / r.height
+	const hpx = r.height
+	const value = 1 - ((y * hpx - pad) / (hpx - pad * 2)) * 2
+	return {column: k, index: (k + n / 2) % n, value: Math.max(-1, Math.min(1, value))}
+}

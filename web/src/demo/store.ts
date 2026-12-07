@@ -1,0 +1,539 @@
+// Demo state: the device connection, the composer and what is on the knob now.
+// Copyright 2026 baku89. GPL-3.0-or-later.
+
+import {computed, reactive, ref, shallowRef, watch} from 'vue'
+
+import {
+	Calibrate,
+	DetentDial,
+	Engine,
+	Global,
+	Label,
+	PROTOCOL_VERSION,
+	SF,
+	SIMULATOR_HARDWARE,
+	SimulatorTransport,
+	WebSerialTransport,
+	toWire,
+	type Info,
+	type RGB,
+	type ShapeName,
+	type WireProfile,
+} from '../lib'
+import {
+	build,
+	feelOf,
+	fromPreset,
+	presets,
+	type HostPattern,
+	shapeSamples,
+	typeDefaults,
+	typeLabels,
+	type Built,
+	type Composer,
+	type FeelKey,
+	type ParamType,
+	type Preset,
+} from './composer'
+import {Trace} from './draw'
+import {amend, freeze, initRecorder, recordEvent, recordState, resetSamples, type Context} from './recorder'
+
+export const dial = new DetentDial({streamHz: 200})
+export const sim = shallowRef<SimulatorTransport | null>(null)
+export const connected = ref(false)
+export const connecting = ref(false)
+export const transportName = ref('')
+export const isReal = computed(() => connected.value && !sim.value)
+
+export const composer = reactive<Composer>(fromPreset(presets[0]))
+export const activePreset = ref<string | null>(presets[0].name)
+export const built = shallowRef<Built>(build(composer, true, true))
+export const wire = shallowRef<WireProfile | null>(null)
+export const limitNote = ref('')
+
+export const info = shallowRef<Info | null>(null)
+export const globals = reactive<number[]>(new Array(Global.COUNT).fill(0))
+export const streamHz = ref(200)
+export const ledColor = ref('#203040')
+export const leds = shallowRef<RGB[]>([])
+export const logLines = ref<string[]>([])
+
+/** Local copy of the profile, for drawing only. */
+export const plot = new Engine()
+export const trace = new Trace()
+
+export type NoticeKind = 'info' | 'success' | 'warning' | 'error'
+/** Short message shown in a balloon under the title bar. */
+export const notice = shallowRef<{text: string; kind: NoticeKind; id: number} | null>(null)
+let noticeTimer = 0
+let noticeId = 0
+export function notify(text: string, kind: NoticeKind = 'info') {
+	notice.value = {text, kind, id: ++noticeId}
+	clearTimeout(noticeTimer)
+	noticeTimer = window.setTimeout(() => (notice.value = null), kind === 'error' ? 7000 : 3500)
+	log(text)
+}
+
+/** Round trip of the last acknowledged profile, and a lamp that blinks on each ack. */
+export const lastAckMs = ref<number | null>(null)
+export const ackLamp = ref(false)
+let ackTimer = 0
+/** SF_RUNAWAY from the device: the oscillation guard is cutting the gains. */
+export const guardActive = ref(false)
+
+export function log(msg: string) {
+	const t = new Date().toLocaleTimeString([], {hour12: false})
+	const lines = logLines.value.concat(`${t}  ${msg}`)
+	logLines.value = lines.slice(-200)
+}
+
+// ---------------------------------------------------------------- profile
+
+let profileId = 0
+let applyTimer = 0
+let applying = false
+let applyAgain: boolean | null = null
+
+/** Rebuild the binding and send the profile. `initial` also sets the value. */
+export function apply(initial: boolean) {
+	clearTimeout(applyTimer)
+	if (initial) return void send(true)
+	applyTimer = window.setTimeout(() => send(false), 50)
+}
+
+async function send(initial: boolean) {
+	if (applying) {
+		applyAgain = applyAgain || initial
+		return
+	}
+	applying = true
+	try {
+		const b = build(composer, true, initial)
+		const p = {...b.binding.profile, profileId: (profileId = (profileId + 1) & 0xff)}
+		if (!initial) p.initialAngle = NaN // keep the knob where it is while tweaking
+		const w = toWire(p)
+		if (dial.connected) {
+			const t0 = performance.now()
+			await dial.setProfile(w)
+			lastAckMs.value = performance.now() - t0
+			recordEvent('profile', {feel: feelName.value, ackMs: Math.round(lastAckMs.value), profile: wireJson(w)})
+			ackLamp.value = true
+			clearTimeout(ackTimer)
+			ackTimer = window.setTimeout(() => (ackLamp.value = false), 250)
+		}
+		built.value = b
+		wire.value = w
+		plot.setProfile({...w, initialAngle: 0}, 0)
+		updateLimitNote()
+	} catch (e) {
+		recordEvent('profile-error', {feel: feelName.value, error: (e as Error).message})
+		notify(`Profile not applied: ${(e as Error).message}`, 'error')
+	} finally {
+		applying = false
+		if (applyAgain !== null) {
+			const again = applyAgain
+			applyAgain = null
+			void send(again)
+		}
+	}
+}
+
+function updateLimitNote() {
+	const w = wire.value
+	if (!w || !(w.strength > 0) || w.table.length < 2) return void (limitNote.value = '')
+	const ratio = plot.effectiveGain((w.minAngle + w.maxAngle) / 2) / w.strength
+	limitNote.value =
+		ratio < 0.98
+			? `Stiffness cap: detents at ${(ratio * 100).toFixed(0)}% of the set strength. Raise "Max stiffness".`
+			: ''
+}
+
+// ---------------------------------------------------------------- composer edits
+
+/** Feel of the current parameter type before any tweak: the right-click "Reset to Default" value. */
+export const feelDefaults = computed(() => feelOf(build({...composer, feel: {} as Composer['feel']}, false, true).binding.profile))
+
+/** Give the angle back its starting value (the knob itself does not move). */
+export function recenter() {
+	apply(true)
+}
+
+export function nudge(delta: number) {
+	sim.value?.nudge(delta)
+}
+
+export function selectPreset(p: Preset) {
+	Object.assign(composer, fromPreset(p))
+	activePreset.value = p.name
+	apply(true)
+}
+
+// Inputs may emit a value equal to the current one (on mount, after rounding to
+// their step); those are not edits and must not deselect the preset.
+const same = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b))
+
+/** Value shown by a number input: scaled to display units and rounded to its step. */
+export function shown(value: number, scale: number, step: number) {
+	return Math.round((value * scale) / step) * step
+}
+
+export function setType(type: ParamType) {
+	if (type === composer.type) return
+	composer.type = type
+	composer.view = null
+	composer.host = null
+	composer.opts = {...typeDefaults[type]}
+	composer.feel = feelOf(build(composer, false, true).binding.profile)
+	activePreset.value = null
+	apply(true)
+}
+
+export function setOpt(key: string, value: number | string | boolean) {
+	const cur = composer.opts[key]
+	if (cur === value || (typeof cur === 'number' && typeof value === 'number' && same(cur, value))) return
+	composer.opts[key] = value
+	activePreset.value = null
+	apply(false)
+}
+
+/** `display` is in the slider's units (value * scale, on the step grid). */
+export function setFeel(key: FeelKey, display: number, scale = 1, step = 1e-9) {
+	if (same(display, shown(composer.feel[key], scale, step))) return
+	const value = display / scale
+	composer.feel[key] = value
+	activePreset.value = null
+	apply(false)
+}
+
+// Feels driven by the page: pulses sent on a timer with dial.pulse().
+// [time ms, amplitude, length ms] within a repeating period.
+type Beat = [number, number, number]
+const MORSE_UNIT = 120
+function morse(code: string): {period: number; beats: Beat[]} {
+	const beats: Beat[] = []
+	let t = 0
+	for (const ch of code) {
+		if (ch === ' ') t += 2 * MORSE_UNIT
+		else {
+			beats.push([t, 0.35, ch === '-' ? 60 : 8])
+			t += (ch === '-' ? 4 : 2) * MORSE_UNIT
+		}
+	}
+	return {period: t + 6 * MORSE_UNIT, beats}
+}
+const hostPatterns: Record<HostPattern, {period: number; beats: Beat[]}> = {
+	metronome: {period: 2000, beats: [[0, 0.5, 8], [500, 0.25, 5], [1000, 0.25, 5], [1500, 0.25, 5]]},
+	heartbeat: {period: 1000, beats: [[0, 0.45, 40], [190, 0.3, 30]]},
+	morse: morse('... --- ...'),
+}
+let hostTimer = 0
+watch(
+	() => composer.host,
+	host => {
+		clearInterval(hostTimer)
+		if (!host) return
+		const {period, beats} = hostPatterns[host]
+		const start = performance.now()
+		let last = -1
+		hostTimer = window.setInterval(() => {
+			const t = (performance.now() - start) % period
+			for (const [at, amp, ms] of beats) {
+				// Fire the beats whose time was passed since the last tick (also across the wrap).
+				const passed = last <= t ? at > last && at <= t : at > last || at <= t
+				if (passed && connected.value) {
+					recordEvent('pulse', {amp, ms, by: host})
+					dial.pulse(amp, ms).catch(() => {})
+				}
+			}
+			last = t
+		}, 10)
+	},
+	{immediate: true}
+)
+
+export function setShape(name: ShapeName) {
+	if (name === composer.shape) return
+	composer.shape = name
+	composer.samples = shapeSamples(name)
+	activePreset.value = null
+	apply(false)
+}
+
+/** Called by the freehand editor after it changed composer.samples in place. */
+export function shapeEdited() {
+	composer.shape = 'custom'
+	activePreset.value = null
+	apply(false)
+}
+
+// ---------------------------------------------------------------- device
+
+const globalTimers = new Map<number, number>()
+
+export function setGlobal(id: number, value: number, scale = 1, step = 1e-9) {
+	if (same(value, shown(globals[id], scale, step))) return
+	value /= scale
+	globals[id] = value
+	plot.setGlobal(id, value)
+	updateLimitNote()
+	clearTimeout(globalTimers.get(id))
+	globalTimers.set(
+		id,
+		window.setTimeout(() => {
+			recordEvent('global', {id, value})
+			dial.setGlobal(id, value).catch(e => {
+				recordEvent('global-error', {id, error: (e as Error).message})
+				notify(`Global not set: ${(e as Error).message}`, 'error')
+			})
+		}, 60)
+	)
+}
+
+export function setStream(hz: number) {
+	streamHz.value = hz
+	dial.setStream(hz).catch(() => {})
+}
+
+export function setLedColor(hex: string) {
+	ledColor.value = hex
+	const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(hex)
+	if (!m) return
+	const c: RGB = [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)]
+	leds.value = new Array(dial.info?.numLeds || 8).fill(c)
+	dial.setLeds(leds.value).catch(() => {})
+}
+
+export function calibrate(what: number) {
+	notify(
+		what === Calibrate.MOTOR
+			? 'Motor calibration started. Do not touch the knob.'
+			: what === Calibrate.MOTOR_DIAGNOSE
+				? 'Motor diagnosis started. Do not touch the knob. Results appear in the Log tab.'
+				: what === Calibrate.STRAIN_TARE
+				? 'Strain tare: keep hands off'
+				: 'Strain pressed level: hold the knob down'
+	)
+	recordEvent('calibrate', {what})
+	dial.calibrate(what).catch(e => notify((e as Error).message, 'error'))
+}
+
+export function testClick() {
+	recordEvent('pulse', {amp: 0.6, ms: 6, by: 'test click'})
+	dial.pulse(0.6, 6).catch(() => {})
+}
+
+export function hardwareName(i: Info) {
+	if (i.hardware === SIMULATOR_HARDWARE) return 'Simulator'
+	return i.hardware === 0 ? 'SmartKnob view_base' : i.hardware === 1 ? 'Detent Dial' : `Hardware ${i.hardware}`
+}
+
+function takeInfo(i: Info | null) {
+	info.value = i
+	if (!i) return
+	i.globals.forEach((v, k) => {
+		if (k < Global.COUNT) {
+			globals[k] = v
+			plot.setGlobal(k, v)
+		}
+	})
+	updateLimitNote()
+}
+
+// ---------------------------------------------------------------- connection
+
+let switching = false
+
+async function afterConnect() {
+	connected.value = dial.connected
+	transportName.value = dial.transport?.name ?? ''
+	forgetLabels() // a (re)connected display gets both texts again
+	takeInfo(dial.info)
+	recordEvent('connect', {transport: transportName.value, simulated: !!sim.value, info: dial.info})
+	finishBootLog()
+	sendName()
+	const v = dial.info?.protocolVersion ?? PROTOCOL_VERSION
+	if (v < PROTOCOL_VERSION)
+		notify(`The firmware is older than this page (protocol ${v}, page ${PROTOCOL_VERSION}). Reflash it: some feels (free-wheel scrolling, and before protocol 3 speed fade and buzz) are missing.`, 'error')
+	else if (v > PROTOCOL_VERSION)
+		notify(`The firmware is newer than this page (protocol ${v}, page ${PROTOCOL_VERSION}). Reload or rebuild the page; profiles may be rejected.`, 'error')
+	setLedColor(ledColor.value)
+	await send(true)
+}
+
+export async function useSimulator() {
+	const s = new SimulatorTransport()
+	sim.value = s
+	await dial.connect(s)
+	await afterConnect()
+}
+
+export const serialSupported = WebSerialTransport.supported
+
+/** Connect the real knob (must be called from a click: it opens the port chooser). */
+export async function disconnectKnob() {
+	if (isReal.value) await dial.disconnect() // releases the serial port; the simulator takes over
+}
+
+/**
+ * Connect the real knob, or disconnect it when it is connected. A port granted
+ * earlier is reused without the chooser; `choose` forces the chooser.
+ */
+export async function connectKnob(choose = false) {
+	if (isReal.value) return disconnectKnob()
+	if (connecting.value) return
+	if (!serialSupported) {
+		notify('Web Serial is not available in this browser. Use Chrome or Edge on a desktop.', 'error')
+		return
+	}
+	// ?baud=115200 overrides the serial speed (default 230400).
+	const baud = Number(new URLSearchParams(location.search).get('baud'))
+	const t = new WebSerialTransport({baudRate: baud > 0 ? baud : undefined, reuseGranted: !choose})
+	switching = true
+	connecting.value = true
+	try {
+		// connect() closes the simulator, opens the port chooser, then waits for the
+		// ESP32 to boot (opening the port resets it; the motor needs about 2.5 s).
+		sim.value = null
+		notify('Opening the port. The knob may restart and need a few seconds.')
+		await dial.connect(t)
+		notify(`Connected: ${t.name}`, 'success')
+		await afterConnect()
+	} catch (e) {
+		notify(`Connection failed: ${(e as Error).message}`, 'error')
+		if (dial.connected) await dial.disconnect().catch(() => {})
+		await useSimulator()
+	} finally {
+		switching = false
+		connecting.value = false
+	}
+}
+
+dial.on('disconnect', d => {
+	const lost = d.reason === 'lost'
+	recordEvent('disconnect', {reason: lost ? 'lost' : 'user', error: d.error, transport: transportName.value})
+	if (lost) {
+		// Nobody asked for this: the device reset, browned out or was unplugged.
+		const simulated = !!sim.value
+		const s = freeze('disconnect', context(), {disconnect: {reason: 'port lost', error: d.error}})
+		awaitingBootLog = {id: s.id, simulated}
+	}
+	connected.value = false
+	if (switching) return // closing one transport on the way to another
+	if (lost) {
+		void sim.value?.close().catch(() => {})
+		notify(`The device dropped off${d.error ? ` (${d.error})` : ''}. An incident was saved (Incidents tab). Back on the simulator.`, 'error')
+	} else notify('Disconnected: the serial port is free. Back on the simulator.', 'warning')
+	void useSimulator()
+})
+dial.on('connect', () => {
+	resetSamples()
+	bootLog = []
+})
+dial.on('log', msg => {
+	const text = msg.trimEnd()
+	recordEvent('log', {text})
+	bootLog?.push(text)
+	log(text)
+})
+
+// ---------------------------------------------------------------- flight recorder
+
+/** Text typed in the Incidents tab, attached to the next "Report problem". */
+export const reportNote = ref('')
+
+function wireJson(w: WireProfile | null) {
+	return w ? {...w, table: Array.from(w.table)} : null
+}
+function context(): Context {
+	return {
+		feel: feelName.value,
+		simulated: !!sim.value,
+		transport: transportName.value,
+		info: info.value,
+		globals: [...globals],
+		profile: wireJson(wire.value),
+	}
+}
+
+/** Freeze the recording on demand, e.g. when the knob trembles. */
+export function reportProblem() {
+	const s = freeze('report', context(), {note: reportNote.value})
+	recordEvent('report', {id: s.id, note: reportNote.value})
+	reportNote.value = ''
+	notify('Problem reported: the last 30 s are saved (Incidents tab).', 'success')
+}
+
+// After an unexpected disconnect, the log lines of the next connection of the
+// same kind (real knob or simulator) are added to the incident: the firmware
+// prints its reset reason at boot.
+let awaitingBootLog: {id: string; simulated: boolean} | null = null
+let bootLog: string[] | null = null
+function finishBootLog() {
+	const wait = awaitingBootLog
+	if (!wait || wait.simulated !== !!sim.value) {
+		bootLog = null
+		return
+	}
+	awaitingBootLog = null
+	window.setTimeout(() => {
+		const lines = bootLog ?? []
+		bootLog = null
+		amend(wait.id, i => (i.logAfterReconnect = lines))
+	}, 3000)
+}
+void initRecorder()
+dial.on('info', takeInfo)
+// Board with a display: it draws the dial itself and gets the feel name and the
+// value readout from here. The value is resent a few times a second even when
+// unchanged, because the device drops it after 700 ms of silence.
+const hasDisplay = computed(() => connected.value && !!info.value && (info.value.flags & SF.DISPLAY) !== 0)
+const feelName = computed(() => activePreset.value ?? typeLabels[composer.type])
+let sentName: string | null = null
+let sentValue: string | null = null
+let sentValueAt = 0
+function sendName() {
+	if (!hasDisplay.value || feelName.value === sentName) return
+	sentName = feelName.value
+	dial.setLabel(Label.NAME, sentName).catch(() => {})
+}
+function forgetLabels() {
+	sentName = sentValue = null
+	sentValueAt = 0
+}
+watch([hasDisplay, feelName], sendName)
+
+dial.on('state', s => {
+	trace.push(s.torque)
+	recordState(s)
+	if (hasDisplay.value) {
+		const text = built.value.format(s)
+		const now = performance.now()
+		const since = now - sentValueAt
+		if ((text !== sentValue && since >= 50) || since >= 300) {
+			sentValue = text
+			sentValueAt = now
+			dial.setLabel(Label.VALUE, text).catch(() => {})
+		}
+	}
+	const g = (s.flags & SF.RUNAWAY) !== 0
+	if (g !== guardActive.value) {
+		guardActive.value = g
+		if (g) notify('Oscillation guard active: detent and wall gains are reduced.', 'warning')
+		else notify('Oscillation guard released.', 'success')
+	}
+})
+
+// Handy in the console: __dd.dial.setProfile(...), __dd.dial.state
+Object.assign(window, {
+	__dd: {
+		dial,
+		info,
+		reportProblem,
+		get sim() {
+			return sim.value
+		},
+		get wire() {
+			return wire.value
+		},
+	},
+})

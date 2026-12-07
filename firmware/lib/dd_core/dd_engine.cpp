@@ -1,0 +1,407 @@
+// Copyright 2026 baku89. GPL-3.0-or-later.
+#include "dd_engine.h"
+
+#include <math.h>
+#include <string.h>
+
+namespace dd {
+
+static const float INDEX_HYSTERESIS = 0.05f;  // fraction of a period
+static const float ACCEL_TF = 0.015f;         // s
+static const float FEEL_TF = 0.008f;          // s, smoothing of the velocity used by the feel terms
+static const float RUNAWAY_VELOCITY = 60.0f;  // rad/s
+static const float IDLE_VELOCITY = 0.05f;     // rad/s
+static const float IDLE_DELAY = 0.5f;         // s
+static const float IDLE_MAX_SHIFT = 0.087f;   // rad (5 deg)
+static const float IDLE_RATE = 0.5f;          // 1/s
+static const float IMPACT_MS = 6.0f;
+static const float BRAKE_MIN_TORQUE = 0.05f;  // ratio always available for braking
+static const float BUZZ_FULL_SPEED = 5.0f;    // rad/s where a PF_BUZZ_MOVING texture reaches full strength
+static const float FLY_MAX_TORQUE = 0.35f;    // ratio, limit of the free-wheel drive: enough to beat friction, easy to stop by hand
+static const float DRIVE_MAX_TORQUE = 0.4f;   // ratio
+static const float DRIVE_FRICTION = 0.07f;    // ratio, allowance for the rotor friction (measured: about 0.045 at 3.5 rad/s)
+static const float DRIVE_KI = 6.0f;           // 1/s, integral rate of the drive relative to its coupling
+static const float PRESS_BRAKE_START = 0.4f;  // normalized press where braking begins
+static const float PRESS_BRAKE = 0.08f;       // ratio per rad/s at full press
+static const float FLY_MAX_SPEED = 40.0f;     // rad/s
+static const float FLY_COAST_FRICTION = 0.4f; // rad/s^2, so the wheel really stops
+static const float FLY_CLICK_KEEP = 0.4f;     // share of click_amp kept while free-wheeling
+static const float FLY_STOP_SPEED = 0.5f;     // rad/s
+static const float FLY_GRAB_LAG = 3.0f;       // rad/s behind the wheel (plus 30% of its speed) = held back
+static const float FLY_GRAB_TIME = 0.03f;     // s
+static const float DAMP_DEADBAND = 0.25f;     // rad/s, just above the velocity noise at rest
+static const float IMPACT_MIN_SPEED = 1.5f;   // rad/s
+static const float WALL_DAMP_RAMP = 0.02f;    // rad of penetration over which the wall damping fades in
+static const float WALL_EXIT_DAMPING = 0.4f;  // fraction of end_damping applied while leaving a hard wall
+// Oscillation guard: a hand never reverses the knob this often.
+static const float GUARD_VELOCITY = 1.0f;     // rad/s, reversal hysteresis
+static const float GUARD_WINDOW = 0.4f;       // s
+static const int GUARD_REVERSALS = 9;         // reversals per window (about 11 Hz and up, for the whole window)
+static const float GUARD_RECOVER_TAU = 8.0f;  // s
+
+static inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+Engine::Engine() {
+    memset(&p_, 0, sizeof(p_));
+    g_[G_TORQUE_LIMIT] = 0.5f;  // view_base dropped off USB (direct to a Mac) on a 0.6 reversal pulse
+    g_[G_MAX_SLOPE] = 8.0f;  // measured on view_base at 4 kHz: 8 settles, 12 oscillates
+    g_[G_DELAY_COMP] = 0.003f;
+    g_[G_PRESS_THRESHOLD] = 1.0f;
+    g_[G_STRAIN_FF] = 0.0f;
+    g_[G_LED_BRIGHTNESS] = 0.3f;
+    g_[G_IDLE_CORRECTION] = 1.0f;
+    g_[G_BRAKE_DERATE] = 0.006f;  // a guess until incident logs say more
+}
+
+void Engine::setGlobal(uint8_t id, float value) {
+    if (id >= G_COUNT || !__builtin_isfinite(value)) return;
+    if (id == G_TORQUE_LIMIT || id == G_LED_BRIGHTNESS) value = clampf(value, 0, 1);
+    if (id == G_MAX_SLOPE) value = clampf(value, 0.1f, 200);
+    if (id == G_DELAY_COMP) value = clampf(value, 0, 0.02f);
+    if (id == G_BRAKE_DERATE) value = clampf(value, 0, 0.1f);
+    g_[id] = value;
+}
+
+bool Engine::setProfile(const Profile& p, float raw_angle) {
+    const ProfileHeader& h = p.h;
+    const float* f = &h.period;
+    for (int i = 0; i < 17; i++)  // period .. press_click_amp
+        if (!__builtin_isfinite(f[i])) return false;
+    if (h.table_len > MAX_TABLE || h.table_len == 1) return false;
+    if (h.period < 0 || h.strength < 0 || h.backlash < 0 || h.viscous < 0 || h.coulomb < 0) return false;
+    if (h.end_stiffness < 0 || h.end_damping < 0 || h.clutch_angle < 0 || h.warn_range < 0) return false;
+    if (!__builtin_isfinite(h.fly_engage) || !__builtin_isfinite(h.fly_coupling) || !__builtin_isfinite(h.fly_decay)) return false;
+    if (h.fly_engage < 0 || h.fly_coupling < 0 || h.fly_decay < 0) return false;
+    if (!__builtin_isfinite(h.fade_speed) || !__builtin_isfinite(h.buzz_amp) || !__builtin_isfinite(h.buzz_hz)) return false;
+    if (h.fade_speed < 0 || h.buzz_amp < 0 || h.buzz_hz < 0) return false;
+    if (!__builtin_isfinite(h.drive_speed) || !__builtin_isfinite(h.drive_torque) || h.drive_torque < 0) return false;
+    bool bounded = h.flags & PF_BOUNDED;
+    if (bounded && !(h.max_angle >= h.min_angle)) return false;
+    if ((h.flags & PF_TABLE_SPAN) && (!bounded || h.max_angle <= h.min_angle)) return false;
+
+    float theta = has_origin_ ? raw_angle - origin_ : 0;
+    if (!__builtin_isnan(h.initial_angle)) {
+        if (!__builtin_isfinite(h.initial_angle)) return false;
+        theta = h.initial_angle;
+    }
+    if (bounded) theta = clampf(theta, h.min_angle, h.max_angle);
+
+    p_ = p;
+    origin_ = raw_angle - theta;
+    has_origin_ = true;
+    theta_ = theta_e_ = value_angle_ = theta;
+    index_ = h.period > 0 ? (int32_t)lroundf(theta / h.period) : 0;
+    wall_ = 0;
+    flags_ = 0;
+    fly_w_ = 0;
+    fly_lag_ = 0;
+    drive_i_ = 0;
+    friction_anchor_ = theta;
+    guard_scale_ = 1;
+    guard_count_ = 0;
+
+    // Steepest slope of the table, in ratio per rad at strength 1.
+    max_table_slope_ = 0;
+    int n = h.table_len;
+    if (n >= 2) {
+        bool span = h.flags & PF_TABLE_SPAN;
+        float per_step = span ? (n - 1) / (h.max_angle - h.min_angle) : (h.period > 0 ? n / h.period : 0);
+        int steps = span ? n - 1 : n;
+        for (int i = 0; i < steps; i++) {
+            // Only restoring segments (torque falling with angle) act as a spring.
+            float d = -(float)(p.table[(i + 1) % n] - p.table[i]) / 127.0f * per_step;
+            if (d > max_table_slope_) max_table_slope_ = d;
+        }
+    }
+    return true;
+}
+
+void Engine::pulse(float amp, float ms, bool biphasic) {
+    if (!__builtin_isfinite(amp) || !__builtin_isfinite(ms) || ms <= 0) return;
+    // Take a free slot, or replace the pulse closest to its end.
+    Pulse* slot = &pulses_[0];
+    for (Pulse& p : pulses_) {
+        if (p.t >= p.total) { slot = &p; break; }
+        if (p.total - p.t < slot->total - slot->t) slot = &p;
+    }
+    slot->amp = clampf(amp, -1, 1);
+    slot->total = clampf(ms, 0.5f, 100) * 0.001f;
+    slot->t = 0;
+    slot->biphasic = biphasic;
+}
+
+float Engine::tableTorque(float angle, float* slope) const {
+    const ProfileHeader& h = p_.h;
+    int n = h.table_len;
+    if (slope) *slope = 0;
+    if (n < 2) return 0;
+    float u, per_step;
+    int i0, i1;
+    if (h.flags & PF_TABLE_SPAN) {
+        per_step = (n - 1) / (h.max_angle - h.min_angle);
+        u = clampf((angle - h.min_angle) * per_step, 0, (float)(n - 1));
+        i0 = (int)u;
+        if (i0 > n - 2) i0 = n - 2;
+        i1 = i0 + 1;
+    } else {
+        if (h.period <= 0) return 0;
+        per_step = n / h.period;
+        float x = angle / h.period;
+        x -= floorf(x);
+        u = x * n;
+        i0 = (int)u;
+        if (i0 >= n) i0 = n - 1;
+        i1 = (i0 + 1) % n;
+    }
+    float a = p_.table[i0] / 127.0f, b = p_.table[i1] / 127.0f;
+    if (slope) *slope = (b - a) * per_step;
+    return a + (b - a) * (u - i0);
+}
+
+float Engine::update(float raw_angle, float velocity, float dt) {
+    const ProfileHeader& h = p_.h;
+    if (!has_origin_) {
+        origin_ = raw_angle;
+        has_origin_ = true;
+    }
+    if (!(dt > 0)) dt = 0.001f;
+    const bool bounded = h.flags & PF_BOUNDED;
+    float theta = raw_angle - origin_;
+
+    // Slip clutch: past the limit the wall travels with the knob.
+    if (bounded && h.clutch_angle > 0) {
+        float over = theta - (h.max_angle + h.clutch_angle);
+        float under = theta - (h.min_angle - h.clutch_angle);
+        float slip = over > 0 ? over : (under < 0 ? under : 0);
+        origin_ += slip;
+        theta -= slip;
+        friction_anchor_ -= slip;
+    }
+    theta_ = theta;
+
+    // Backlash: the landscape only follows after the play is taken up.
+    float half = h.backlash * 0.5f;
+    if (theta - theta_e_ > half) theta_e_ = theta - half;
+    else if (theta_e_ - theta > half) theta_e_ = theta + half;
+
+    float tv = bounded ? clampf(theta_e_, h.min_angle, h.max_angle) : theta_e_;
+    value_angle_ = tv;
+
+    // Speed fade: 1 at rest, 0.5 at fade_speed, towards 0 when spun fast.
+    float fade = 1;
+    if (h.fade_speed > 0) {
+        float r = feel_velocity_ / h.fade_speed;
+        fade = 1 / (1 + r * r);
+    }
+
+    uint8_t flags = 0;
+    float torque = 0;
+    float stiffness = 0;  // local restoring stiffness, for the automatic damping
+    float land = 0, land_slope = 0;
+
+    // Energy landscape (the table already holds -dE/dtheta).
+    if (h.table_len >= 2 && h.strength > 0) {
+        float gain = h.strength * guard_scale_ * fade;
+        if (bounded && h.warn_range > 0 && h.warn_gain != 0) {
+            float d = fminf(tv - h.min_angle, h.max_angle - tv);
+            if (d < h.warn_range) gain *= 1 + h.warn_gain * (1 - d / h.warn_range);
+        }
+        if (max_table_slope_ > 0 && max_table_slope_ * gain > g_[G_MAX_SLOPE]) gain = g_[G_MAX_SLOPE] / max_table_slope_;
+        float s;
+        land = gain * tableTorque(tv, &s);
+        land_slope = gain * s;
+        torque += land;
+        if (land_slope < 0) stiffness -= land_slope;
+    }
+
+    // Index and the click when it changes.
+    if (h.period > 0) {
+        float x = tv / h.period;
+        if (fabsf(x - index_) > 0.5f + INDEX_HYSTERESIS) {
+            index_ = (int32_t)lroundf(x);
+            // While the free-wheel spins, the detents fade but the clicks stay audible:
+            // a run of faint ticks whose pitch falls as the wheel runs down.
+            float keep = fly_w_ != 0 ? FLY_CLICK_KEEP : 0;
+            float amp = h.click_amp * fmaxf(fade, keep);
+            if (amp > 0.01f) pulse(velocity >= 0 ? -amp : amp, h.click_ms, true);
+        }
+    } else {
+        index_ = 0;
+    }
+
+    // Walls.
+    int wall = 0;
+    if (bounded) {
+        float pen = theta > h.max_angle ? theta - h.max_angle : (theta < h.min_angle ? theta - h.min_angle : 0);
+        if (pen != 0) {
+            wall = pen > 0 ? 1 : -1;
+            flags |= wall > 0 ? SF_AT_MAX : SF_AT_MIN;
+            if (wall != wall_) {
+                entry_speed_ = fabsf(velocity);
+                // Only a real hit gets an impact. A knob resting on a detent that sits at
+                // the wall crosses the edge all the time with sensor noise.
+                if (h.end_impact > 0 && entry_speed_ > IMPACT_MIN_SPEED)
+                    pulse(-wall * clampf(h.end_impact * (entry_speed_ - IMPACT_MIN_SPEED), 0, 1), IMPACT_MS, false);
+                if (entry_speed_ <= IMPACT_MIN_SPEED) entry_speed_ = 0;
+            }
+            float k = fminf(h.end_stiffness, g_[G_MAX_SLOPE]) * guard_scale_;  // same limit as detents: stiffer rings
+            torque -= k * pen;
+            // Inside the wall the landscape is frozen at its edge value: it is no spring
+            // there, and counting it would double the damping.
+            stiffness = k;
+            bool pushing = velocity * wall > 0;
+            // Full damping going in. Coming out, a hard wall keeps a little so a released
+            // knob does not rattle against it; a soft end damps both ways.
+            float d = h.end_damping * (1 + entry_speed_ * 0.2f);
+            if (!pushing && !(h.flags & PF_END_SOFT)) d *= WALL_EXIT_DAMPING;
+            // Fade the damping in over the first degree and ignore velocity below the noise
+            // floor: a knob resting on a detent at the wall sits right on this edge, and
+            // damping that switches with the sign of noisy velocity keeps it buzzing.
+            d *= clampf(fabsf(pen) / WALL_DAMP_RAMP, 0, 1);
+            float wv = velocity > DAMP_DEADBAND ? velocity - DAMP_DEADBAND : (velocity < -DAMP_DEADBAND ? velocity + DAMP_DEADBAND : 0);
+            torque -= d * wv;
+        }
+    }
+    wall_ = wall;
+
+    // Velocity dependent terms.
+    // Dry friction as a bristle: a spring to an anchor that is dragged along once the
+    // spring force reaches the friction level. It depends on position only, so sensor
+    // noise in the velocity cannot make it tremble (a sign(velocity) model does).
+    if (h.coulomb > 0) {
+        float kf = g_[G_MAX_SLOPE] * guard_scale_;
+        float reach = h.coulomb / kf;
+        float d = theta - friction_anchor_;
+        if (d > reach) { friction_anchor_ = theta - reach; d = reach; }
+        else if (d < -reach) { friction_anchor_ = theta + reach; d = -reach; }
+        else stiffness += kf;  // sticking: the bristle is a spring like any other
+        torque -= kf * d;
+    } else {
+        friction_anchor_ = theta;
+    }
+    // The stabilizing damping needs the fastest velocity available; the feel terms use a
+    // smoother copy so that sensor noise is not turned into a gritty torque.
+    feel_velocity_ += (velocity - feel_velocity_) * (dt / (FEEL_TF + dt));
+    // Soft threshold: below the sensor noise floor the damping would only add hiss, and
+    // friction already stops oscillations that small.
+    float dv = velocity > DAMP_DEADBAND ? velocity - DAMP_DEADBAND : (velocity < -DAMP_DEADBAND ? velocity + DAMP_DEADBAND : 0);
+    torque -= stiffness * g_[G_DELAY_COMP] * dv;
+    torque -= h.viscous * feel_velocity_;
+    // Free-wheel. While the hand turns the knob faster than the wheel, the wheel just takes
+    // that speed (no torque, so a flick feels light). Otherwise the wheel runs down on its
+    // own and pulls the knob along. If the knob falls well behind (a hand holds it, or a
+    // wall), the wheel lets go at once instead of fighting.
+    if (h.fly_engage > 0 && h.fly_coupling > 0 && wall == 0) {
+        float v = feel_velocity_;
+        if (fabsf(v) > fabsf(fly_w_) && fabsf(v) > h.fly_engage && (fly_w_ == 0 || v * fly_w_ > 0)) {
+            fly_w_ = clampf(v, -FLY_MAX_SPEED, FLY_MAX_SPEED);
+            fly_lag_ = 0;
+        } else if (fly_w_ != 0) {
+            float dir = fly_w_ > 0 ? 1.0f : -1.0f;
+            fly_w_ -= (h.fly_decay * fly_w_ + dir * FLY_COAST_FRICTION) * dt;
+            float lag = (fly_w_ - v) * dir;  // how far the knob is behind the wheel
+            fly_lag_ = lag > FLY_GRAB_LAG + 0.3f * fabsf(fly_w_) ? fly_lag_ + dt : 0;
+            if (fly_w_ * dir < FLY_STOP_SPEED || fly_lag_ > FLY_GRAB_TIME) {
+                fly_w_ = 0;
+                fly_lag_ = 0;
+            } else {
+                torque += clampf(h.fly_coupling * (fly_w_ - v), -FLY_MAX_TORQUE, FLY_MAX_TORQUE);
+            }
+        }
+    } else {
+        fly_w_ = 0;  // a wall stops the wheel dead
+        fly_lag_ = 0;
+    }
+    // Pressing down on the knob works like a finger on a spinning wheel: it brakes.
+    float brake = clampf((press_ - PRESS_BRAKE_START) / (1 - PRESS_BRAKE_START), 0, 1);
+
+    // Drive (turntable).
+    if (h.drive_speed != 0 && h.drive_torque > 0 && wall == 0) {
+        float k = h.fly_coupling > 0 ? h.fly_coupling : 0.05f;
+        // The clutch torque is what the hand feels on top of the motor's own friction, so
+        // a weak clutch still reaches the speed: it only spins up slower and yields easier.
+        float limit = (fminf(h.drive_torque, DRIVE_MAX_TORQUE) + DRIVE_FRICTION) * (1 - brake);
+        float err = clampf(h.drive_speed, -FLY_MAX_SPEED, FLY_MAX_SPEED) - feel_velocity_;
+        // The integral makes up for friction so the platter reaches its speed; held by a
+        // hand it winds up to the clutch limit and no further.
+        drive_i_ = clampf(drive_i_ + DRIVE_KI * k * err * dt, -limit, limit);
+        torque += clampf(k * err + drive_i_, -limit, limit);
+    } else {
+        drive_i_ = 0;
+    }
+    if (brake > 0 && (h.fly_engage > 0 || h.drive_speed != 0)) {
+        fly_w_ = 0;
+        torque -= PRESS_BRAKE * brake * feel_velocity_;
+    }
+    float a = (feel_velocity_ - last_velocity_) / dt;
+    last_velocity_ = feel_velocity_;
+    accel_ += (a - accel_) * (dt / (ACCEL_TF + dt));
+    if (h.inertia != 0) torque -= clampf(h.inertia * accel_, -0.5f, 0.5f);
+
+    // Buzz.
+    if (h.buzz_amp > 0 && h.buzz_hz > 0) {
+        buzz_phase_ += clampf(h.buzz_hz, 5, 400) * dt;
+        buzz_phase_ -= floorf(buzz_phase_);
+        float amp = fminf(h.buzz_amp, 0.5f);
+        if (h.flags & PF_BUZZ_MOVING) amp *= fminf(1.0f, fabsf(feel_velocity_) / BUZZ_FULL_SPEED);
+        torque += amp * sinf(6.2831853f * buzz_phase_);
+    }
+
+    // Transient pulse.
+    for (Pulse& p : pulses_) {
+        if (p.t >= p.total) continue;
+        bool second = p.biphasic && p.t >= p.total * 0.5f;
+        torque += second ? -p.amp : p.amp;
+        p.t += dt;
+    }
+
+    // Idle correction: at rest slightly off a minimum, move the landscape under the knob
+    // so the motor does not push against friction forever.
+    idle_ewma_ += (velocity - idle_ewma_) * fminf(1.0f, dt * 1.0f);
+    if (fabsf(idle_ewma_) > IDLE_VELOCITY || fabsf(velocity) > 1.0f) idle_time_ = 0;
+    else idle_time_ += dt;
+    // At rest, let the friction bristle relax too so no torque is held for nothing.
+    if (g_[G_IDLE_CORRECTION] > 0 && idle_time_ > IDLE_DELAY)
+        friction_anchor_ += (theta_ - friction_anchor_) * fminf(1.0f, IDLE_RATE * 4 * dt);
+    if (g_[G_IDLE_CORRECTION] > 0 && idle_time_ > IDLE_DELAY && wall == 0 && land_slope < 0 && land != 0) {
+        float delta = -land / land_slope;  // distance to the equilibrium
+        if (fabsf(delta) < IDLE_MAX_SHIFT) {
+            float shift = delta * fminf(1.0f, IDLE_RATE * dt);
+            origin_ -= shift;
+            theta_e_ += shift;
+            theta_ += shift;
+            friction_anchor_ += shift;
+        }
+    }
+
+    // Oscillation guard: count velocity reversals; too many in a short window means the
+    // loop is ringing, so cut the spring gains and let them recover slowly.
+    int dir = velocity > GUARD_VELOCITY ? 1 : (velocity < -GUARD_VELOCITY ? -1 : guard_dir_);
+    if (dir != guard_dir_) {
+        guard_dir_ = dir;
+        guard_count_++;
+    }
+    guard_t_ += dt;
+    if (guard_t_ >= GUARD_WINDOW) {
+        if (guard_count_ >= GUARD_REVERSALS) guard_scale_ = fmaxf(0.05f, guard_scale_ * 0.5f);
+        guard_t_ = 0;
+        guard_count_ = 0;
+    }
+    guard_scale_ += (1 - guard_scale_) * fminf(1.0f, dt / GUARD_RECOVER_TAU);
+    if (guard_scale_ < 0.9f) flags |= SF_RUNAWAY;
+
+    if (fabsf(velocity) > RUNAWAY_VELOCITY) {
+        torque = 0;
+        flags |= SF_RUNAWAY;
+    }
+    flags_ = flags;
+    float out = clampf(torque, -1, 1) * g_[G_TORQUE_LIMIT];
+    // Power guard: when the torque opposes the motion, leave room for the back-EMF.
+    if (out * velocity < 0) {
+        float room = fmaxf(BRAKE_MIN_TORQUE, g_[G_TORQUE_LIMIT] - g_[G_BRAKE_DERATE] * fabsf(velocity));
+        out = clampf(out, -room, room);
+    }
+    return out;
+}
+
+}  // namespace dd

@@ -1,0 +1,28 @@
+.DS_Store
+__pycache__/
+node_modules/
+
+# Working notes and local tooling (not published)
+/HANDOFF.md
+/CLAUDE.md
+/.claude/
+/.playwright-mcp/
+/docs/easyeda-brief.md
+/docs/discord-notes.md
+/docs/ref/
+/tools/
+
+# Upstream SmartKnob checkout: see https://github.com/scottbez1/smartknob
+/smartknob/
+
+# EasyEDA automatic backups
+/easyeda/*_backup/
+
+# Firmware build output and the flash dump of one particular unit
+/firmware/.pio/
+/firmware/backup/
+
+# Web build output, vendored Tweeq, incident logs
+/web/dist/
+/web/dev_modules/
+/web/logs/

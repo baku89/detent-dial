@@ -1,0 +1,165 @@
+// Detent Dial wire protocol. Copyright 2026 baku89. GPL-3.0-or-later.
+//
+// Framing (serial): COBS([type u8][payload ...][crc16-ccitt LE]) followed by 0x00.
+// All multi-byte fields are little-endian. Floats are IEEE754 binary32.
+// Angles are radians, positive = clockwise seen from above. Torques are ratios
+// (-1..1) of the available torque. This header is the single source of truth;
+// web/src/protocol.ts mirrors it.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+namespace dd {
+
+static const uint8_t PROTOCOL_VERSION = 5;  // 5: drive (turntable) fields. ProfileHeader is 112 bytes
+static const size_t MAX_TABLE = 256;
+static const size_t MAX_FRAME = 400;  // decoded bytes: type + payload + crc
+
+// Device -> host
+enum : uint8_t {
+    MSG_STATE = 0x01,
+    MSG_ACK = 0x02,
+    MSG_LOG = 0x03,   // payload: UTF-8 text, no terminator
+    MSG_INFO = 0x04,
+};
+// Host -> device
+enum : uint8_t {
+    MSG_SET_PROFILE = 0x10,
+    MSG_GET_INFO = 0x11,    // no payload
+    MSG_SET_STREAM = 0x12,  // u16 rate_hz (0 = off, max 400)
+    MSG_PULSE = 0x14,       // f32 amplitude, f32 duration_ms, optional u8 shape (0 = biphasic, 1 = one-sided)
+    MSG_SET_LEDS = 0x15,    // u8 count, then count * (r, g, b)
+    MSG_CALIBRATE = 0x16,   // u8 what: 0 = motor, 1 = strain tare, 2 = strain "pressed" level, 3 = motor diagnosis
+    MSG_SET_GLOBAL = 0x17,  // u8 nonce, u8 id, f32 value
+    MSG_SET_LABEL = 0x18,   // u8 kind (0 = feel name, 1 = value text), then ASCII text (max 31). For boards with a display
+};
+
+enum : uint8_t {  // Profile.flags
+    PF_BOUNDED = 1 << 0,     // min_angle/max_angle are walls
+    PF_END_SOFT = 1 << 1,    // overscroll style ends (two-sided damping)
+    PF_TABLE_SPAN = 1 << 2,  // table maps [min_angle, max_angle] instead of one period
+    PF_BUZZ_MOVING = 1 << 3, // the buzz only sounds while the knob turns (a texture)
+};
+
+enum : uint8_t {  // State.flags
+    SF_PRESSED = 1 << 0,
+    SF_AT_MIN = 1 << 1,
+    SF_AT_MAX = 1 << 2,
+    SF_CALIBRATED = 1 << 3,
+    SF_STRAIN_OK = 1 << 4,
+    SF_RUNAWAY = 1 << 5,     // over speed, or the oscillation guard has cut the gains
+    SF_DISPLAY = 1 << 6,     // Info.flags only: the board has a display and takes MSG_SET_LABEL
+};
+
+enum : uint8_t {  // MSG_SET_GLOBAL ids
+    G_TORQUE_LIMIT = 0,     // 0..1, scales every torque (power budget)
+    G_MAX_SLOPE = 1,        // ratio/rad, stiffness cap for stability
+    G_DELAY_COMP = 2,       // seconds, loop delay estimate used for automatic damping
+    G_PRESS_THRESHOLD = 3,  // normalized press level counted as "pressed"
+    G_STRAIN_FF = 4,        // strain counts per unit torque, subtracted from the reading
+    G_LED_BRIGHTNESS = 5,   // 0..1
+    G_IDLE_CORRECTION = 6,  // 0/1
+    G_BRAKE_DERATE = 7,     // ratio per rad/s: torque that opposes the motion is cut by this times the speed
+                            // (braking a spinning motor adds its back-EMF to the drive voltage: a current spike)
+    G_COUNT
+};
+
+#pragma pack(push, 1)
+struct ProfileHeader {      // MSG_SET_PROFILE payload, followed by int8 table[table_len]
+    uint8_t nonce;
+    uint8_t flags;
+    uint16_t table_len;     // 0..MAX_TABLE. sample = torque ratio * 127 (before strength)
+    float initial_angle;    // angle to assign to the current pose; NaN = keep current angle
+    float period;           // rad. detent pitch: table period, index grid, click grid. 0 = none
+    float strength;         // scales the table
+    float viscous;          // ratio per rad/s
+    float coulomb;          // ratio
+    float inertia;          // ratio per rad/s^2
+    float backlash;         // rad of play before the landscape follows a reversal
+    float click_amp;        // ratio. pulse when the index changes
+    float click_ms;
+    float min_angle;
+    float max_angle;
+    float end_stiffness;    // ratio per rad
+    float end_damping;      // ratio per rad/s
+    float end_impact;       // ratio per rad/s of entry speed, played as a pulse
+    float clutch_angle;     // rad past the wall where the wall starts to slip. 0 = never
+    float warn_range;       // rad before an end where detents get heavier
+    float warn_gain;        // strength multiplier - 1 at the wall
+    float press_click_amp;  // ratio. local click on press and release
+    uint8_t profile_id;     // echoed in State
+    uint8_t reserved[3];
+    // Free-wheel (inertial scrolling, like a free-spinning mouse wheel). A flick faster
+    // than fly_engage is remembered as the wheel speed; the motor then keeps the knob
+    // turning at that speed while it decays. The wheel never goes faster than the hand
+    // made it, and it lets go as soon as the knob is held back.
+    float fly_engage;       // rad/s. flick speed that starts the wheel. 0 = off
+    float fly_coupling;     // ratio per rad/s: how hard the wheel pulls the knob along
+    float fly_decay;        // 1/s, how fast the wheel runs down
+    float fade_speed;       // rad/s. detents and clicks fade out as the knob spins faster. 0 = never
+    float buzz_amp;         // ratio. steady vibration
+    float buzz_hz;          // Hz, 5..400
+    // Drive (turntable): the motor turns the knob at a steady speed through a slipping
+    // clutch. A hand can hold it or scratch it; when let go it spins back up.
+    float drive_speed;      // rad/s, signed. 0 = off
+    float drive_torque;     // ratio. the most the clutch transmits (how hard it pulls)
+};
+struct State {              // MSG_STATE payload
+    uint32_t millis;
+    float angle;            // value angle: backlash applied, clamped to the range
+    float raw_angle;        // unclamped (shows overscroll past a wall)
+    float velocity;         // rad/s
+    float torque;           // commanded ratio
+    float press;            // normalized, 1 = calibrated press
+    int32_t index;          // round(angle / period)
+    uint8_t flags;
+    uint8_t press_count;    // increments on every press
+    uint8_t profile_id;
+    uint8_t reserved;
+};
+struct Ack {
+    uint8_t nonce;
+    uint8_t status;         // 0 = ok
+};
+struct Info {
+    uint8_t protocol_version;
+    uint8_t hardware;       // 0 = SmartKnob view_base, 1 = Detent Dial
+    uint8_t fw_major;
+    uint8_t fw_minor;
+    uint8_t flags;          // SF_CALIBRATED, SF_STRAIN_OK
+    uint8_t num_leds;
+    uint16_t loop_hz;       // measured haptic loop rate
+    float globals[G_COUNT];
+};
+#pragma pack(pop)
+
+static_assert(sizeof(ProfileHeader) == 112, "ProfileHeader layout");
+static_assert(sizeof(State) == 32, "State layout");
+static_assert(sizeof(Info) == 8 + 4 * G_COUNT, "Info layout");
+
+uint16_t crc16(const uint8_t* data, size_t len);
+// Returns encoded length (without the trailing 0). dst needs len + len/254 + 1 bytes.
+size_t cobsEncode(const uint8_t* src, size_t len, uint8_t* dst);
+// Returns decoded length, or 0 on malformed input.
+size_t cobsDecode(const uint8_t* src, size_t len, uint8_t* dst);
+// Builds a complete frame (COBS + trailing 0) into out; returns its length.
+size_t buildFrame(uint8_t type, const void* payload, size_t len, uint8_t* out);
+
+// Accumulates bytes and yields validated frames.
+class FrameReader {
+   public:
+    // Feed one byte. Returns true when a frame is ready: type() and payload()/size().
+    bool feed(uint8_t b);
+    uint8_t type() const { return decoded_[0]; }
+    const uint8_t* payload() const { return decoded_ + 1; }
+    size_t size() const { return size_; }
+
+   private:
+    uint8_t raw_[MAX_FRAME + MAX_FRAME / 254 + 2];
+    uint8_t decoded_[MAX_FRAME];
+    size_t raw_len_ = 0;
+    size_t size_ = 0;
+    bool overflow_ = false;
+};
+
+}  // namespace dd

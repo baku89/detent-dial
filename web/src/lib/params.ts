@@ -1,0 +1,306 @@
+// Parameter bindings: describe what the knob controls, get a profile and the
+// mapping between State and a value.
+// Copyright 2026 baku89. GPL-3.0-or-later.
+
+import {makeProfile, type EnergyInput, type Profile} from './profile'
+import type {State} from './protocol'
+import {shapes} from './shapes'
+
+export interface Binding<T> {
+	profile: Profile
+	/** Value for a device state. */
+	toValue(state: Pick<State, 'angle' | 'index'>): T
+	/** Angle that represents a value (use as profile.initialAngle). */
+	fromValue(value: T): number
+}
+
+export type Ends = 'hard' | 'soft'
+
+interface Common {
+	/** Overrides applied last to the generated profile. */
+	feel?: Partial<Profile>
+	/** Landscape for the detents. Default: sine. */
+	energy?: EnergyInput
+}
+
+const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v)
+
+function ends(kind: Ends): Partial<Profile> {
+	return kind === 'soft'
+		? {softEnds: true, endStiffness: 3, endDamping: 0.06, endImpact: 0, clutchAngle: 0}
+		: {softEnds: false, endStiffness: 20, endDamping: 0.1, endImpact: 0.08}
+}
+
+function finish<T>(profile: Profile, b: Omit<Binding<T>, 'profile'>, value: T | undefined, feel?: Partial<Profile>): Binding<T> {
+	const p = {...profile, ...feel}
+	if (value !== undefined) p.initialAngle = b.fromValue(value)
+	return {profile: p, ...b}
+}
+
+export interface NumberOptions extends Common {
+	min: number
+	max: number
+	/** Value increment. With `detents` each step is a detent. */
+	step?: number
+	/** Default: true when `step` is given. */
+	detents?: boolean
+	ends?: Ends
+	/** Total rotation from min to max, rad. Default: steps * anglePerStep, or 270 deg. */
+	sweep?: number
+	/** rad per step when `sweep` is not given. Default chosen from the step count. */
+	anglePerStep?: number
+	value?: number
+	strength?: number
+}
+
+/** A number between min and max, continuous or stepped. */
+export function number(o: NumberOptions): Binding<number> {
+	const range = o.max - o.min
+	const steps = o.step ? Math.max(1, Math.round(range / o.step)) : 0
+	const detents = o.detents ?? steps > 0
+	const perStep = o.anglePerStep ?? clamp((1.5 * Math.PI) / Math.max(1, steps), 0.05, 0.6)
+	const sweep = o.sweep ?? (steps ? steps * perStep : 1.5 * Math.PI)
+	const period = steps ? sweep / steps : 0
+	const profile = makeProfile({
+		bounded: true,
+		minAngle: 0,
+		maxAngle: sweep,
+		period,
+		strength: detents ? (o.strength ?? 0.5) : 0,
+		energy: detents ? (o.energy ?? shapes.sine) : undefined,
+		clickAmp: detents && period < 0.12 ? 0.25 : 0,
+		viscous: detents ? 0.005 : 0.01,
+		...ends(o.ends ?? 'hard'),
+	})
+	return finish(
+		profile,
+		{
+			toValue(s) {
+				if (steps && detents) return o.min + clamp(s.index, 0, steps) * (range / steps)
+				const v = o.min + clamp(s.angle / sweep, 0, 1) * range
+				return steps ? o.min + Math.round((v - o.min) / (range / steps)) * (range / steps) : v
+			},
+			fromValue: v => clamp((v - o.min) / range, 0, 1) * sweep,
+		},
+		o.value,
+		o.feel
+	)
+}
+
+/** An integer between min and max with one detent per value. */
+export function integer(o: Omit<NumberOptions, 'step'>): Binding<number> {
+	const b = number({...o, step: 1})
+	return {...b, toValue: s => Math.round(b.toValue(s))}
+}
+
+export interface LogNumberOptions extends Common {
+	min: number
+	max: number
+	ends?: Ends
+	sweep?: number
+	value?: number
+}
+
+/** A positive number on a logarithmic scale (frequency, zoom, time). */
+export function logNumber(o: LogNumberOptions): Binding<number> {
+	if (!(o.min > 0 && o.max > o.min)) throw new Error('logNumber needs 0 < min < max')
+	const sweep = o.sweep ?? 1.5 * Math.PI
+	const ratio = Math.log(o.max / o.min)
+	const profile = makeProfile({
+		bounded: true,
+		minAngle: 0,
+		maxAngle: sweep,
+		viscous: 0.01,
+		...ends(o.ends ?? 'hard'),
+	})
+	return finish(
+		profile,
+		{
+			toValue: s => o.min * Math.exp(clamp(s.angle / sweep, 0, 1) * ratio),
+			fromValue: v => clamp(Math.log(clamp(v, o.min, o.max) / o.min) / ratio, 0, 1) * sweep,
+		},
+		o.value,
+		o.feel
+	)
+}
+
+export interface EnumOptions<T> extends Common {
+	options: readonly T[]
+	/** rad between options. Default 0.5 (about 29 deg). */
+	anglePerOption?: number
+	value?: T
+	strength?: number
+}
+
+/** One of N options, a detent each, walls at both ends. */
+export function enumeration<T>(o: EnumOptions<T>): Binding<T> {
+	const n = o.options.length
+	if (n < 1) throw new Error('enumeration needs at least one option')
+	const a = o.anglePerOption ?? 0.5
+	const profile = makeProfile({
+		bounded: true,
+		minAngle: 0,
+		maxAngle: (n - 1) * a,
+		period: a,
+		strength: o.strength ?? 0.7,
+		energy: o.energy ?? shapes.sine,
+		viscous: 0.005,
+		...ends('hard'),
+	})
+	return finish(
+		profile,
+		{
+			toValue: s => o.options[clamp(s.index, 0, n - 1)],
+			fromValue: v => Math.max(0, o.options.indexOf(v)) * a,
+		},
+		o.value,
+		o.feel
+	)
+}
+
+export interface BooleanOptions extends Common {
+	/** rad between off and on. Default 0.6. */
+	throw?: number
+	value?: boolean
+	strength?: number
+}
+
+/** A toggle switch: two stable positions with a firm snap between. */
+export function boolean(o: BooleanOptions = {}): Binding<boolean> {
+	const a = o.throw ?? 0.6
+	const profile = makeProfile({
+		bounded: true,
+		minAngle: 0,
+		maxAngle: a,
+		period: a,
+		strength: o.strength ?? 0.9,
+		energy: o.energy ?? shapes.crest,
+		clickAmp: 0.4,
+		clickMs: 6,
+		viscous: 0.004,
+		...ends('hard'),
+	})
+	return finish(
+		profile,
+		{
+			toValue: s => s.index >= 1,
+			fromValue: v => (v ? a : 0),
+		},
+		o.value,
+		o.feel
+	)
+}
+
+export interface EndlessOptions extends Common {
+	/** Detents per revolution. 0 = smooth. */
+	detentsPerRev?: number
+	value?: number
+	strength?: number
+}
+
+/** Unbounded rotation. The value is the angle in radians. */
+export function endless(o: EndlessOptions = {}): Binding<number> {
+	const n = o.detentsPerRev ?? 0
+	const period = n > 0 ? (2 * Math.PI) / n : 0
+	const profile = makeProfile({
+		bounded: false,
+		period,
+		strength: n > 0 ? (o.strength ?? 0.5) : 0,
+		energy: n > 0 ? (o.energy ?? shapes.sine) : undefined,
+		clickAmp: n > 0 && period < 0.12 ? 0.25 : 0,
+		viscous: n > 0 ? 0.004 : 0.012,
+	})
+	return finish(
+		profile,
+		{
+			toValue: s => (n > 0 ? s.index * period : s.angle),
+			fromValue: v => v,
+		},
+		o.value,
+		o.feel
+	)
+}
+
+export interface ReturnToCenterOptions extends Common {
+	/** rad to either side. Default 0.8. */
+	range?: number
+	/** Peak torque ratio at the ends. Default 0.8. */
+	strength?: number
+}
+
+/** Jog/shuttle: springs back to the center. The value is -1..1. */
+export function returnToCenter(o: ReturnToCenterOptions = {}): Binding<number> {
+	const range = o.range ?? 0.8
+	const profile = makeProfile({
+		bounded: true,
+		tableSpan: true,
+		minAngle: -range,
+		maxAngle: range,
+		initialAngle: 0,
+		strength: o.strength ?? 0.8,
+		energy: o.energy ?? ((p: number) => (2 * p - 1) ** 2),
+		tableLength: 65,
+		viscous: 0.02,
+		...ends('hard'),
+	})
+	return finish(
+		profile,
+		{
+			toValue: s => clamp(s.angle / range, -1, 1),
+			fromValue: v => clamp(v, -1, 1) * range,
+		},
+		undefined,
+		o.feel
+	)
+}
+
+export interface MagneticOptions extends Common {
+	min: number
+	max: number
+	/** Values that attract the knob. */
+	positions: readonly number[]
+	/** Reach of each magnet, in value units. Default: 4% of the range. */
+	width?: number
+	ends?: Ends
+	sweep?: number
+	value?: number
+	strength?: number
+}
+
+/** A continuous number with snaps at arbitrary values. */
+export function magnetic(o: MagneticOptions): Binding<number> {
+	const range = o.max - o.min
+	const sweep = o.sweep ?? 1.5 * Math.PI
+	const width = o.width ?? range * 0.04
+	const energy = (p: number) => {
+		const v = o.min + p * range
+		let e = 0
+		for (const pos of o.positions) e -= Math.exp(-(((v - pos) / width) ** 2))
+		return e
+	}
+	const profile = makeProfile({
+		bounded: true,
+		tableSpan: true,
+		minAngle: 0,
+		maxAngle: sweep,
+		strength: o.strength ?? 0.6,
+		energy: o.energy ?? energy,
+		tableLength: 256,
+		viscous: 0.01,
+		...ends(o.ends ?? 'hard'),
+	})
+	return finish(
+		profile,
+		{
+			toValue(s) {
+				const v = o.min + clamp(s.angle / sweep, 0, 1) * range
+				// Report the magnet's exact value while resting in it.
+				for (const pos of o.positions) if (Math.abs(v - pos) < width * 0.25) return pos
+				return v
+			},
+			fromValue: v => clamp((v - o.min) / range, 0, 1) * sweep,
+		},
+		o.value,
+		o.feel
+	)
+}

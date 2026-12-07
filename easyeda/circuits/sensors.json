@@ -1,0 +1,765 @@
+{
+ "add_components": [
+  {
+   "designator": "U8",
+   "value": "MT6835",
+   "part_uuid": "79370fdf518840b6ae4329e0d74666fb",
+   "block_name": "ENCODER",
+   "search_query": "MT6835GT-STD-R",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "U",
+     "signal_name": ""
+    },
+    {
+     "pin_number": 2,
+     "name": "V",
+     "signal_name": ""
+    },
+    {
+     "pin_number": 3,
+     "name": "W",
+     "signal_name": ""
+    },
+    {
+     "pin_number": 4,
+     "name": "CAL_EN",
+     "signal_name": "ENC_CAL_EN"
+    },
+    {
+     "pin_number": 5,
+     "name": "MISO",
+     "signal_name": "ENC_MISO"
+    },
+    {
+     "pin_number": 6,
+     "name": "MOSI",
+     "signal_name": "ENC_MOSI"
+    },
+    {
+     "pin_number": 7,
+     "name": "SCK",
+     "signal_name": "ENC_SCK"
+    },
+    {
+     "pin_number": 8,
+     "name": "CSN",
+     "signal_name": "ENC_CS"
+    },
+    {
+     "pin_number": 9,
+     "name": "VDD",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": 10,
+     "name": "OUT",
+     "signal_name": "ENC_OUT"
+    },
+    {
+     "pin_number": 11,
+     "name": "TEST",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 12,
+     "name": "VSS",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 13,
+     "name": "TEST_EN",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 14,
+     "name": "Z",
+     "signal_name": ""
+    },
+    {
+     "pin_number": 15,
+     "name": "B",
+     "signal_name": ""
+    },
+    {
+     "pin_number": 16,
+     "name": "A",
+     "signal_name": ""
+    }
+   ]
+  },
+  {
+   "designator": "C26",
+   "value": "100nF",
+   "part_uuid": "2eaf9ba597d94b93917d2b625402739a",
+   "block_name": "ENCODER",
+   "search_query": "100nF 0402",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "R13",
+   "value": "10k",
+   "part_uuid": "ffb8c4ed7d7244bc918e37313d4ca373",
+   "block_name": "ENCODER",
+   "search_query": "10k 0402 1%",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "ENC_CS"
+    }
+   ]
+  },
+  {
+   "designator": "FB1",
+   "value": "220R@100MHz",
+   "part_uuid": "bd9281a101db4ded8d9edfa0201e5079",
+   "block_name": "BRIDGE_EXCITATION",
+   "search_query": "BLM18PG221SN1D",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "EXC_P"
+    }
+   ]
+  },
+  {
+   "designator": "C27",
+   "value": "10uF",
+   "part_uuid": "9f83e90cf78c4f3396a8045b3e521dd5",
+   "block_name": "BRIDGE_EXCITATION",
+   "search_query": "10uF 0603",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "EXC_P"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "C28",
+   "value": "100nF",
+   "part_uuid": "2eaf9ba597d94b93917d2b625402739a",
+   "block_name": "BRIDGE_EXCITATION",
+   "search_query": "100nF 0402",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "EXC_P"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "R20",
+   "value": "1k",
+   "part_uuid": "d6c022145b2a442eb9e5c2c844023089",
+   "block_name": "STRAIN_BRIDGES",
+   "search_query": "2512 1k 1% UNI-ROYAL",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "EXC_P"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "MID_N"
+    }
+   ]
+  },
+  {
+   "designator": "R21",
+   "value": "1k",
+   "part_uuid": "d6c022145b2a442eb9e5c2c844023089",
+   "block_name": "STRAIN_BRIDGES",
+   "search_query": "2512 1k 1% UNI-ROYAL",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "MID_N"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "R22",
+   "value": "1k",
+   "part_uuid": "d6c022145b2a442eb9e5c2c844023089",
+   "block_name": "STRAIN_BRIDGES",
+   "search_query": "2512 1k 1% UNI-ROYAL",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "EXC_P"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "MID_E"
+    }
+   ]
+  },
+  {
+   "designator": "R23",
+   "value": "1k",
+   "part_uuid": "d6c022145b2a442eb9e5c2c844023089",
+   "block_name": "STRAIN_BRIDGES",
+   "search_query": "2512 1k 1% UNI-ROYAL",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "MID_E"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "R24",
+   "value": "1k",
+   "part_uuid": "d6c022145b2a442eb9e5c2c844023089",
+   "block_name": "STRAIN_BRIDGES",
+   "search_query": "2512 1k 1% UNI-ROYAL",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "EXC_P"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "MID_S"
+    }
+   ]
+  },
+  {
+   "designator": "R25",
+   "value": "1k",
+   "part_uuid": "d6c022145b2a442eb9e5c2c844023089",
+   "block_name": "STRAIN_BRIDGES",
+   "search_query": "2512 1k 1% UNI-ROYAL",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "MID_S"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "R26",
+   "value": "1k",
+   "part_uuid": "d6c022145b2a442eb9e5c2c844023089",
+   "block_name": "STRAIN_BRIDGES",
+   "search_query": "2512 1k 1% UNI-ROYAL",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "EXC_P"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "MID_W"
+    }
+   ]
+  },
+  {
+   "designator": "R27",
+   "value": "1k",
+   "part_uuid": "d6c022145b2a442eb9e5c2c844023089",
+   "block_name": "STRAIN_BRIDGES",
+   "search_query": "2512 1k 1% UNI-ROYAL",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "MID_W"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "R28",
+   "value": "1k",
+   "part_uuid": "d6c022145b2a442eb9e5c2c844023089",
+   "block_name": "STRAIN_REF",
+   "search_query": "2512 1k 1% UNI-ROYAL",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "EXC_P"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "REF_MID"
+    }
+   ]
+  },
+  {
+   "designator": "R29",
+   "value": "1k",
+   "part_uuid": "d6c022145b2a442eb9e5c2c844023089",
+   "block_name": "STRAIN_REF",
+   "search_query": "2512 1k 1% UNI-ROYAL",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "REF_MID"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "C33",
+   "value": "10nF",
+   "part_uuid": "5da69c8ac73640e59896b82d2fd17bab",
+   "block_name": "STRAIN_BRIDGES",
+   "search_query": "10nF 0402 X7R",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "MID_N"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "C34",
+   "value": "10nF",
+   "part_uuid": "5da69c8ac73640e59896b82d2fd17bab",
+   "block_name": "STRAIN_BRIDGES",
+   "search_query": "10nF 0402 X7R",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "MID_E"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "C35",
+   "value": "10nF",
+   "part_uuid": "5da69c8ac73640e59896b82d2fd17bab",
+   "block_name": "STRAIN_BRIDGES",
+   "search_query": "10nF 0402 X7R",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "MID_S"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "C36",
+   "value": "10nF",
+   "part_uuid": "5da69c8ac73640e59896b82d2fd17bab",
+   "block_name": "STRAIN_BRIDGES",
+   "search_query": "10nF 0402 X7R",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "MID_W"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "C37",
+   "value": "10nF",
+   "part_uuid": "5da69c8ac73640e59896b82d2fd17bab",
+   "block_name": "STRAIN_REF",
+   "search_query": "10nF 0402 X7R",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "REF_MID"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "U9",
+   "value": "ADS1220",
+   "part_uuid": "427e54ecec8046cf97c906eafb46207f",
+   "block_name": "ADC_U9",
+   "search_query": "ADS1220IPWR",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "SCLK",
+     "signal_name": "ADC_SCLK"
+    },
+    {
+     "pin_number": 2,
+     "name": "CS#",
+     "signal_name": "ADC_CS1"
+    },
+    {
+     "pin_number": 3,
+     "name": "CLK",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 4,
+     "name": "DGND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 5,
+     "name": "AVSS",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 6,
+     "name": "AIN3/REFN1",
+     "signal_name": ""
+    },
+    {
+     "pin_number": 7,
+     "name": "AIN2",
+     "signal_name": "REF_MID"
+    },
+    {
+     "pin_number": 8,
+     "name": "REFN0",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 9,
+     "name": "REFP0",
+     "signal_name": "EXC_P"
+    },
+    {
+     "pin_number": 10,
+     "name": "AIN1",
+     "signal_name": "MID_S"
+    },
+    {
+     "pin_number": 11,
+     "name": "AIN0/REFP1",
+     "signal_name": "MID_N"
+    },
+    {
+     "pin_number": 12,
+     "name": "AVDD",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": 13,
+     "name": "DVDD",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": 14,
+     "name": "DRDY#",
+     "signal_name": "ADC_DRDY1"
+    },
+    {
+     "pin_number": 15,
+     "name": "DOUT/DRDY#",
+     "signal_name": "ADC_MISO"
+    },
+    {
+     "pin_number": 16,
+     "name": "DIN",
+     "signal_name": "ADC_MOSI"
+    }
+   ]
+  },
+  {
+   "designator": "C29",
+   "value": "100nF",
+   "part_uuid": "2eaf9ba597d94b93917d2b625402739a",
+   "block_name": "ADC_U9",
+   "search_query": "100nF 0402",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "C30",
+   "value": "100nF",
+   "part_uuid": "2eaf9ba597d94b93917d2b625402739a",
+   "block_name": "ADC_U9",
+   "search_query": "100nF 0402",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "R14",
+   "value": "10k",
+   "part_uuid": "ffb8c4ed7d7244bc918e37313d4ca373",
+   "block_name": "ADC_U9",
+   "search_query": "10k 0402 1%",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "ADC_CS1"
+    }
+   ]
+  },
+  {
+   "designator": "U10",
+   "value": "ADS1220",
+   "part_uuid": "427e54ecec8046cf97c906eafb46207f",
+   "block_name": "ADC_U10",
+   "search_query": "ADS1220IPWR",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "SCLK",
+     "signal_name": "ADC_SCLK"
+    },
+    {
+     "pin_number": 2,
+     "name": "CS#",
+     "signal_name": "ADC_CS2"
+    },
+    {
+     "pin_number": 3,
+     "name": "CLK",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 4,
+     "name": "DGND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 5,
+     "name": "AVSS",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 6,
+     "name": "AIN3/REFN1",
+     "signal_name": ""
+    },
+    {
+     "pin_number": 7,
+     "name": "AIN2",
+     "signal_name": "REF_MID"
+    },
+    {
+     "pin_number": 8,
+     "name": "REFN0",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 9,
+     "name": "REFP0",
+     "signal_name": "EXC_P"
+    },
+    {
+     "pin_number": 10,
+     "name": "AIN1",
+     "signal_name": "MID_W"
+    },
+    {
+     "pin_number": 11,
+     "name": "AIN0/REFP1",
+     "signal_name": "MID_E"
+    },
+    {
+     "pin_number": 12,
+     "name": "AVDD",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": 13,
+     "name": "DVDD",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": 14,
+     "name": "DRDY#",
+     "signal_name": "ADC_DRDY2"
+    },
+    {
+     "pin_number": 15,
+     "name": "DOUT/DRDY#",
+     "signal_name": "ADC_MISO"
+    },
+    {
+     "pin_number": 16,
+     "name": "DIN",
+     "signal_name": "ADC_MOSI"
+    }
+   ]
+  },
+  {
+   "designator": "C31",
+   "value": "100nF",
+   "part_uuid": "2eaf9ba597d94b93917d2b625402739a",
+   "block_name": "ADC_U10",
+   "search_query": "100nF 0402",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "C32",
+   "value": "100nF",
+   "part_uuid": "2eaf9ba597d94b93917d2b625402739a",
+   "block_name": "ADC_U10",
+   "search_query": "100nF 0402",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "R15",
+   "value": "10k",
+   "part_uuid": "ffb8c4ed7d7244bc918e37313d4ca373",
+   "block_name": "ADC_U10",
+   "search_query": "10k 0402 1%",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "ADC_CS2"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,123 @@
+{
+  "name": "2026_28_hapticknob",
+  "owner_uuid": "0819f05c4eef4c71ace90d822a990e87",
+  "creator_uuid": "0819f05c4eef4c71ace90d822a990e87",
+  "created_at": "2026-12-06 13:32:30",
+  "updated_at": "2026-12-06 13:32:30",
+  "modifier_uuid": "0819f05c4eef4c71ace90d822a990e87",
+  "content": "",
+  "archive": false,
+  "cbb_project": 0,
+  "thumb": "",
+  "ticket": 1,
+  "g_ticket": 1,
+  "boards": [],
+  "block_symbol_attrs_groups": {},
+  "default_sheet": "6c09c634fb21059c",
+  "branch_uuid": "",
+  "pcb_count": 0,
+  "format": "folder",
+  "profile": {
+    "boards": {
+      "441b7ab7de06bc2b": {
+        "uuid": "441b7ab7de06bc2b",
+        "title": "Board1",
+        "zIndex": 1
+      }
+    },
+    "schematics": {
+      "1b0001d9c67abb9a": {
+        "uuid": "1b0001d9c67abb9a",
+        "name": "Schematic1",
+        "board": "441b7ab7de06bc2b",
+        "source": "",
+        "version": "1796650977775",
+        "updateTime": 1796650977775
+      }
+    },
+    "sheets": {
+      "7a534ce13c89dc04": {
+        "uuid": "7a534ce13c89dc04",
+        "title": "MCU",
+        "schematic_uuid": "1b0001d9c67abb9a",
+        "zIndex": 2,
+        "source": "",
+        "version": "1796650977775",
+        "updateTime": 1796650977775
+      },
+      "f6b3d9edc5dfb622": {
+        "uuid": "f6b3d9edc5dfb622",
+        "title": "MOTOR",
+        "schematic_uuid": "1b0001d9c67abb9a",
+        "zIndex": 3,
+        "source": "",
+        "version": "1796646650701",
+        "updateTime": 1796646650701
+      },
+      "36bb537f74ad4bf8": {
+        "uuid": "36bb537f74ad4bf8",
+        "title": "POWER",
+        "schematic_uuid": "1b0001d9c67abb9a",
+        "zIndex": 1,
+        "source": "",
+        "version": "1796647877840",
+        "updateTime": 1796647877840
+      },
+      "5385f65e866903e0": {
+        "uuid": "5385f65e866903e0",
+        "title": "SENSORS",
+        "schematic_uuid": "1b0001d9c67abb9a",
+        "zIndex": 4,
+        "source": "",
+        "version": "1796647877166",
+        "updateTime": 1796647877166
+      }
+    },
+    "pcbs": {
+      "d6719722cc8f85d1": {
+        "uuid": "d6719722cc8f85d1",
+        "title": "PCB1",
+        "board": "441b7ab7de06bc2b",
+        "parent_uuid": "",
+        "source": "",
+        "version": "1796654457792",
+        "updateTime": 1796654457792
+      }
+    },
+    "panels": {
+      "f3e2b8dee61faa5a": {
+        "uuid": "f3e2b8dee61faa5a",
+        "title": "Panel1",
+        "zIndex": null
+      }
+    },
+    "blockSymbols": {},
+    "owner": {
+      "uuid": "0819f05c4eef4c71ace90d822a990e87"
+    },
+    "simSchematics": {},
+    "simulations": {}
+  },
+  "config": {
+    "defaultSheet": "6c09c634fb21059c",
+    "settings": {
+      "UNIVERSAL": {
+        "dataType": "UNIVERSAL",
+        "data": {
+          "allowLibRename": true,
+          "defaultNetName": true,
+          "wireMultipleNet": true,
+          "netFlagCrossLayerConnection": true,
+          "netLabelCrossPageConnection": true,
+          "busGenerateNetClass": true,
+          "relevanceDisplayRow": "SINGLE",
+          "relevanceBelongSchPage": "NAME",
+          "relevanceLocation": "ZONE",
+          "multipartCrossLayer": true,
+          "nonElectronicAddIntoBom": false,
+          "nonElectronicUpdatePcb": false
+        }
+      }
+    }
+  }
+}

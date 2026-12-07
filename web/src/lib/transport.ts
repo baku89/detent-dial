@@ -1,0 +1,159 @@
+// Transports carry raw protocol bytes between the library and a device.
+// Copyright 2026 baku89. GPL-3.0-or-later.
+
+/**
+ * A byte pipe. The library does all framing, so a transport only moves bytes
+ * (Web Serial today, WebHID reports for the Detent Dial board later, or the
+ * in-browser simulator).
+ */
+export interface Transport {
+	readonly name: string
+	open(): Promise<void>
+	close(): Promise<void>
+	send(bytes: Uint8Array): Promise<void>
+	/** Set by the library. Called with every chunk of received bytes. */
+	onData: ((bytes: Uint8Array) => void) | null
+	/** Set by the library. Called when the link drops on its own. */
+	onClose: ((error?: unknown) => void) | null
+}
+
+export const DEFAULT_BAUD_RATE = 230400
+
+export interface WebSerialOptions {
+	baudRate?: number
+	/** Use this port instead of showing the chooser. */
+	port?: SerialPort
+	/**
+	 * Reuse a port the user granted earlier (navigator.serial.getPorts(), matching
+	 * `filters` if given) and only show the chooser when there is none. Handy when
+	 * disconnecting and reconnecting often, e.g. to reflash the firmware.
+	 */
+	reuseGranted?: boolean
+	filters?: SerialPortFilter[]
+}
+
+/**
+ * Web Serial. The SmartKnob view_base talks through a CH340 at 230400 8N1 (the
+ * macOS CH340 driver corrupts data at 460800 and above).
+ */
+export class WebSerialTransport implements Transport {
+	readonly name = 'Web Serial'
+	onData: ((bytes: Uint8Array) => void) | null = null
+	onClose: ((error?: unknown) => void) | null = null
+
+	private port: SerialPort | null = null
+	private reader: ReadableStreamDefaultReader<Uint8Array> | null = null
+	private writer: WritableStreamDefaultWriter<Uint8Array> | null = null
+	private closing = false
+	private readLoop: Promise<void> | null = null
+
+	constructor(private options: WebSerialOptions = {}) {}
+
+	private async grantedPort(): Promise<SerialPort | null> {
+		const filters = this.options.filters
+		const ports = (await navigator.serial.getPorts()).filter(p => {
+			if (!filters?.length) return true
+			const i = p.getInfo()
+			return filters.some(
+				f =>
+					(f.usbVendorId === undefined || f.usbVendorId === i.usbVendorId) &&
+					(f.usbProductId === undefined || f.usbProductId === i.usbProductId)
+			)
+		})
+		return ports[0] ?? null
+	}
+
+	static get supported(): boolean {
+		return typeof navigator !== 'undefined' && 'serial' in navigator
+	}
+
+	async open(): Promise<void> {
+		if (!WebSerialTransport.supported) throw new Error('Web Serial is not available in this browser')
+		const port =
+			this.options.port ??
+			(this.options.reuseGranted ? await this.grantedPort() : null) ??
+			(await navigator.serial.requestPort({filters: this.options.filters}))
+		await port.open({
+			baudRate: this.options.baudRate ?? DEFAULT_BAUD_RATE,
+			dataBits: 8,
+			stopBits: 1,
+			parity: 'none',
+			flowControl: 'none',
+			bufferSize: 4096,
+		})
+		// Keep both lines released: the ESP32 auto-reset circuit enters the
+		// bootloader or resets when DTR and RTS differ.
+		try {
+			await port.setSignals({dataTerminalReady: false, requestToSend: false})
+		} catch {
+			// Some adapters do not support signals; nothing to do.
+		}
+		this.port = port
+		this.closing = false
+		this.writer = port.writable!.getWriter()
+		this.readLoop = this.read(port)
+	}
+
+	private async read(port: SerialPort) {
+		let lastError: unknown
+		try {
+			while (port.readable && !this.closing) {
+				this.reader = port.readable.getReader()
+				try {
+					for (;;) {
+						const {value, done} = await this.reader.read()
+						if (done) break
+						if (value && value.length) this.onData?.(value)
+					}
+				} catch (e) {
+					// Framing or overrun errors: the stream is recreated on the next loop.
+					// A lost device ends up here too, so keep the text for onClose.
+					lastError = e
+				} finally {
+					this.reader.releaseLock()
+					this.reader = null
+				}
+			}
+		} finally {
+			if (!this.closing) {
+				this.closing = true
+				try {
+					this.writer?.releaseLock()
+					await port.close()
+				} catch {
+					// already gone
+				}
+				this.port = null
+				this.onClose?.(lastError)
+			}
+		}
+	}
+
+	async send(bytes: Uint8Array): Promise<void> {
+		if (!this.writer) throw new Error('not open')
+		await this.writer.write(bytes)
+	}
+
+	async close(): Promise<void> {
+		if (!this.port || this.closing) return
+		this.closing = true
+		try {
+			await this.reader?.cancel()
+		} catch {
+			// ignore
+		}
+		await this.readLoop
+		try {
+			this.writer?.releaseLock()
+		} catch {
+			// ignore
+		}
+		this.writer = null
+		try {
+			await this.port.close()
+		} catch {
+			// ignore
+		}
+		this.port = null
+	}
+}

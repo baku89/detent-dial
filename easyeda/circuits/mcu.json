@@ -1,0 +1,668 @@
+{
+ "add_components": [
+  {
+   "designator": "U6",
+   "value": "ESP32-S3-MINI-1-N8",
+   "part_uuid": "a17095b16b58484f893241b7e31c9c91",
+   "block_name": "MCU",
+   "search_query": "ESP32-S3-MINI-1-N8",
+   "pins": [
+    {
+     "pin_number": "1",
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "2",
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "3",
+     "name": "3V3",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": "4",
+     "name": "IO0",
+     "signal_name": "BOOT"
+    },
+    {
+     "pin_number": "5",
+     "name": "IO1",
+     "signal_name": "CC1"
+    },
+    {
+     "pin_number": "6",
+     "name": "IO2",
+     "signal_name": "CC2"
+    },
+    {
+     "pin_number": "7",
+     "name": "IO3",
+     "signal_name": ""
+    },
+    {
+     "pin_number": "8",
+     "name": "IO4",
+     "signal_name": "IMOT_SENSE"
+    },
+    {
+     "pin_number": "9",
+     "name": "IO5",
+     "signal_name": "SOA"
+    },
+    {
+     "pin_number": "10",
+     "name": "IO6",
+     "signal_name": "SOB"
+    },
+    {
+     "pin_number": "11",
+     "name": "IO7",
+     "signal_name": "SOC"
+    },
+    {
+     "pin_number": "12",
+     "name": "IO8",
+     "signal_name": "INHA"
+    },
+    {
+     "pin_number": "13",
+     "name": "IO9",
+     "signal_name": "INHB"
+    },
+    {
+     "pin_number": "14",
+     "name": "IO10",
+     "signal_name": "INHC"
+    },
+    {
+     "pin_number": "15",
+     "name": "IO11",
+     "signal_name": "INL_EN"
+    },
+    {
+     "pin_number": "16",
+     "name": "IO12",
+     "signal_name": "MOT_EN"
+    },
+    {
+     "pin_number": "17",
+     "name": "IO13",
+     "signal_name": "MOT_FAULT"
+    },
+    {
+     "pin_number": "18",
+     "name": "IO14",
+     "signal_name": "LED_DATA"
+    },
+    {
+     "pin_number": "19",
+     "name": "IO15",
+     "signal_name": "ENC_CS"
+    },
+    {
+     "pin_number": "20",
+     "name": "IO16",
+     "signal_name": "ENC_SCK"
+    },
+    {
+     "pin_number": "21",
+     "name": "IO17",
+     "signal_name": "ENC_MOSI"
+    },
+    {
+     "pin_number": "22",
+     "name": "IO18",
+     "signal_name": "ENC_MISO"
+    },
+    {
+     "pin_number": "23",
+     "name": "IO19",
+     "signal_name": "USB_DN"
+    },
+    {
+     "pin_number": "24",
+     "name": "IO20",
+     "signal_name": "USB_DP"
+    },
+    {
+     "pin_number": "25",
+     "name": "IO21",
+     "signal_name": "ENC_CAL_EN"
+    },
+    {
+     "pin_number": "26",
+     "name": "IO26",
+     "signal_name": ""
+    },
+    {
+     "pin_number": "27",
+     "name": "IO47",
+     "signal_name": "ADC_DRDY1"
+    },
+    {
+     "pin_number": "28",
+     "name": "IO33",
+     "signal_name": ""
+    },
+    {
+     "pin_number": "29",
+     "name": "IO34",
+     "signal_name": ""
+    },
+    {
+     "pin_number": "30",
+     "name": "IO48",
+     "signal_name": "ADC_DRDY2"
+    },
+    {
+     "pin_number": "31",
+     "name": "IO35",
+     "signal_name": ""
+    },
+    {
+     "pin_number": "32",
+     "name": "IO36",
+     "signal_name": ""
+    },
+    {
+     "pin_number": "33",
+     "name": "IO37",
+     "signal_name": ""
+    },
+    {
+     "pin_number": "34",
+     "name": "IO38",
+     "signal_name": "ADC_SCLK"
+    },
+    {
+     "pin_number": "35",
+     "name": "IO39",
+     "signal_name": "ADC_MOSI"
+    },
+    {
+     "pin_number": "36",
+     "name": "IO40",
+     "signal_name": "ADC_MISO"
+    },
+    {
+     "pin_number": "37",
+     "name": "IO41",
+     "signal_name": "ADC_CS1"
+    },
+    {
+     "pin_number": "38",
+     "name": "IO42",
+     "signal_name": "ADC_CS2"
+    },
+    {
+     "pin_number": "39",
+     "name": "TXD0",
+     "signal_name": "UART_TX"
+    },
+    {
+     "pin_number": "40",
+     "name": "RXD0",
+     "signal_name": "UART_RX"
+    },
+    {
+     "pin_number": "41",
+     "name": "IO45",
+     "signal_name": ""
+    },
+    {
+     "pin_number": "42",
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "43",
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "44",
+     "name": "IO46",
+     "signal_name": ""
+    },
+    {
+     "pin_number": "45",
+     "name": "EN",
+     "signal_name": "EN"
+    },
+    {
+     "pin_number": "46",
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "47",
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "48",
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "49",
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "50",
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "51",
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "52",
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "53",
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "54",
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "55",
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "56",
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "57",
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "58",
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "59",
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "60",
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": "GND",
+     "name": "GND",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "R12",
+   "value": "10k",
+   "part_uuid": "ffb8c4ed7d7244bc918e37313d4ca373",
+   "block_name": "MCU",
+   "search_query": "10k 0402 1%",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "EN"
+    }
+   ]
+  },
+  {
+   "designator": "C18",
+   "value": "1uF",
+   "part_uuid": "115c3169541a48b3ba9c88523dfbcdee",
+   "block_name": "MCU",
+   "search_query": "1uF 0402",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "EN"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "C19",
+   "value": "22uF",
+   "part_uuid": "9583d53cf848486a9d523fcaf153a729",
+   "block_name": "MCU",
+   "search_query": "22uF 0805 25V",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "C20",
+   "value": "100nF",
+   "part_uuid": "2eaf9ba597d94b93917d2b625402739a",
+   "block_name": "MCU",
+   "search_query": "100nF 0402",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "SW1",
+   "value": "BOOT",
+   "part_uuid": "38630614a58f4650bd5eefe9a5f79d9a",
+   "block_name": "BOOT_BUTTON",
+   "search_query": "TS-1187A-B-A-B",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "A",
+     "signal_name": "BOOT"
+    },
+    {
+     "pin_number": 2,
+     "name": "B",
+     "signal_name": "BOOT"
+    },
+    {
+     "pin_number": 3,
+     "name": "C",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 4,
+     "name": "D",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "U7",
+   "value": "SN74LV1T34",
+   "part_uuid": "8a418e431c8349f9b108b8e969e5d44a",
+   "block_name": "LED",
+   "search_query": "SN74LV1T34DBVR",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "NC",
+     "signal_name": ""
+    },
+    {
+     "pin_number": 2,
+     "name": "A",
+     "signal_name": "LED_DATA"
+    },
+    {
+     "pin_number": 3,
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 4,
+     "name": "Y",
+     "signal_name": "LED_DIN"
+    },
+    {
+     "pin_number": 5,
+     "name": "VCC",
+     "signal_name": "VSYS"
+    }
+   ]
+  },
+  {
+   "designator": "C21",
+   "value": "100nF",
+   "part_uuid": "2eaf9ba597d94b93917d2b625402739a",
+   "block_name": "LED",
+   "search_query": "100nF 0402",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "VSYS"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "LED1",
+   "value": "SK6812MINI-HS",
+   "part_uuid": "972807eb796e4ace8ec478a07625ad6a",
+   "block_name": "LED",
+   "search_query": "SK6812MINI-HS",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 2,
+     "name": "DIN",
+     "signal_name": "LED_DIN"
+    },
+    {
+     "pin_number": 3,
+     "name": "VDD",
+     "signal_name": "VSYS"
+    },
+    {
+     "pin_number": 4,
+     "name": "DOUT",
+     "signal_name": "LED_D2"
+    }
+   ]
+  },
+  {
+   "designator": "C22",
+   "value": "100nF",
+   "part_uuid": "2eaf9ba597d94b93917d2b625402739a",
+   "block_name": "LED",
+   "search_query": "100nF 0402",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "VSYS"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "LED2",
+   "value": "SK6812MINI-HS",
+   "part_uuid": "972807eb796e4ace8ec478a07625ad6a",
+   "block_name": "LED",
+   "search_query": "SK6812MINI-HS",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 2,
+     "name": "DIN",
+     "signal_name": "LED_D2"
+    },
+    {
+     "pin_number": 3,
+     "name": "VDD",
+     "signal_name": "VSYS"
+    },
+    {
+     "pin_number": 4,
+     "name": "DOUT",
+     "signal_name": "LED_D3"
+    }
+   ]
+  },
+  {
+   "designator": "C23",
+   "value": "100nF",
+   "part_uuid": "2eaf9ba597d94b93917d2b625402739a",
+   "block_name": "LED",
+   "search_query": "100nF 0402",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "VSYS"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "LED3",
+   "value": "SK6812MINI-HS",
+   "part_uuid": "972807eb796e4ace8ec478a07625ad6a",
+   "block_name": "LED",
+   "search_query": "SK6812MINI-HS",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 2,
+     "name": "DIN",
+     "signal_name": "LED_D3"
+    },
+    {
+     "pin_number": 3,
+     "name": "VDD",
+     "signal_name": "VSYS"
+    },
+    {
+     "pin_number": 4,
+     "name": "DOUT",
+     "signal_name": "LED_D4"
+    }
+   ]
+  },
+  {
+   "designator": "C24",
+   "value": "100nF",
+   "part_uuid": "2eaf9ba597d94b93917d2b625402739a",
+   "block_name": "LED",
+   "search_query": "100nF 0402",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "VSYS"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "LED4",
+   "value": "SK6812MINI-HS",
+   "part_uuid": "972807eb796e4ace8ec478a07625ad6a",
+   "block_name": "LED",
+   "search_query": "SK6812MINI-HS",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "GND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 2,
+     "name": "DIN",
+     "signal_name": "LED_D4"
+    },
+    {
+     "pin_number": 3,
+     "name": "VDD",
+     "signal_name": "VSYS"
+    },
+    {
+     "pin_number": 4,
+     "name": "DOUT",
+     "signal_name": ""
+    }
+   ]
+  },
+  {
+   "designator": "C25",
+   "value": "100nF",
+   "part_uuid": "2eaf9ba597d94b93917d2b625402739a",
+   "block_name": "LED",
+   "search_query": "100nF 0402",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "VSYS"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  }
+ ]
+}

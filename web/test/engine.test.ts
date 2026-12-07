@@ -1,0 +1,471 @@
+import {describe, expect, it} from 'vitest'
+import {Engine} from '../src/lib/engine'
+import {makeProfile, toWire, energyToTorque, torqueToEnergy} from '../src/lib/profile'
+import {Global, PF, SF} from '../src/lib/protocol'
+import {shapes} from '../src/lib/shapes'
+
+const DT = 0.001
+
+function engine(p: Parameters<typeof makeProfile>[0], raw = 0) {
+	const e = new Engine()
+	e.setGlobal(Global.IDLE_CORRECTION, 0)
+	// The expectations below are written for full torque and a stiffness cap of 3
+	// (the device defaults are 0.5 and 8).
+	e.setGlobal(Global.TORQUE_LIMIT, 1)
+	e.setGlobal(Global.MAX_SLOPE, 3)
+	e.setGlobal(Global.BRAKE_DERATE, 0) // the power guard has its own test
+	expect(e.setProfile(toWire(makeProfile({initialAngle: 0, ...p})), raw)).toBe(true)
+	return e
+}
+
+describe('profile', () => {
+	it('differentiates energy to torque', () => {
+		const n = 64
+		const period = 0.5
+		const e = Array.from({length: n}, (_, i) => -Math.cos((2 * Math.PI * i) / n))
+		const t = energyToTorque(e, period, false)
+		// tau = -dE/dtheta = -sin(2 pi p) * 2 pi / period
+		for (let i = 0; i < n; i++)
+			expect(t[i]).toBeCloseTo((-Math.sin((2 * Math.PI * i) / n) * 2 * Math.PI) / period, 0)
+		const back = torqueToEnergy(t, period, false)
+		expect(back[n / 2] - back[0]).toBeCloseTo(2, 1)
+	})
+	it('normalizes the table and keeps strength as the peak torque', () => {
+		const w = toWire(makeProfile({period: 0.3, strength: 0.4, energy: shapes.sine}))
+		expect(w.table.length).toBe(64)
+		expect(Math.max(...w.table)).toBe(127)
+		expect(Math.min(...w.table)).toBe(-127)
+		expect(w.strength).toBeCloseTo(0.4)
+		expect(w.table[0]).toBe(0)
+	})
+	it('folds the real slope into strength without normalize', () => {
+		const w = toWire(makeProfile({period: 1, strength: 0.1, energy: shapes.sine, normalize: false}))
+		expect(w.strength).toBeCloseTo(0.1 * 2 * Math.PI, 1)
+	})
+})
+
+describe('engine', () => {
+	it('rejects invalid profiles and keeps the previous one', () => {
+		const e = engine({period: 0.5, strength: 0.5, energy: shapes.sine})
+		const bad = toWire(makeProfile({period: -1}))
+		expect(e.setProfile(bad, 0)).toBe(false)
+		expect(e.profile.period).toBe(0.5)
+		expect(e.setProfile(toWire(makeProfile({bounded: true, minAngle: 1, maxAngle: 0})), 0)).toBe(false)
+		expect(e.setProfile(toWire(makeProfile({viscous: Infinity})), 0)).toBe(false)
+	})
+
+	it('sinusoidal landscape pulls toward the minima', () => {
+		const period = 2.0 // wide enough that the slope cap does not bite
+		const e = engine({period, strength: 0.5, energy: shapes.sine})
+		expect(e.update(0.1 * period, 0, DT)).toBeLessThan(0)
+		expect(e.update(-0.1 * period, 0, DT)).toBeGreaterThan(0)
+		expect(e.update(0.9 * period, 0, DT)).toBeGreaterThan(0) // toward the next detent
+		expect(Math.abs(e.update(0, 0, DT))).toBeLessThan(1e-6)
+		expect(e.update(0.25 * period, 0, DT)).toBeCloseTo(-0.5, 2) // peak = strength
+	})
+
+	it('caps the stiffness at G_MAX_SLOPE', () => {
+		const period = 0.05
+		const e = engine({period, strength: 1, energy: shapes.sine})
+		// Uncapped peak would be 1; the cap leaves max_slope / (2 pi / period).
+		const peak = Math.abs(e.update(0.25 * period, 0, DT))
+		expect(peak).toBeLessThan(0.03)
+		expect(peak).toBeCloseTo(3 / ((2 * Math.PI) / period), 2)
+	})
+
+	it('ignores non-restoring steps when capping the stiffness', () => {
+		// Torque ramps down gently (restoring) and jumps back up at the crest.
+		const n = 64
+		const torque = Array.from({length: n}, (_, i) => -((i + n / 2) % n) / (n / 2) + 1)
+		const e = engine({period: 2, strength: 0.5, torque})
+		// Restoring slope is 2 per period = 1 ratio/rad at strength 1: under the cap of 3.
+		expect(e.effectiveGain(0)).toBeCloseTo(0.5, 2)
+		const mirrored = engine({period: 2, strength: 0.5, torque: torque.map(t => -t)})
+		expect(mirrored.effectiveGain(0)).toBeLessThan(0.1) // here the jump itself is restoring, so it is capped
+	})
+
+	it('sums overlapping pulses', () => {
+		const e = engine({})
+		e.pulse(0.3, 10, false)
+		e.pulse(0.2, 10, false)
+		expect(e.update(0, 0, DT)).toBeCloseTo(0.5)
+		e.pulse(-0.1, 10, false)
+		expect(e.update(0, 0, DT)).toBeCloseTo(0.4)
+		e.pulse(0.4, 2, false) // fourth: replaces the one closest to its end
+		expect(e.update(0, 0, DT)).toBeGreaterThan(0.4)
+		for (let i = 0; i < 12; i++) e.update(0, 0, DT)
+		expect(e.update(0, 0, DT)).toBe(0)
+	})
+
+	it('wall pushes back and reports the clamped value', () => {
+		const e = engine({bounded: true, minAngle: 0, maxAngle: 1, endStiffness: 2, endDamping: 0, endImpact: 0})
+		const t = e.update(1.05, 0, DT)
+		expect(t).toBeCloseTo(-0.1, 2)
+		expect(e.angle).toBe(1)
+		expect(e.rawAngle).toBeCloseTo(1.05)
+		expect(e.flags & SF.AT_MAX).toBeTruthy()
+		expect(e.update(-0.02, 0, DT)).toBeCloseTo(0.04, 2)
+		// end_stiffness is capped at G_MAX_SLOPE (3 here), like the detents
+		const stiff = engine({bounded: true, minAngle: 0, maxAngle: 1, endStiffness: 50, endDamping: 0, endImpact: 0})
+		expect(stiff.update(1.05, 0, DT)).toBeCloseTo(-0.15, 2)
+		expect(e.flags & SF.AT_MIN).toBeTruthy()
+		expect(e.update(0.5, 0, DT)).toBe(0)
+		expect(e.flags & (SF.AT_MIN | SF.AT_MAX)).toBe(0)
+	})
+
+	it('hard wall damps fully going in and a little coming out, soft wall both ways', () => {
+		const base = {bounded: true, minAngle: 0, maxAngle: 1, endStiffness: 0, endDamping: 0.1, endImpact: 0}
+		const hard = engine(base)
+		expect(hard.update(1.1, 0, DT)).toBe(0) // enter at rest
+		// The damping acts on the velocity beyond the 0.25 rad/s noise floor.
+		expect(hard.update(1.1, 2, DT)).toBeCloseTo(-0.1 * 1.75)
+		expect(hard.update(1.1, -2, DT)).toBeCloseTo(0.1 * 1.75 * 0.4) // WALL_EXIT_DAMPING 0.4
+		expect(hard.update(1.1, 0.2, DT)).toBe(0)
+		// It fades in over the first 0.02 rad, so resting right on the edge is quiet.
+		expect(hard.update(1.01, 2, DT)).toBeCloseTo(-0.1 * 1.75 * 0.5)
+		const soft = engine({...base, softEnds: true})
+		soft.update(1.1, 0, DT)
+		expect(soft.update(1.1, -2, DT)).toBeCloseTo(0.1 * 1.75)
+		// Inside the wall only the wall counts as a spring for the automatic damping,
+		// not the landscape frozen at its edge.
+		const both = {...base, endDamping: 0, endStiffness: 2, period: 0.5, strength: 0.5, energy: shapes.sine}
+		const w = engine(both)
+		w.update(1.1, 0, DT)
+		const still = w.update(1.1, 0, DT)
+		const moving = w.update(1.1, 2.25, DT)
+		expect(still - moving).toBeCloseTo(2 * 0.003 * 2, 4) // k * delay comp * (v - deadband)
+	})
+
+	it('plays an impact pulse proportional to the entry speed', () => {
+		const e = engine({bounded: true, minAngle: 0, maxAngle: 1, endStiffness: 0, endDamping: 0, endImpact: 0.1})
+		e.update(0.99, 3, DT)
+		// Above IMPACT_MIN_SPEED (1.5 rad/s): 0.1 * (3 - 1.5)
+		expect(e.update(1.001, 3, DT)).toBeCloseTo(-0.15, 2)
+		// A slow crossing (sensor noise at rest on the wall) plays nothing.
+		const slow = engine({bounded: true, minAngle: 0, maxAngle: 1, endStiffness: 0, endDamping: 0, endImpact: 0.1})
+		slow.update(0.99, 1, DT)
+		expect(slow.update(1.001, 1, DT)).toBe(0)
+	})
+
+	it('clutch slips the wall past the limit', () => {
+		const e = engine({bounded: true, minAngle: 0, maxAngle: 1, endStiffness: 5, endDamping: 0, endImpact: 0, clutchAngle: 0.1})
+		e.update(1.5, 0, DT) // way past: the origin slips by 0.4
+		expect(e.rawAngle).toBeCloseTo(1.1)
+		expect(e.angle).toBe(1)
+		// Coming back 0.1 leaves the wall immediately: no dead band.
+		e.update(1.4, 0, DT)
+		expect(e.rawAngle).toBeCloseTo(1.0)
+		e.update(1.3, 0, DT)
+		expect(e.angle).toBeCloseTo(0.9)
+		expect(e.flags & SF.AT_MAX).toBe(0)
+	})
+
+	it('index changes with hysteresis', () => {
+		const period = 0.2
+		const e = engine({period, strength: 0})
+		e.update(0.52 * period, 0, DT)
+		expect(e.index).toBe(0) // inside the hysteresis band
+		e.update(0.56 * period, 0, DT)
+		expect(e.index).toBe(1)
+		e.update(0.48 * period, 0, DT)
+		expect(e.index).toBe(1) // does not chatter back
+		e.update(0.44 * period, 0, DT)
+		expect(e.index).toBe(0)
+		e.update(-2.6 * period, 0, DT)
+		expect(e.index).toBe(-3)
+	})
+
+	it('clicks when the index changes, braking first', () => {
+		const period = 0.2
+		const e = engine({period, strength: 0, clickAmp: 0.4, clickMs: 4})
+		e.update(0, 1, DT)
+		const out: number[] = []
+		for (let i = 0; i < 6; i++) out.push(e.update(0.6 * period, 1, DT))
+		expect(out[0]).toBeCloseTo(-0.4)
+		expect(out[1]).toBeCloseTo(-0.4)
+		expect(out[2]).toBeCloseTo(0.4)
+		expect(out[3]).toBeCloseTo(0.4)
+		expect(out[4]).toBeCloseTo(0)
+	})
+
+	it('backlash holds the value through a reversal', () => {
+		const e = engine({backlash: 0.1})
+		e.update(0.5, 0, DT)
+		expect(e.angle).toBeCloseTo(0.45)
+		e.update(0.45, 0, DT)
+		expect(e.angle).toBeCloseTo(0.45) // inside the play
+		e.update(0.3, 0, DT)
+		expect(e.angle).toBeCloseTo(0.35)
+	})
+
+	it('span table maps the range and holds at the ends', () => {
+		const e = engine({
+			bounded: true,
+			tableSpan: true,
+			minAngle: -1,
+			maxAngle: 1,
+			strength: 0.8,
+			energy: (p: number) => (2 * p - 1) ** 2,
+			tableLength: 65,
+			endStiffness: 0,
+		})
+		expect(e.update(0.5, 0, DT)).toBeLessThan(0)
+		expect(e.update(-0.5, 0, DT)).toBeGreaterThan(0)
+		expect(Math.abs(e.update(0, 0, DT))).toBeLessThan(0.02)
+		// Linear spring: half way out is half the peak.
+		expect(e.update(0.5, 0, DT)).toBeCloseTo(-0.4, 1)
+	})
+
+	it('viscous, torque limit and runaway guard', () => {
+		const e = engine({viscous: 0.1})
+		// The feel terms follow an 8 ms low-pass of the velocity.
+		expect(Math.abs(e.update(0, 2, DT))).toBeLessThan(0.05)
+		for (let i = 0; i < 100; i++) e.update(0, 2, DT)
+		expect(e.update(0, 2, DT)).toBeCloseTo(-0.2)
+		e.setGlobal(Global.TORQUE_LIMIT, 0.5)
+		expect(e.update(0, 2, DT)).toBeCloseTo(-0.1)
+		expect(e.update(0, 100, DT)).toBe(0)
+		expect(e.flags & SF.RUNAWAY).toBeTruthy()
+	})
+
+	it('keeps the angle when initial_angle is NaN and clamps into a new range', () => {
+		const e = engine({}, 10)
+		e.update(10.7, 0, DT)
+		expect(e.angle).toBeCloseTo(0.7)
+		e.setProfile(toWire(makeProfile({period: 0.1})), 10.7)
+		expect(e.angle).toBeCloseTo(0.7)
+		expect(e.index).toBe(7)
+		e.setProfile(toWire(makeProfile({bounded: true, minAngle: 0, maxAngle: 0.5})), 10.7)
+		expect(e.angle).toBeCloseTo(0.5)
+		expect(e.update(10.7, 0, DT)).toBe(0) // the clamp moved the origin, no wall torque
+	})
+
+	it('dry friction is a position-based bristle', () => {
+		// Helper sets max slope 3 and torque limit 1: reach = 0.3 / 3 = 0.1 rad.
+		const e = engine({coulomb: 0.3})
+		// Held still inside the reach: a restoring torque below the friction level.
+		expect(e.update(0.05, 0, DT)).toBeCloseTo(-0.15)
+		expect(e.update(-0.05, 0, DT)).toBeCloseTo(0.15)
+		// Velocity noise at rest (below the damping deadband) changes nothing.
+		expect(e.update(0, 0.2, DT)).toBe(e.update(0, -0.2, DT))
+		// Dragged: saturates at exactly the coulomb level, opposing the motion.
+		let t = 0
+		for (let i = 1; i <= 500; i++) t = e.update(i * 0.002, 2, DT)
+		expect(t).toBeCloseTo(-0.3, 5)
+		for (let i = 1; i <= 500; i++) t = e.update(1 - i * 0.002, -2, DT)
+		expect(t).toBeCloseTo(0.3, 5)
+		// Stopping there keeps the bristle loaded, then it relaxes at rest (idle correction on).
+		const r = new Engine()
+		r.setProfile(toWire(makeProfile({initialAngle: 0, coulomb: 0.3})), 0)
+		for (let i = 1; i <= 500; i++) r.update(i * 0.002, 2, DT)
+		const held = Math.abs(r.update(1, 0, DT))
+		expect(held).toBeGreaterThan(0.1)
+		// (the idle detector's velocity average takes a few seconds to settle)
+		for (let i = 0; i < 12000; i++) t = r.update(1, 0, DT)
+		expect(Math.abs(t)).toBeLessThan(held * 0.1)
+	})
+
+	it('free-wheel latches a flick, drives the knob while it runs down, lets go when held or at a wall', () => {
+		const fly = {flyEngage: 6, flyCoupling: 0.05, flyDecay: 0.4}
+		const run = (e: Engine, v: number, n: number, a = 0) => {
+			let t = 0
+			for (let i = 0; i < n; i++) t = e.update(a, v, DT)
+			return t
+		}
+		// Below the engage speed nothing happens.
+		const slow = engine(fly)
+		expect(run(slow, 4, 200)).toBe(0)
+		expect(slow.flywheelSpeed).toBe(0)
+		// A flick above it: the wheel takes the hand's speed without any torque.
+		const e = engine(fly)
+		expect(run(e, 12, 200)).toBe(0)
+		expect(e.flywheelSpeed).toBeCloseTo(12, 0)
+		// Released (the knob slows a little): the wheel pulls it along, coupling * slip.
+		const t = run(e, 10, 60)
+		expect(t).toBeGreaterThan(0.02)
+		expect(t).toBeCloseTo(0.05 * (e.flywheelSpeed - 10), 2)
+		// It runs down by itself (decay plus the coast friction).
+		const before = e.flywheelSpeed
+		run(e, 10, 500)
+		expect(e.flywheelSpeed).toBeLessThan(before)
+		// Held back (more than 3 rad/s + 30% behind for 30 ms): it lets go.
+		const held = engine(fly)
+		run(held, 12, 200)
+		run(held, 0, 20)
+		expect(held.flywheelSpeed).toBeGreaterThan(0)
+		expect(run(held, 0, 40)).toBe(0)
+		expect(held.flywheelSpeed).toBe(0)
+		// Clicks: faded away at speed, but 40% is kept while the wheel spins.
+		const peakOver = (e: Engine, turns: number) => {
+			let peak = 0
+			let a = 0
+			for (let i = 0; i < turns; i++) {
+				const t = Math.abs(e.update((a += 20 * DT), 20, DT))
+				if (i >= 100) peak = Math.max(peak, t) // after the feel velocity has caught up
+			}
+			return peak
+		}
+		const ticks = {period: 0.2, clickAmp: 0.25, clickMs: 3, fadeSpeed: 2}
+		expect(peakOver(engine(ticks), 400)).toBe(0)
+		expect(peakOver(engine({...ticks, ...fly}), 400)).toBeCloseTo(0.1, 2)
+		// A wall stops the wheel dead.
+		const w = engine({...fly, bounded: true, minAngle: 0, maxAngle: 1, endStiffness: 0, endDamping: 0, endImpact: 0, initialAngle: 0.5})
+		run(w, 12, 200, 0.5)
+		expect(w.flywheelSpeed).toBeGreaterThan(6)
+		w.update(1.01, 12, DT)
+		expect(w.flywheelSpeed).toBe(0)
+		// Invalid values are rejected.
+		expect(new Engine().setProfile(toWire(makeProfile({flyEngage: -1})), 0)).toBe(false)
+		expect(new Engine().setProfile(toWire(makeProfile({flyDecay: NaN})), 0)).toBe(false)
+	})
+
+	it('drive: pulls toward the set speed through a clutch, and a press brakes it', () => {
+		const run = (e: Engine, v: number, n = 100) => {
+			let t = 0
+			for (let i = 0; i < n; i++) t = e.update(0, v, DT)
+			return t
+		}
+		const e = engine({driveSpeed: 3.5, driveTorque: 0.2})
+		// Held still: gain 0.05 per rad/s of slip at first...
+		expect(run(e, 0, 1)).toBeCloseTo(0.05 * 3.5, 2)
+		// ...then the integral winds up to the clutch limit and no further.
+		// (the limit is the clutch torque plus 0.07 for the motor's own friction)
+		expect(run(e, 0, 1000)).toBeCloseTo(0.27, 5)
+		// At the set speed a fresh drive asks for (almost) nothing.
+		expect(Math.abs(run(engine({driveSpeed: 3.5, driveTorque: 0.2}), 3.5))).toBeLessThan(0.02)
+		// Against friction the integral makes up the difference: a knob that needs
+		// 0.06 to keep turning is still driven with it when 0.2 rad/s slow.
+		const worn = engine({driveSpeed: 3.5, driveTorque: 0.2})
+		expect(run(worn, 3.3, 8000)).toBeCloseTo(0.27, 2)
+		// Scratched backwards hard: never more than the clutch limit.
+		expect(run(e, -20)).toBeCloseTo(0.27, 3)
+		// The coupling sets the gain, and the limit is capped at 0.4.
+		expect(run(engine({driveSpeed: 3.5, driveTorque: 0.9, flyCoupling: 0.5}), -20)).toBeCloseTo(0.47, 3)
+		expect(run(engine({driveSpeed: -3.5, driveTorque: 0.2, flyCoupling: 0.1}), 0, 1000)).toBeCloseTo(-0.27, 3)
+		// Press: nothing below 0.4, then the limit shrinks to zero at full press and damping is added.
+		const f = engine({driveSpeed: 3.5, driveTorque: 0.2})
+		f.setPress(0.3)
+		expect(run(f, 0, 1)).toBeCloseTo(0.175, 2)
+		e.setPress(0.7)
+		expect(run(e, -20)).toBeCloseTo(0.27 * 0.5 + 0.08 * 0.5 * 20, 3)
+		e.setPress(1)
+		expect(run(e, 0)).toBeCloseTo(0, 3)
+		expect(run(e, 5)).toBeCloseTo(-0.08 * 5, 3)
+		// A press also stops the free-wheel, but does nothing to an ordinary feel.
+		const fw = engine({flyEngage: 6, flyCoupling: 0.05, flyDecay: 0.4})
+		run(fw, 12, 200)
+		expect(fw.flywheelSpeed).toBeGreaterThan(6)
+		fw.setPress(1)
+		run(fw, 12, 1)
+		expect(fw.flywheelSpeed).toBe(0)
+		const plain = engine({})
+		plain.setPress(1)
+		expect(run(plain, 5)).toBe(0)
+		expect(new Engine().setProfile(toWire(makeProfile({driveTorque: -1})), 0)).toBe(false)
+		expect(new Engine().setProfile(toWire(makeProfile({driveSpeed: NaN})), 0)).toBe(false)
+	})
+
+	it('power guard: torque that opposes the motion is cut as the speed rises', () => {
+		const e = new Engine()
+		expect(e.global(Global.BRAKE_DERATE)).toBeCloseTo(0.006)
+		expect(e.setProfile(toWire(makeProfile({viscous: 1, initialAngle: 0})), 0)).toBe(true)
+		const run = (v: number) => {
+			let t = 0
+			for (let i = 0; i < 100; i++) t = e.update(0, v, DT)
+			return t
+		}
+		// Viscous 1 asks for full braking torque: limited to 0.5 - 0.006 * |v|.
+		expect(run(10)).toBeCloseTo(-(0.5 - 0.06), 3)
+		expect(run(-40)).toBeCloseTo(0.5 - 0.24, 3)
+		// Never less than 0.05, and no derating with the global at 0.
+		e.setGlobal(Global.BRAKE_DERATE, 0.1)
+		expect(e.global(Global.BRAKE_DERATE)).toBeCloseTo(0.1)
+		expect(run(30)).toBeCloseTo(-0.05, 3)
+		e.setGlobal(Global.BRAKE_DERATE, 0)
+		expect(run(30)).toBeCloseTo(-0.5, 3)
+		// Torque that helps the motion is not touched.
+		const d = new Engine()
+		d.setProfile(toWire(makeProfile({driveSpeed: 40, driveTorque: 0.4, flyCoupling: 1, initialAngle: 0})), 0)
+		let t = 0
+		for (let i = 0; i < 100; i++) t = d.update(0, 20, DT)
+		expect(t).toBeCloseTo(0.47 * 0.5, 3)
+	})
+
+	it('speed fade: detents and clicks fade out as the knob spins faster', () => {
+		const prof = {period: 2, strength: 0.5, energy: shapes.sine}
+		const slow = engine({...prof, fadeSpeed: 6})
+		const ref = engine(prof)
+		const t0 = ref.update(0.3, 0, DT)
+		expect(slow.update(0.3, 0, DT)).toBeCloseTo(t0, 5)
+		// At fade_speed the landscape is at half strength (viscous is 0, so nothing else acts).
+		let t = 0
+		for (let i = 0; i < 400; i++) t = slow.update(0.3, 6, DT)
+		const full = ref.update(0.3, 6, DT)
+		expect(t / full).toBeGreaterThan(0.4)
+		expect(t / full).toBeLessThan(0.6)
+		for (let i = 0; i < 400; i++) t = slow.update(0.3, 30, DT)
+		expect(Math.abs(t / ref.update(0.3, 30, DT))).toBeLessThan(0.1)
+		expect(new Engine().setProfile(toWire(makeProfile({fadeSpeed: -1})), 0)).toBe(false)
+	})
+
+	it('buzz: steady vibration, capped at 0.5, or a texture that needs motion', () => {
+		const peakOf = (e: Engine, v: number) => {
+			let peak = 0
+			for (let i = 0; i < 2000; i++) peak = Math.max(peak, Math.abs(e.update(0, v, DT)))
+			return peak
+		}
+		expect(peakOf(engine({buzzAmp: 0.2, buzzHz: 50}), 0)).toBeCloseTo(0.2, 2)
+		expect(peakOf(engine({buzzAmp: 0.9, buzzHz: 50}), 0)).toBeCloseTo(0.5, 2)
+		expect(peakOf(engine({buzzAmp: 0.2, buzzHz: 0}), 0)).toBe(0)
+		// PF.BUZZ_MOVING: silent at rest, full strength at 5 rad/s and above.
+		const moving = {buzzAmp: 0.2, buzzHz: 50, buzzMoving: true}
+		expect(toWire(makeProfile(moving)).flags & PF.BUZZ_MOVING).toBeTruthy()
+		expect(peakOf(engine(moving), 0)).toBe(0)
+		expect(peakOf(engine(moving), 2.5)).toBeCloseTo(0.1, 2)
+		expect(peakOf(engine(moving), 20)).toBeCloseTo(0.2, 2)
+		expect(new Engine().setProfile(toWire(makeProfile({buzzAmp: NaN})), 0)).toBe(false)
+	})
+
+	it('pulse can be one-sided', () => {
+		const e = engine({})
+		e.pulse(0.3, 4, false)
+		const seen = []
+		for (let i = 0; i < 20; i++) seen.push(e.update(0, 0, DT))
+		expect(Math.min(...seen)).toBe(0)
+		expect(Math.max(...seen)).toBeCloseTo(0.3)
+	})
+
+	it('has the firmware defaults', () => {
+		const e = new Engine()
+		expect(e.global(Global.TORQUE_LIMIT)).toBe(0.5)
+		expect(e.global(Global.MAX_SLOPE)).toBe(8)
+		expect(e.global(Global.DELAY_COMP)).toBeCloseTo(0.003)
+	})
+
+	it('oscillation guard cuts the gains while the knob rings, then recovers', () => {
+		const e = engine({period: 2, strength: 0.5, energy: shapes.sine})
+		const dt = 0.00025
+		const before = Math.abs(e.update(0.3, 0, dt))
+		// 40 Hz ringing at +-3 rad/s for three seconds (the guard halves the gains every 0.4 s).
+		for (let i = 0; i < 12000; i++) e.update(0.3, Math.sin(2 * Math.PI * 40 * i * dt) > 0 ? 3 : -3, dt)
+		expect(e.flags & SF.RUNAWAY).toBeTruthy()
+		expect(e.guardScale).toBeLessThan(0.1)
+		expect(Math.abs(e.update(0.3, 0, dt))).toBeLessThan(before * 0.2)
+		// A hand turning back and forth at 3 Hz does not trip it.
+		const h = engine({period: 2, strength: 0.5, energy: shapes.sine})
+		for (let i = 0; i < 8000; i++) h.update(0.3, Math.sin(2 * Math.PI * 3 * i * dt) > 0 ? 3 : -3, dt)
+		expect(h.flags & SF.RUNAWAY).toBe(0)
+		// Slow recovery (tau 8 s), and a new profile resets it at once.
+		for (let i = 0; i < 4000 * 30; i++) e.update(0.3, 0, dt)
+		expect(e.flags & SF.RUNAWAY).toBe(0)
+	})
+
+	it('idle correction moves the landscape under a resting knob', () => {
+		const e = new Engine()
+		e.setProfile(toWire(makeProfile({initialAngle: 0, period: 2, strength: 0.5, energy: shapes.sine})), 0)
+		const first = Math.abs(e.update(0.02, 0, DT))
+		let t = 0
+		for (let i = 0; i < 6000; i++) t = e.update(0.02, 0, DT)
+		expect(Math.abs(t)).toBeLessThan(first * 0.2)
+	})
+})

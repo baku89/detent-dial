@@ -1,0 +1,37 @@
+{
+	"name": "detent-dial",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"license": "GPL-3.0-or-later",
+	"description": "Browser library and demo for the Detent Dial haptic knob (based on SmartKnob by Scott Bezek)",
+	"scripts": {
+		"dev": "vite",
+		"build": "node scripts/typecheck.mjs && vite build",
+		"preview": "vite preview",
+		"test": "vitest run",
+		"typecheck": "node scripts/typecheck.mjs",
+		"setup:tweeq": "test -d dev_modules/tweeq || git clone --depth 1 https://github.com/baku89/tweeq dev_modules/tweeq; cd dev_modules/tweeq && yarn install --production --ignore-scripts",
+		"hw-check": "tsx scripts/hw-check.ts",
+		"logs": "node scripts/log-server.mjs"
+	},
+	"devDependencies": {
+		"@types/node": "^26.6.11",
+		"@types/w3c-web-serial": "^1.0.7",
+		"@vitejs/plugin-vue": "^6.1.1",
+		"serialport": "^13.0.0",
+		"stylus": "^0.64.0",
+		"tsx": "^4.23.15",
+		"typescript": "^5.6.0",
+		"vite": "^6.0.0",
+		"vite-plugin-glsl": "^1.6.4",
+		"vitest": "^3.0.0",
+		"vue-tsc": "^3.4.1"
+	},
+	"dependencies": {
+		"@baku89/pave": "^0.6.2",
+		"@vueuse/core": "^11.3.0",
+		"pinia": "^3.0.4",
+		"vue": "^3.5.47"
+	}
+}

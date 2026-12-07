@@ -1,0 +1,341 @@
+{
+"rm_components": [
+"U6"
+],
+"add_components": [
+{
+"designator": "U6",
+"value": "ESP32-S3-MINI-1U-N8",
+"block_name": "MCU",
+"search_query": "ESP32-S3-MINI-1U-N8",
+"part_uuid": "42f9cc38667b4bf69412e5ce5e5ec327",
+"pins": [
+{
+"pin_number": "1",
+"name": "GND",
+"signal_name": "GND"
+},
+{
+"pin_number": "2",
+"name": "GND",
+"signal_name": "GND"
+},
+{
+"pin_number": "3",
+"name": "3V3",
+"signal_name": "3V3"
+},
+{
+"pin_number": "4",
+"name": "IO0",
+"signal_name": "BOOT"
+},
+{
+"pin_number": "5",
+"name": "IO1",
+"signal_name": "CC1"
+},
+{
+"pin_number": "6",
+"name": "IO2",
+"signal_name": "CC2"
+},
+{
+"pin_number": "7",
+"name": "IO3",
+"signal_name": ""
+},
+{
+"pin_number": "8",
+"name": "IO4",
+"signal_name": "IMOT_SENSE"
+},
+{
+"pin_number": "9",
+"name": "IO5",
+"signal_name": "SOA"
+},
+{
+"pin_number": "10",
+"name": "IO6",
+"signal_name": "SOB"
+},
+{
+"pin_number": "11",
+"name": "IO7",
+"signal_name": "SOC"
+},
+{
+"pin_number": "12",
+"name": "IO8",
+"signal_name": "INHA"
+},
+{
+"pin_number": "13",
+"name": "IO9",
+"signal_name": "INHB"
+},
+{
+"pin_number": "14",
+"name": "IO10",
+"signal_name": "INHC"
+},
+{
+"pin_number": "15",
+"name": "IO11",
+"signal_name": "INL_EN"
+},
+{
+"pin_number": "16",
+"name": "IO12",
+"signal_name": "MOT_EN"
+},
+{
+"pin_number": "17",
+"name": "IO13",
+"signal_name": "MOT_FAULT"
+},
+{
+"pin_number": "18",
+"name": "IO14",
+"signal_name": "LED_DATA"
+},
+{
+"pin_number": "19",
+"name": "IO15",
+"signal_name": "ENC_CS"
+},
+{
+"pin_number": "20",
+"name": "IO16",
+"signal_name": "ENC_SCK"
+},
+{
+"pin_number": "21",
+"name": "IO17",
+"signal_name": "ENC_MOSI"
+},
+{
+"pin_number": "22",
+"name": "IO18",
+"signal_name": "ENC_MISO"
+},
+{
+"pin_number": "23",
+"name": "IO19",
+"signal_name": "USB_DN"
+},
+{
+"pin_number": "24",
+"name": "IO20",
+"signal_name": "USB_DP"
+},
+{
+"pin_number": "25",
+"name": "IO21",
+"signal_name": "ENC_CAL_EN"
+},
+{
+"pin_number": "26",
+"name": "IO26",
+"signal_name": ""
+},
+{
+"pin_number": "27",
+"name": "IO47",
+"signal_name": "ADC_DRDY1"
+},
+{
+"pin_number": "28",
+"name": "IO33",
+"signal_name": ""
+},
+{
+"pin_number": "29",
+"name": "IO34",
+"signal_name": ""
+},
+{
+"pin_number": "30",
+"name": "IO48",
+"signal_name": "ADC_DRDY2"
+},
+{
+"pin_number": "31",
+"name": "IO35",
+"signal_name": ""
+},
+{
+"pin_number": "32",
+"name": "IO36",
+"signal_name": ""
+},
+{
+"pin_number": "33",
+"name": "IO37",
+"signal_name": ""
+},
+{
+"pin_number": "34",
+"name": "IO38",
+"signal_name": "ADC_SCLK"
+},
+{
+"pin_number": "35",
+"name": "IO39",
+"signal_name": "ADC_MOSI"
+},
+{
+"pin_number": "36",
+"name": "IO40",
+"signal_name": "ADC_MISO"
+},
+{
+"pin_number": "37",
+"name": "IO41",
+"signal_name": "ADC_CS1"
+},
+{
+"pin_number": "38",
+"name": "IO42",
+"signal_name": "ADC_CS2"
+},
+{
+"pin_number": "39",
+"name": "TXD0",
+"signal_name": "UART_TX"
+},
+{
+"pin_number": "40",
+"name": "RXD0",
+"signal_name": "UART_RX"
+},
+{
+"pin_number": "41",
+"name": "IO45",
+"signal_name": ""
+},
+{
+"pin_number": "42",
+"name": "GND",
+"signal_name": "GND"
+},
+{
+"pin_number": "43",
+"name": "GND",
+"signal_name": "GND"
+},
+{
+"pin_number": "44",
+"name": "IO46",
+"signal_name": ""
+},
+{
+"pin_number": "45",
+"name": "EN",
+"signal_name": "EN"
+},
+{
+"pin_number": "46",
+"name": "GND",
+"signal_name": "GND"
+},
+{
+"pin_number": "47",
+"name": "GND",
+"signal_name": "GND"
+},
+{
+"pin_number": "48",
+"name": "GND",
+"signal_name": "GND"
+},
+{
+"pin_number": "49",
+"name": "GND",
+"signal_name": "GND"
+},
+{
+"pin_number": "50",
+"name": "GND",
+"signal_name": "GND"
+},
+{
+"pin_number": "51",
+"name": "GND",
+"signal_name": "GND"
+},
+{
+"pin_number": "52",
+"name": "GND",
+"signal_name": "GND"
+},
+{
+"pin_number": "53",
+"name": "GND",
+"signal_name": "GND"
+},
+{
+"pin_number": "54",
+"name": "GND",
+"signal_name": "GND"
+},
+{
+"pin_number": "55",
+"name": "GND",
+"signal_name": "GND"
+},
+{
+"pin_number": "56",
+"name": "GND",
+"signal_name": "GND"
+},
+{
+"pin_number": "57",
+"name": "GND",
+"signal_name": "GND"
+},
+{
+"pin_number": "58",
+"name": "GND",
+"signal_name": "GND"
+},
+{
+"pin_number": "59",
+"name": "GND",
+"signal_name": "GND"
+},
+{
+"pin_number": "60",
+"name": "GND",
+"signal_name": "GND"
+},
+{
+"pin_number": "61",
+"name": "GND",
+"signal_name": "GND"
+},
+{
+"pin_number": "62",
+"name": "GND",
+"signal_name": "GND"
+},
+{
+"pin_number": "63",
+"name": "GND",
+"signal_name": "GND"
+},
+{
+"pin_number": "64",
+"name": "GND",
+"signal_name": "GND"
+},
+{
+"pin_number": "65",
+"name": "GND",
+"signal_name": "GND"
+}
+]
+}
+]
+}

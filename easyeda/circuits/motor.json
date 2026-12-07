@@ -1,0 +1,495 @@
+{
+ "add_components": [
+  {
+   "designator": "U5",
+   "value": "DRV8311H",
+   "part_uuid": "d85ac66aa1194fe7b35b4b2b853be553",
+   "block_name": "MOTOR_DRIVER",
+   "search_query": "DRV8311HRRWR",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "nFAULT",
+     "signal_name": "MOT_FAULT"
+    },
+    {
+     "pin_number": 2,
+     "name": "CSAREF",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": 3,
+     "name": "SOC",
+     "signal_name": "SOC_RAW"
+    },
+    {
+     "pin_number": 4,
+     "name": "SOB",
+     "signal_name": "SOB_RAW"
+    },
+    {
+     "pin_number": 5,
+     "name": "SOA",
+     "signal_name": "SOA_RAW"
+    },
+    {
+     "pin_number": 6,
+     "name": "CP",
+     "signal_name": "DRV_CP"
+    },
+    {
+     "pin_number": 7,
+     "name": "VIN_AVDD",
+     "signal_name": "VMOT"
+    },
+    {
+     "pin_number": 8,
+     "name": "VM",
+     "signal_name": "VMOT"
+    },
+    {
+     "pin_number": 9,
+     "name": "PGND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 10,
+     "name": "OUTA",
+     "signal_name": "MOT_A"
+    },
+    {
+     "pin_number": 11,
+     "name": "OUTB",
+     "signal_name": "MOT_B"
+    },
+    {
+     "pin_number": 12,
+     "name": "OUTC",
+     "signal_name": "MOT_C"
+    },
+    {
+     "pin_number": 13,
+     "name": "INHC",
+     "signal_name": "INHC"
+    },
+    {
+     "pin_number": 14,
+     "name": "INHB",
+     "signal_name": "INHB"
+    },
+    {
+     "pin_number": 15,
+     "name": "INHA",
+     "signal_name": "INHA"
+    },
+    {
+     "pin_number": 16,
+     "name": "AGND",
+     "signal_name": "GND"
+    },
+    {
+     "pin_number": 17,
+     "name": "AVDD",
+     "signal_name": "DRV_AVDD"
+    },
+    {
+     "pin_number": 18,
+     "name": "INLA",
+     "signal_name": "INL_EN"
+    },
+    {
+     "pin_number": 19,
+     "name": "INLB",
+     "signal_name": "INL_EN"
+    },
+    {
+     "pin_number": 20,
+     "name": "INLC",
+     "signal_name": "INL_EN"
+    },
+    {
+     "pin_number": 21,
+     "name": "GAIN",
+     "signal_name": ""
+    },
+    {
+     "pin_number": 22,
+     "name": "SLEW",
+     "signal_name": "DRV_SLEW"
+    },
+    {
+     "pin_number": 23,
+     "name": "MODE",
+     "signal_name": "DRV_AVDD"
+    },
+    {
+     "pin_number": 24,
+     "name": "nSLEEP",
+     "signal_name": "MOT_EN"
+    },
+    {
+     "pin_number": 25,
+     "name": "EP",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "C7",
+   "value": "100nF",
+   "part_uuid": "2eaf9ba597d94b93917d2b625402739a",
+   "block_name": "MOTOR_DRIVER",
+   "search_query": "100nF 0402 16V X7R",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "DRV_CP"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "VMOT"
+    }
+   ]
+  },
+  {
+   "designator": "C8",
+   "value": "100nF",
+   "part_uuid": "2eaf9ba597d94b93917d2b625402739a",
+   "block_name": "MOTOR_DRIVER",
+   "search_query": "100nF 0402 16V X7R",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "VMOT"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "C11",
+   "value": "100nF",
+   "part_uuid": "2eaf9ba597d94b93917d2b625402739a",
+   "block_name": "MOTOR_DRIVER",
+   "search_query": "100nF 0402 16V X7R",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "VMOT"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "C12",
+   "value": "10uF",
+   "part_uuid": "9f83e90cf78c4f3396a8045b3e521dd5",
+   "block_name": "MOTOR_DRIVER",
+   "search_query": "10uF 0603 10V",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "VMOT"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "C13",
+   "value": "4.7uF",
+   "part_uuid": "15e034b4cdd64e4292f01bb80f418a78",
+   "block_name": "MOTOR_DRIVER",
+   "search_query": "4.7uF 0603 16V",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "DRV_AVDD"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "C14",
+   "value": "100nF",
+   "part_uuid": "2eaf9ba597d94b93917d2b625402739a",
+   "block_name": "MOTOR_DRIVER",
+   "search_query": "100nF 0402 16V X7R",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "3V3"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "R7",
+   "value": "47k",
+   "part_uuid": "67bcedcf1a474734ac65b62dc52125d6",
+   "block_name": "MOTOR_DRIVER",
+   "search_query": "47k 0402 1%",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "DRV_SLEW"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "R8",
+   "value": "10k",
+   "part_uuid": "ffb8c4ed7d7244bc918e37313d4ca373",
+   "block_name": "MOTOR_DRIVER",
+   "search_query": "10k 0402 1%",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "INL_EN"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "C9",
+   "value": "22uF",
+   "part_uuid": "9583d53cf848486a9d523fcaf153a729",
+   "block_name": "VMOT_BULK",
+   "search_query": "22uF 0805 25V",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "VMOT"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "C10",
+   "value": "22uF",
+   "part_uuid": "9583d53cf848486a9d523fcaf153a729",
+   "block_name": "VMOT_BULK",
+   "search_query": "22uF 0805 25V",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "VMOT"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "D1",
+   "value": "SMF5.0A",
+   "part_uuid": "364a2e1f399d4b7d84907f270d7f7dc5",
+   "block_name": "VMOT_BULK",
+   "search_query": "SMF5.0A TVS",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "C",
+     "signal_name": "VMOT"
+    },
+    {
+     "pin_number": 2,
+     "name": "A",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "R9",
+   "value": "330",
+   "part_uuid": "ad17ef9151aa437db942e9d530bb438c",
+   "block_name": "CSA_FILTER",
+   "search_query": "330 0402 1%",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "SOA_RAW"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "SOA"
+    }
+   ]
+  },
+  {
+   "designator": "R10",
+   "value": "330",
+   "part_uuid": "ad17ef9151aa437db942e9d530bb438c",
+   "block_name": "CSA_FILTER",
+   "search_query": "330 0402 1%",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "SOB_RAW"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "SOB"
+    }
+   ]
+  },
+  {
+   "designator": "R11",
+   "value": "330",
+   "part_uuid": "ad17ef9151aa437db942e9d530bb438c",
+   "block_name": "CSA_FILTER",
+   "search_query": "330 0402 1%",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "SOC_RAW"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "SOC"
+    }
+   ]
+  },
+  {
+   "designator": "C15",
+   "value": "22pF",
+   "part_uuid": "1e27e357381e40e6b92cc8b4ce2708f3",
+   "block_name": "CSA_FILTER",
+   "search_query": "22pF 0402 C0G",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "SOA"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "C16",
+   "value": "22pF",
+   "part_uuid": "1e27e357381e40e6b92cc8b4ce2708f3",
+   "block_name": "CSA_FILTER",
+   "search_query": "22pF 0402 C0G",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "SOB"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "C17",
+   "value": "22pF",
+   "part_uuid": "1e27e357381e40e6b92cc8b4ce2708f3",
+   "block_name": "CSA_FILTER",
+   "search_query": "22pF 0402 C0G",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "SOC"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "GND"
+    }
+   ]
+  },
+  {
+   "designator": "J2",
+   "value": "532610371",
+   "part_uuid": "3b5192e0bd334e73a0105f7b28de908f",
+   "block_name": "MOTOR_CONN",
+   "search_query": "Molex 532610371",
+   "pins": [
+    {
+     "pin_number": 1,
+     "name": "1",
+     "signal_name": "MOT_A"
+    },
+    {
+     "pin_number": 2,
+     "name": "2",
+     "signal_name": "MOT_B"
+    },
+    {
+     "pin_number": 3,
+     "name": "3",
+     "signal_name": "MOT_C"
+    },
+    {
+     "pin_number": 4,
+     "name": "4",
+     "signal_name": ""
+    },
+    {
+     "pin_number": 5,
+     "name": "5",
+     "signal_name": ""
+    }
+   ]
+  }
+ ]
+}

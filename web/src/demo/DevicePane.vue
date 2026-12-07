@@ -1,0 +1,179 @@
+<!-- Device info, globals, calibration and LEDs. -->
+<script setup lang="ts">
+import {
+	IconIndicator,
+	InputButton,
+	InputColor,
+	InputDropdown,
+	InputGroup,
+	InputNumber,
+	InputString,
+	InputSwitch,
+	Parameter,
+	ParameterGrid,
+	ParameterGroup,
+} from 'tweeq'
+import {computed, onBeforeUnmount, ref} from 'vue'
+
+import {Calibrate, Global, SF} from '../lib'
+import {
+	calibrate,
+	globals,
+	hardwareName,
+	info,
+	ledColor,
+	setGlobal,
+	setLedColor,
+	setStream,
+	shown,
+	streamHz,
+	testClick,
+} from './store'
+
+const PER_DEG = (100 * Math.PI) / 180
+// Shown as value * scale with the unit. "%" of torque is percent of full torque.
+const globalFields = [
+	// view_base browns out its USB port above 50%, so the slider stops there.
+	{id: Global.TORQUE_LIMIT, label: 'Torque limit', icon: 'mdi:car-speed-limiter', min: 0, max: 50, step: 1, precision: 0, scale: 100, suffix: '%', hint: 'Ceiling for every torque. The SmartKnob view_base browns out above 50%.'},
+	{id: Global.MAX_SLOPE, label: 'Max stiffness', icon: 'mdi:angle-acute', min: 1, max: 70, step: 0.1, precision: 1, scale: PER_DEG, suffix: ' %/°', hint: 'Steepest spring the loop may render. Too high and the knob rings.'},
+	{id: Global.DELAY_COMP, label: 'Delay comp.', icon: 'mdi:timer-outline', min: 0, max: 10, step: 0.1, precision: 1, scale: 1000, suffix: ' ms', hint: 'Loop delay compensated by automatic damping'},
+	{id: Global.BRAKE_DERATE, label: 'Brake derate', icon: 'mdi:flash-alert-outline', min: 0, max: 10, step: 0.1, precision: 1, scale: 100, suffix: ' %·s/rad', hint: 'Power guard: torque that opposes the motion is cut by this much per rad/s, because braking a spinning motor spikes the supply current'},
+	{id: Global.PRESS_THRESHOLD, label: 'Press threshold', icon: 'mdi:arrow-collapse-down', min: 20, max: 300, step: 5, precision: 0, scale: 100, suffix: '%', hint: 'Press level that counts as a press. 100% = calibrated press.'},
+	{id: Global.STRAIN_FF, label: 'Strain feedfwd', icon: 'mdi:scale-balance', min: -20000, max: 20000, step: 100, precision: 0, scale: 1, suffix: '', hint: 'Cancels motor torque leaking into the strain gauge (raw units per torque)'},
+	{id: Global.LED_BRIGHTNESS, label: 'LED brightness', icon: 'mdi:brightness-6', min: 0, max: 100, step: 1, precision: 0, scale: 100, suffix: '%', hint: undefined},
+]
+const rates = [30, 60, 100, 200, 400]
+
+const firmware = computed(() => {
+	const i = info.value
+	return i ? `${hardwareName(i)}, firmware ${i.fwMajor}.${i.fwMinor}, protocol ${i.protocolVersion}` : 'No device information yet'
+})
+const calibrated = computed(() => !!info.value && (info.value.flags & SF.CALIBRATED) !== 0)
+const strainOk = computed(() => !!info.value && (info.value.flags & SF.STRAIN_OK) !== 0)
+
+// Motor calibration spins the knob: ask twice.
+const armed = ref(false)
+let armTimer = 0
+function onCalibrateMotor() {
+	clearTimeout(armTimer)
+	if (!armed.value) {
+		armed.value = true
+		armTimer = window.setTimeout(() => (armed.value = false), 6000)
+		return
+	}
+	armed.value = false
+	calibrate(Calibrate.MOTOR)
+}
+onBeforeUnmount(() => clearTimeout(armTimer))
+</script>
+
+<template>
+	<ParameterGrid class="DevicePane">
+		<ParameterGroup name="device" label="Device" icon="mdi:chip">
+			<Parameter label="Hardware" icon="mdi:information-outline">
+				<InputString id="info" :model-value="firmware" disabled />
+			</Parameter>
+			<Parameter label="Status">
+				<div class="lamps">
+					<IconIndicator icon="mdi:engine-outline" inline :active="calibrated" />
+					<span id="motor-status">{{ calibrated ? 'Motor calibrated' : 'Motor not calibrated' }}</span>
+					<IconIndicator icon="mdi:scale-balance" inline :active="strainOk" />
+					<span>{{ strainOk ? 'Strain gauge ok' : 'No strain gauge' }}</span>
+				</div>
+			</Parameter>
+			<Parameter label="Control loop" icon="mdi:sync">
+				<InputNumber :model-value="info?.loopHz ?? 0" :precision="0" suffix=" Hz" :bar="false" disabled />
+			</Parameter>
+			<Parameter label="State stream" icon="mdi:waveform" hint="How often the knob reports its state (max 400 Hz)">
+				<InputDropdown
+					id="stream"
+					:model-value="streamHz"
+					:options="rates"
+					suffix=" Hz"
+					align="left"
+					@update:model-value="setStream($event)"
+				/>
+			</Parameter>
+		</ParameterGroup>
+
+		<ParameterGroup name="globals" label="Limits and tuning" icon="mdi:tune">
+			<Parameter v-for="g in globalFields" :key="g.id" :label="g.label" :icon="g.icon" :hint="g.hint">
+				<InputNumber
+					:data-global="g.id"
+					:model-value="shown(globals[g.id], g.scale, g.step)"
+					:min="g.min"
+					:max="g.max"
+					:step="g.step"
+					:precision="g.precision"
+					:suffix="g.suffix"
+					clamp-min
+					clamp-max
+					@update:model-value="setGlobal(g.id, $event, g.scale, g.step)"
+				/>
+			</Parameter>
+			<Parameter label="Idle correction" icon="mdi:sleep" hint="At rest, slide the landscape under the knob so the motor does not push against friction">
+				<InputSwitch
+					:data-global="Global.IDLE_CORRECTION"
+					:model-value="globals[Global.IDLE_CORRECTION] > 0"
+					@update:model-value="setGlobal(Global.IDLE_CORRECTION, $event ? 1 : 0, 1, 1)"
+				/>
+			</Parameter>
+		</ParameterGroup>
+
+		<ParameterGroup name="leds" label="LEDs and haptics" icon="mdi:led-on">
+			<Parameter label="LED color" icon="mdi:palette-outline">
+				<InputGroup>
+					<InputColor id="led" :model-value="ledColor" @update:model-value="setLedColor($event)" />
+					<InputButton icon="mdi:led-off" tooltip="LEDs off" subtle narrow @click="setLedColor('#000000')" />
+				</InputGroup>
+			</Parameter>
+			<Parameter label="Pulse" icon="mdi:cursor-default-click-outline">
+				<InputButton id="click" icon="mdi:vibrate" label="Test click" tooltip="A 60%, 6 ms pulse (key T)" subtle @click="testClick" />
+			</Parameter>
+		</ParameterGroup>
+
+		<ParameterGroup name="calibration" label="Calibration" icon="mdi:wrench-outline">
+			<Parameter label="Motor" hint="Spins the knob for about 30 seconds. Do not touch it.">
+				<InputButton
+					id="cal-motor"
+					icon="mdi:rotate-3d-variant"
+					:label="armed ? 'Click again to start' : 'Calibrate motor'"
+					:subtle="!armed"
+					:blink="armed"
+					@click="onCalibrateMotor"
+				/>
+				<InputButton
+					id="diagnose"
+					icon="mdi:stethoscope"
+					label="Diagnose motor"
+					subtle
+					v-tooltip="'Runs a motor check; the knob moves by itself and the results appear in the Log tab'"
+					@click="calibrate(Calibrate.MOTOR_DIAGNOSE)"
+				/>
+			</Parameter>
+			<Parameter label="Strain" hint="Tare with hands off, then set the pressed level while holding the knob down">
+				<InputGroup>
+					<InputButton id="cal-tare" icon="mdi:scale-balance" label="Tare" subtle @click="calibrate(Calibrate.STRAIN_TARE)" />
+					<InputButton id="cal-pressed" icon="mdi:gesture-tap-hold" label="Set pressed" subtle @click="calibrate(Calibrate.STRAIN_PRESSED)" />
+				</InputGroup>
+			</Parameter>
+		</ParameterGroup>
+	</ParameterGrid>
+</template>
+
+<style scoped>
+.DevicePane {
+	padding: var(--tq-pane-padding);
+}
+.lamps {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--tq-gap-related);
+	min-height: var(--tq-input-height);
+	color: var(--tq-color-text-mute);
+}
+.lamps span {
+	margin-right: var(--tq-gap-control);
+}
+</style>

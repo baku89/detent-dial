@@ -1,0 +1,230 @@
+// Host-side tests: c++ -std=c++17 -Ilib/dd_core test/native/test_engine.cpp lib/dd_core/*.cpp
+#include <initializer_list>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "dd_engine.h"
+using namespace dd;
+
+static int fails = 0;
+#define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+// Rotor model. Torque ratio 1 = KT_MAX Nm.
+struct Rotor {
+    float J = 1.5e-5f, kt = 0.03f, b = 2e-5f, tc = 8e-4f;  // inertia, max torque, viscous, coulomb
+    float th = 0, w = 0;
+    // Sensor/actuation lag: the engine sees a filtered velocity and its command is applied one tick late.
+    float vf = 0, cmd = 0;
+    float step(Engine& e, float ext, float dt) {
+        vf += (w - vf) * (dt / (0.005f + dt));
+        float applied = cmd;
+        cmd = e.update(th, vf, dt);
+        float t = applied * kt + ext - b * w;
+        float fr = tc * tanhf(w / 0.2f);
+        float acc = (t - fr) / J;
+        w += acc * dt;
+        th += w * dt;
+        return applied;
+    }
+};
+
+static Profile sine(float period, float strength, int n = 64) {
+    Profile p;
+    memset(&p, 0, sizeof(p));
+    p.h.initial_angle = NAN;
+    p.h.period = period;
+    p.h.strength = strength;
+    p.h.table_len = n;
+    for (int i = 0; i < n; i++) p.table[i] = (int8_t)lroundf(-127 * sinf(2 * M_PI * i / n));
+    return p;
+}
+
+int main() {
+    // --- protocol
+    CHECK(crc16((const uint8_t*)"123456789", 9) == 0x29B1, "crc16");
+    {
+        uint8_t src[600], enc[700], dec[700];
+        for (int i = 0; i < 600; i++) src[i] = (i % 7 == 0) ? 0 : (uint8_t)(i * 31 + 1);
+        for (size_t len : {(size_t)0, (size_t)1, (size_t)2, (size_t)253, (size_t)254, (size_t)255, (size_t)300}) {
+            for (int z = 0; z < 2; z++) {
+                if (z) for (int i = 0; i < 600; i++) src[i] = (uint8_t)(1 + i % 255);  // no zeros
+                size_t n = cobsEncode(src, len, enc);
+                bool nz = true;
+                for (size_t i = 0; i < n; i++) nz &= enc[i] != 0;
+                size_t d = cobsDecode(enc, n, dec);
+                CHECK(nz && d == len && !memcmp(src, dec, len), "cobs len %zu z %d (n %zu d %zu)", len, z, n, d);
+            }
+        }
+        Profile p = sine(0.2f, 1);
+        uint8_t pay[sizeof(ProfileHeader) + 64], frame[500];
+        memcpy(pay, &p.h, sizeof(ProfileHeader));
+        memcpy(pay + sizeof(ProfileHeader), p.table, 64);
+        size_t n = buildFrame(MSG_SET_PROFILE, pay, sizeof(pay), frame);
+        FrameReader r;
+        int got = 0;
+        for (size_t i = 0; i < n; i++) if (r.feed(frame[i])) got++;
+        CHECK(got == 1 && r.type() == MSG_SET_PROFILE && r.size() == sizeof(pay) && !memcmp(r.payload(), pay, sizeof(pay)), "frame round trip");
+        frame[5] ^= 0x10;
+        got = 0;
+        for (size_t i = 0; i < n; i++) if (r.feed(frame[i])) got++;
+        CHECK(got == 0, "corrupt frame rejected");
+    }
+
+    const float dt = 0.001f;
+    // --- detent pull and settle, several pitches
+    for (float deg : {2.0f, 5.0f, 10.0f, 30.0f, 60.0f}) {
+        Engine e;
+        float period = deg * M_PI / 180;
+        Profile p = sine(period, 1);
+        CHECK(e.setProfile(p, 0), "set");
+        Rotor r;
+        r.th = period * 0.3f;  // released off-center
+        float maxabs = 0, late = 0;
+        for (int i = 0; i < 3000; i++) {
+            r.step(e, 0, dt);
+            if (i > 2000) late = fmaxf(late, fabsf(r.w));
+            maxabs = fmaxf(maxabs, fabsf(r.th));
+        }
+        CHECK(fabsf(e.angle()) < period * 0.15f, "pitch %g deg settles near 0: %g", deg, e.angle() / period);
+        CHECK(late < 0.5f, "pitch %g deg quiet at the end: w=%g", deg, late);
+        CHECK(maxabs < period * 0.5f, "pitch %g deg stays in its detent: %g", deg, maxabs / period);
+    }
+    // --- turning through detents: index counts, clicks fire
+    {
+        Engine e;
+        Profile p = sine(0.2f, 0.6f);
+        p.h.click_amp = 0.3f;
+        p.h.click_ms = 4;
+        e.setProfile(p, 1.0f);  // arbitrary raw offset
+        Rotor r;
+        r.th = 1.0f;
+        p.h.viscous = 0.01f;
+        e.setProfile(p, 1.0f);
+        for (int i = 0; i < 4000; i++) r.step(e, i < 800 ? 0.005f : 0, dt);
+        CHECK(e.index() > 3, "index advanced: %d", e.index());
+        CHECK(fabsf(e.angle() - e.index() * 0.2f) < 0.04f, "rests on a detent: %g vs %d", e.angle(), e.index());
+    }
+    // --- hard walls
+    {
+        Engine e;
+        Profile p = sine(0.1f, 0.3f);
+        p.h.flags = PF_BOUNDED;
+        p.h.min_angle = 0;
+        p.h.max_angle = 1.0f;
+        p.h.end_stiffness = 6;
+        p.h.end_damping = 0.05f;
+        p.h.end_impact = 0.05f;
+        p.h.initial_angle = 0.5f;
+        e.setProfile(p, 3.0f);
+        Rotor r;
+        r.th = 3.0f;
+        float peak = 0;
+        bool at_max = false;
+        for (int i = 0; i < 3000; i++) {
+            r.step(e, i < 2000 ? 0.008f : 0, dt);
+            peak = fmaxf(peak, e.rawAngle());
+            at_max |= e.flags() & SF_AT_MAX;
+            CHECK(e.angle() <= 1.0f + 1e-5f, "value clamped");
+        }
+        CHECK(at_max && peak > 1.0f && peak < 1.7f, "wall holds: peak %g", peak);
+        CHECK(e.rawAngle() < 1.01f && e.rawAngle() > 0.75f, "pushed back out of the wall: %g", e.rawAngle());
+    }
+    // --- slip clutch
+    {
+        Engine e;
+        Profile p = sine(0.1f, 0);
+        p.h.flags = PF_BOUNDED;
+        p.h.max_angle = 1.0f;
+        p.h.end_stiffness = 2;
+        p.h.clutch_angle = 0.2f;
+        p.h.initial_angle = 1.0f;
+        e.setProfile(p, 0);
+        for (int i = 0; i < 100; i++) e.update(i * 0.01f, 1, dt);  // forced 1 rad past
+        CHECK(fabsf(e.rawAngle() - 1.2f) < 1e-4f, "clutch caps penetration: %g", e.rawAngle());
+        e.update(0.99f - 0.21f, -1, dt);
+        CHECK(e.angle() < 1.0f, "leaving the wall moves the value at once: %g", e.angle());
+    }
+    // --- backlash
+    {
+        Engine e;
+        Profile p = sine(0.1f, 0);
+        p.h.backlash = 0.1f;
+        e.setProfile(p, 0);
+        e.update(0.2f, 0, dt);
+        float a = e.angle();
+        e.update(0.15f, 0, dt);
+        CHECK(fabsf(a - 0.15f) < 1e-5f && fabsf(e.angle() - a) < 1e-6f, "play absorbs reversal: %g %g", a, e.angle());
+    }
+    // --- stiffness cap and invalid profiles
+    {
+        Engine e;
+        Profile p = sine(0.02f, 1);
+        e.setProfile(p, 0);
+        float t = e.update(0.004f, 0, dt);
+        CHECK(fabsf(t) < e.global(G_MAX_SLOPE) * 0.004f * 1.6f, "slope capped: %g", t);
+        Profile bad = sine(0.1f, 1);
+        bad.h.strength = NAN;
+        CHECK(!e.setProfile(bad, 0), "NaN rejected");
+        bad = sine(0.1f, 1);
+        bad.h.flags = PF_TABLE_SPAN;
+        CHECK(!e.setProfile(bad, 0), "span without bounds rejected");
+        CHECK(e.profile().h.period == 0.02f, "previous profile kept");
+    }
+    // --- span table: two magnets at 25% and 75%
+    {
+        Engine e;
+        Profile p;
+        memset(&p, 0, sizeof(p));
+        p.h.flags = PF_BOUNDED | PF_TABLE_SPAN;
+        p.h.max_angle = 2.0f;
+        p.h.strength = 0.8f;
+        p.h.table_len = 128;
+        p.h.initial_angle = 0.65f;
+        p.h.end_stiffness = 4;
+        for (int i = 0; i < 128; i++) {
+            float x = i / 127.0f * 2.0f, t = 0;
+            for (float c : {0.5f, 1.5f}) { float d = x - c; t += -d / 0.15f * expf(-d * d / (2 * 0.15f * 0.15f)); }
+            p.table[i] = (int8_t)lroundf(127 * fmaxf(-1, fminf(1, t * 1.6f)));
+        }
+        e.setProfile(p, 0);
+        Rotor r;
+        r.th = 0;  // maps to 0.65
+        for (int i = 0; i < 3000; i++) r.step(e, 0, dt);
+        CHECK(fabsf(e.angle() - 0.5f) < 0.05f, "pulled into the magnet: %g", e.angle());
+    }
+    // --- flywheel: a flick keeps coasting far longer than without it, and then stops
+    {
+        float dist[2];
+        for (int k = 0; k < 2; k++) {
+            Engine e;
+            Profile p = sine(0.1f, 0);
+            p.h.table_len = 0;
+            if (k) { p.h.fly_engage = 6; p.h.fly_coupling = 0.05f; p.h.fly_decay = 0.4f; }
+            e.setProfile(p, 0);
+            Rotor r;
+            r.tc = 2e-3f;  // a rotor with real friction: stops quickly on its own
+            float at_release = 0;
+            for (int i = 0; i < 6000; i++) {
+                if (i < 500) r.w = 15;  // the hand turns it at a steady speed, then lets go
+                if (i == 500) at_release = r.th;
+                r.step(e, 0, dt);
+            }
+            dist[k] = r.th - at_release;
+            CHECK(fabsf(r.w) < 0.3f, "flywheel %d comes to rest: %g", k, r.w);
+        }
+        CHECK(dist[1] > dist[0] * 4 && dist[1] > 10, "free-wheel coasts much further: %g vs %g", dist[1], dist[0]);
+        // held back: the wheel lets go within a few tens of ms
+        Engine e;
+        Profile p = sine(0.1f, 0);
+        p.h.table_len = 0;
+        p.h.fly_engage = 6; p.h.fly_coupling = 0.05f; p.h.fly_decay = 0.4f;
+        e.setProfile(p, 0);
+        float th = 0, t = 0;
+        for (int i = 0; i < 300; i++) { th += 20 * dt; e.update(th, 20, dt); }
+        for (int i = 0; i < 100; i++) t = e.update(th, 0, dt);
+        CHECK(fabsf(t) < 1e-4f, "free-wheel releases a held knob: %g", t);
+    }
+    printf(fails ? "%d FAILED\n" : "all passed\n", fails);
+    return fails != 0;
+}
