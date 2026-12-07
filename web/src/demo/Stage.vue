@@ -186,7 +186,6 @@ onBeforeUnmount(() => {
 					@click="recenter"
 				/>
 			</template>
-			<span v-else class="hint">Turn and press the real knob.</span>
 		</div>
 		<CanvasView v-if="composer.view === 'scroll'" id="scroll" class="plot" :draw="paintScroll" v-tooltip="'This list scrolls with the knob: flick it and watch it coast'" />
 		<CanvasView v-if="toy?.picture" id="toy" class="plot" :draw="paintToy" />
