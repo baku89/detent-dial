@@ -2,7 +2,7 @@
 // detent shape + feel sliders -> a binding (profile and value mapping).
 // Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 
-import {makeProfile, params, shapes, type Binding, type Profile, type ShapeName, type State} from '../lib'
+import {makeProfile, params, shapes, well, type Binding, type Profile, type ShapeName, type State} from '../lib'
 
 export type ParamType =
 	| 'number'
@@ -29,16 +29,19 @@ export const typeLabels: Record<ParamType, string> = {
 
 /**
  * Energy over a whole bounded range, phase 0..1 from min to max. `start` is
- * where the knob is placed when the feel is selected.
+ * where the knob is placed when the feel is selected. `notch` is the half width
+ * of the center notch as a share of the range.
  */
-export const spanCurves: Record<string, {label: string; start: number; energy: (p: number) => number}> = {
+export const spanCurves: Record<string, {label: string; start: number; energy: (p: number, notch: number) => number}> = {
 	bowl: {label: 'Bowl (rests in the middle)', start: 0.5, energy: p => (2 * p - 1) ** 2},
 	hill: {label: 'Hill (falls off the middle)', start: 0.5, energy: p => -Math.cos(2 * Math.PI * p)},
 	bistable: {label: 'Two wells', start: 0.2, energy: p => ((2 * p - 1) ** 2 - 0.36) ** 2},
 	tristable: {label: 'Three wells', start: 0.5, energy: p => Math.cos(6 * Math.PI * p)},
 	spring: {label: 'Wind-up spring (constant pull back)', start: 0, energy: p => p},
 	progressive: {label: 'Detents that grow denser and heavier', start: 0, energy: p => -Math.cos(2 * Math.PI * 10 * (0.35 * p + 0.65 * p * p)) * (0.35 + 0.65 * p)},
-	centerNotch: {label: 'One notch in the middle', start: 0.5, energy: p => -Math.exp(-(((p - 0.5) / 0.035) ** 2))},
+	// Level everywhere, one narrow well at the center, no rim: free turning that drops into the middle.
+	// The well's stiffness is strength * pi / half width (rad): 0.26 over 12 degrees stays under the cap of 8.
+	centerNotch: {label: 'One notch in the middle', start: 0.5, energy: (p, notch) => well(p - 0.5, notch)},
 	repel: {label: 'Magnet that repels in the middle', start: 0.25, energy: p => Math.exp(-(((p - 0.5) / 0.09) ** 2))},
 }
 
@@ -135,7 +138,8 @@ export const typeFields: Record<ParamType, Field[]> = {
 			hint: 'Energy landscape drawn over the whole range instead of repeating',
 		},
 		sweep,
-		{key: 'readout', label: 'Readout', kind: 'select', options: ['percent', 'bipolar', 'labels']},
+		{key: 'notchWidth', label: 'Notch width', kind: 'num', min: 2, max: 60, step: 1, precision: 0, suffix: '°', hint: 'For the center notch: how wide the dip is, edge to edge. Outside it the knob turns free'},
+		{key: 'readout', label: 'Readout', kind: 'select', options: ['percent', 'bipolar', 'db', 'labels']},
 		{key: 'labels', label: 'Labels', kind: 'text', hint: 'For the "labels" readout: comma separated, spread evenly over the range'},
 		ends,
 	],
@@ -158,7 +162,7 @@ export const typeDefaults: Record<ParamType, Opts> = {
 	center: {range: 45},
 	log: {min: 20, max: 20000, sweep: 270, ends: 'hard'},
 	magnetic: {min: 0, max: 100, positions: '0, 25, 50, 75, 100', width: 4, sweep: 270, ends: 'hard'},
-	span: {curve: 'bowl', sweep: 180, readout: 'bipolar', labels: 'A, B', ends: 'hard'},
+	span: {curve: 'bowl', sweep: 180, notchWidth: 10, readout: 'bipolar', labels: 'A, B', ends: 'hard'},
 }
 
 export type FeelGroup = 'detent' | 'motion' | 'flywheel' | 'drive' | 'buzz' | 'click' | 'ends'
@@ -403,6 +407,8 @@ export function build(c: Composer, withFeel: boolean, initial: boolean): Built {
 			const curve = spanCurves[String(o.curve)] ?? spanCurves.bowl
 			const range = sweepOf(180)
 			const labels = list(o.labels)
+			// Half width of the center notch as a share of the range, at least 1.5 table steps.
+			const notch = Math.max(1.5 / 254, (Math.max(1, num(o.notchWidth, 10)) * DEG) / 2 / range)
 			const profile = makeProfile({
 				bounded: true,
 				tableSpan: true,
@@ -410,8 +416,8 @@ export function build(c: Composer, withFeel: boolean, initial: boolean): Built {
 				maxAngle: range,
 				initialAngle: initial ? curve.start * range : NaN,
 				strength: 0.6,
-				energy: curve.energy,
-				tableLength: 193,
+				energy: (p: number) => curve.energy(p, notch),
+				tableLength: 255, // odd: a sample sits exactly on the center
 				viscous: 0.012,
 				...(ends === 'soft'
 					? {softEnds: true, endStiffness: 3, endDamping: 0.06, endImpact: 0}
@@ -431,6 +437,10 @@ export function build(c: Composer, withFeel: boolean, initial: boolean): Built {
 				if (o.readout === 'bipolar') {
 					const b = Math.round((v * 2 - 1) * 100)
 					return b === 0 ? 'C' : b < 0 ? `L${-b}` : `R${b}`
+				}
+				if (o.readout === 'db') {
+					const d = (v * 2 - 1) * 12
+					return `${d > 0.05 ? '+' : ''}${Math.abs(d) < 0.05 ? '0.0' : d.toFixed(1)} dB`
 				}
 				return `${(v * 100).toFixed(0)}%`
 			}
@@ -515,7 +525,7 @@ export const presets: Preset[] = [
 	// ---- Scrolling and momentum (free-wheel)
 	{name: 'Inertial', icon: 'mdi:gesture-swipe-vertical', note: 'inertial scroll. flick it: it spins freely for many seconds. Press down to brake', category: 'scroll', type: 'endless', opts: freeEndless, feel: fly, view: 'scroll'},
 	{name: 'Ticked scroll', icon: 'mdi:format-list-text', note: 'inertial scroll with ticks: free spin with a whirr of ticks that slows as it runs down. Press down to brake', category: 'scroll', type: 'endless', opts: {detentsPerRev: 48}, shape: 'sine', feel: {...fly, strength: 0.08, clickAmp: 0.25, clickMs: 3, fadeSpeed: 1.5}, view: 'scroll'},
-	{name: 'List', icon: 'mdi:view-list-outline', note: 'a scrolling list: free spin, soft ends: the wheel stops at the wall. Press down to brake', category: 'scroll', type: 'number', opts: {min: 0, max: 100, step: 0, sweep: 3600, ends: 'soft'}, feel: fly, view: 'scroll'},
+	{name: 'List', icon: 'mdi:view-list-outline', note: 'a scrolling list: free spin, soft ends: the wheel stops at the wall. Press down to brake', category: 'scroll', type: 'number', opts: {min: 0, max: 100, step: 0, sweep: 3600, ends: 'soft'}, feel: {...fly, endStiffness: 8, endDamping: 0.06}, view: 'scroll'},
 	{name: 'Smart scroll', icon: 'mdi:mouse', note: 'ratchet clicks when slow, a long ticking free spin when flicked. Press down to brake', category: 'scroll', type: 'endless', opts: {detentsPerRev: 40}, shape: 'ratchet', feel: {...fly, strength: 0.5, clickAmp: 0.25, clickMs: 3, fadeSpeed: 5}, view: 'scroll'},
 	{name: 'Thumb wheel', icon: 'mdi:circle-slice-8', note: 'fine ticks, a short spin after a flick. Press down to brake', category: 'scroll', type: 'endless', opts: {detentsPerRev: 72}, shape: 'sine', feel: {strength: 0.25, clickAmp: 0.12, clickMs: 3, fadeSpeed: 10, flyEngage: 10, flyCoupling: 0.04, flyDecay: 1.5, viscous: 0}, view: 'scroll'},
 	{name: 'Platter', icon: 'mdi:album', note: 'a vinyl platter: a push sets it turning, and it pulls your hand along. Press down to brake', category: 'scroll', type: 'endless', opts: freeEndless, feel: {flyEngage: 3, flyCoupling: 0.08, flyDecay: 0.2, viscous: 0.01}},
@@ -557,8 +567,9 @@ export const presets: Preset[] = [
 
 	// ---- Controls
 	{name: 'Hard walls', icon: 'mdi:wall', note: '0 to 100, smooth, solid ends', category: 'control', type: 'number', opts: {min: 0, max: 100, step: 0, sweep: 270, ends: 'hard'}, feel: {viscous: 0.012, endStiffness: 30, endImpact: 0.35}},
-	{name: 'Volume', icon: 'mdi:volume-high', note: 'volume with a center detent: smooth, one notch at half way', category: 'control', type: 'span', opts: {curve: 'centerNotch', sweep: 270, readout: 'percent', ends: 'hard'}, feel: {strength: 0.5, viscous: 0.02}},
-	{name: 'Pan pot', icon: 'mdi:pan-horizontal', note: 'left to right with a center notch', category: 'control', type: 'span', opts: {curve: 'centerNotch', sweep: 180, readout: 'bipolar', ends: 'hard'}, feel: {strength: 0.6, viscous: 0.015}},
+	{name: 'Volume', icon: 'mdi:volume-high', note: 'volume with a center detent: turns free, with one narrow notch to drop into at half way', category: 'control', type: 'span', opts: {curve: 'centerNotch', sweep: 270, notchWidth: 12, readout: 'percent', ends: 'hard'}, feel: {strength: 0.26, viscous: 0.02}},
+	{name: 'Pan pot', icon: 'mdi:pan-horizontal', note: 'left to right, turns free, with one narrow notch to drop into at the center', category: 'control', type: 'span', opts: {curve: 'centerNotch', sweep: 180, notchWidth: 12, readout: 'bipolar', ends: 'hard'}, feel: {strength: 0.26, viscous: 0.015}},
+	{name: 'EQ gain', icon: 'mdi:equalizer', note: 'a gain knob, -12 to +12 dB, turns free with one notch at 0 dB', category: 'control', type: 'span', opts: {curve: 'centerNotch', sweep: 270, notchWidth: 12, readout: 'db', ends: 'hard'}, feel: {strength: 0.26, viscous: 0.02}},
 	{name: 'Magnetic', icon: 'mdi:magnet', note: 'magnetic snaps: smooth, pulls at quarters', category: 'control', type: 'magnetic'},
 	{name: 'Focus ring', icon: 'mdi:camera-iris', note: 'long, damped, silky, hard stops', category: 'control', type: 'number', opts: {min: 0, max: 100, step: 0, sweep: 200, ends: 'hard'}, feel: {viscous: 0.06, coulomb: 0.03, inertia: 0.0004}},
 	{name: 'Aperture', icon: 'mdi:camera-outline', note: 'an aperture ring: third-stop clicks, f/1.4 to f/22', category: 'control', type: 'enum', opts: {labels: 'f/1.4, f/1.6, f/1.8, f/2, f/2.2, f/2.5, f/2.8, f/3.2, f/3.5, f/4, f/4.5, f/5, f/5.6, f/6.3, f/7.1, f/8, f/9, f/10, f/11, f/13, f/14, f/16, f/18, f/20, f/22', pitch: 7}, shape: 'sine', feel: {strength: 0.5, clickAmp: 0.15, clickMs: 3, viscous: 0.01}},

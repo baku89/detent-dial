@@ -56,6 +56,7 @@ class Engine {
     float rest_tv_ = 0, rest_target_ = 0, rest_ease_ = 0.06f;
     bool wall_armed_ = true;
     float hand_ = 0, last_out_ = 0;
+    float wall_cooldown_ = 0;
     int32_t index_ = 0;
     uint8_t flags_ = 0;
     float max_table_slope_ = 0;

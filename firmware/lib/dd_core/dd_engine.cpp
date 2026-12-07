@@ -24,6 +24,11 @@ static const float IDLE_DELAY = 0.5f;         // s
 static const float IDLE_MAX_SHIFT = 0.087f;   // rad (5 deg)
 static const float IDLE_RATE = 0.5f;          // 1/s
 static const float IMPACT_MS = 6.0f;
+static const float FLY_END_DECEL = 120.0f;    // rad/s^2, how hard the wheel slows down ahead of an end
+static const float FLY_END_SPEED = 1.5f;      // rad/s, speed it arrives with
+static const float FLY_END_BRAKE = 0.08f;     // ratio per rad/s over the allowed speed
+static const float FLY_END_BRAKE_MAX = 0.7f;  // ratio
+static const float FLY_WALL_COOLDOWN = 0.4f;  // s after an end before the wheel can start again
 static const float FLY_AHEAD = 0.5f;          // rad/s ahead of the wheel at which the friction cancelling is fully off
 static const float FLY_RELATCH = 1.2f;        // rad/s faster than the wheel before a spinning wheel takes the knob's speed
 static const float FLY_DRAG_SHARE = 0.9f;     // share of the rotor drag the free-wheel cancels outright (the rest is learned)
@@ -55,6 +60,7 @@ static const float IMPACT_BASE = 0.5f;        // share of end_impact at a gentle
 static const float IMPACT_PER_SPEED = 0.12f;  // more per rad/s: full end_impact at about 4 rad/s
 static const float IMPACT_REARM = 0.03f;      // rad back inside the range before the next knock
 static const float WALL_SLOW_ENTRY = 1.5f;    // rad/s, below this the entry speed does not stiffen the damping
+static const float WALL_DAMP_MAX = 0.1f;      // ratio per rad/s, the most viscous gain known to be stable on the knob
 static const float WALL_DAMP_RAMP = 0.02f;    // rad of penetration over which the wall damping fades in
 static const float WALL_EXIT_DAMPING = 0.4f;  // fraction of end_damping applied while leaving a hard wall
 // Oscillation guard: a hand never reverses the knob this often.
@@ -299,7 +305,9 @@ float Engine::update(float raw_angle, float velocity, float dt) {
             bool pushing = velocity * wall > 0;
             // Full damping going in. Coming out, a hard wall keeps a little so a released
             // knob does not rattle against it; a soft end damps both ways.
-            float d = h.end_damping * (1 + entry_speed_ * 0.2f);
+            // Capped: velocity feedback stronger than this rings on its own (the loop delay),
+            // which is what a fast arrival, e.g. a free-wheeling list, used to do.
+            float d = fminf(h.end_damping * (1 + entry_speed_ * 0.2f), WALL_DAMP_MAX);
             if (!pushing && !(h.flags & PF_END_SOFT)) d *= WALL_EXIT_DAMPING;
             // Fade the damping in over the first degree and ignore velocity below the noise
             // floor: a knob resting on a detent at the wall sits right on this edge, and
@@ -343,7 +351,8 @@ float Engine::update(float raw_angle, float velocity, float dt) {
         float v = feel_velocity_;
         // Only a hand makes the knob clearly faster than the wheel: the motor's own push
         // stops short of that (see FLY_AHEAD), so the wheel cannot wind itself up.
-        if (fabsf(v) > fabsf(fly_w_) + (fly_w_ != 0 ? FLY_RELATCH : 0) && fabsf(v) > h.fly_engage && (fly_w_ == 0 || v * fly_w_ > 0)) {
+        if (wall_cooldown_ > 0) wall_cooldown_ -= dt;  // the rebound off an end must not start the wheel
+        if (wall_cooldown_ <= 0 && fabsf(v) > fabsf(fly_w_) + (fly_w_ != 0 ? FLY_RELATCH : 0) && fabsf(v) > h.fly_engage && (fly_w_ == 0 || v * fly_w_ > 0)) {
             fly_w_ = clampf(v, -FLY_MAX_SPEED, FLY_MAX_SPEED);
             fly_lag_ = 0;
         } else if (fly_w_ != 0) {
@@ -374,8 +383,20 @@ float Engine::update(float raw_angle, float velocity, float dt) {
                 torque += dir * (ff + clampf(h.fly_coupling * lag, 0, FLY_PULL));
             }
         }
+        // A spinning wheel that runs towards an end slows down ahead of it, like a list
+        // that eases to its last item, and arrives at walking pace: the end then only has
+        // a small overshoot to bring back.
+        if (bounded && fly_w_ != 0) {
+            float dir = fly_w_ > 0 ? 1.0f : -1.0f;
+            float dist = dir > 0 ? h.max_angle - theta : theta - h.min_angle;
+            float vmax = sqrtf(2 * FLY_END_DECEL * fmaxf(dist, 0)) + FLY_END_SPEED;
+            if (fly_w_ * dir > vmax) fly_w_ = dir * vmax;
+            float over = v * dir - vmax;
+            if (over > 0) torque -= dir * clampf(FLY_END_BRAKE * over, 0, FLY_END_BRAKE_MAX);
+        }
     } else {
         fly_w_ = 0;  // a wall stops the wheel dead
+        if (wall != 0) wall_cooldown_ = FLY_WALL_COOLDOWN;
         fly_lag_ = 0;
     }
     // Pressing down on the knob works like a finger on a spinning wheel: it brakes.

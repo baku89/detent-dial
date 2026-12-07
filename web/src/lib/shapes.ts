@@ -18,6 +18,17 @@ function noise(p: number, bumps: number, seed: number) {
 	return level(i) * (1 - t) + level(i + 1) * t
 }
 
+/**
+ * A single notch for a landscape over a range: level everywhere (0), with one
+ * smooth well (down to -1 at x = 0) that is `halfWidth` wide to either side.
+ * No rim: outside the well the energy is exactly flat, so the knob turns free.
+ * `x` and `halfWidth` are in the same unit (phase, or radians).
+ */
+export function well(x: number, halfWidth: number): number {
+	const u = Math.abs(x) / halfWidth
+	return u >= 1 ? 0 : -(0.5 + 0.5 * Math.cos(Math.PI * u))
+}
+
 export const shapes = {
 	/** Smooth sinusoidal detent. */
 	sine: (p: number) => -Math.cos(2 * Math.PI * p),

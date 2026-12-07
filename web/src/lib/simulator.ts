@@ -35,6 +35,11 @@ export interface RotorModel {
 	/** Velocity low-pass of the "sensor", s */
 	velocityTf: number
 	/**
+	 * Extra delay between the controller's command and the torque on the rotor, s
+	 * (current loop, PWM). The sensing already lags one control tick. Default 0.
+	 */
+	torqueDelay: number
+	/**
 	 * Sensor noise in the measured velocity, rad/s rms (after the low-pass).
 	 * The real knob shows about 0.2 at rest; 0 turns it off.
 	 */
@@ -56,6 +61,7 @@ export const defaultRotor: RotorModel = {
 	handDamping: 0.004,
 	handMaxTorque: 0.12,
 	velocityTf: 0.005,
+	torqueDelay: 0,
 	velocityNoise: 0.2,
 }
 
@@ -108,6 +114,7 @@ export class SimulatorTransport implements Transport {
 
 	// Stream
 	private finger = 0
+	private pending: number[] = []
 	private streamHz = 0
 	private streamAcc = 0
 
@@ -234,7 +241,13 @@ export class SimulatorTransport implements Transport {
 			// Controller: one tick of sensing delay, filtered velocity.
 			e.setPress(this.pressLevel)
 			this.torque = e.update(this.angle, this.sensedVelocity, TICK)
-			let t = this.torque * r.maxTorque - r.viscous * this.omega
+			let applied = this.torque
+			const lag = Math.round(r.torqueDelay / TICK)
+			if (lag > 0) {
+				this.pending.push(this.torque)
+				applied = this.pending.length > lag ? this.pending.shift()! : 0
+			}
+			let t = applied * r.maxTorque - r.viscous * this.omega
 			if (this.grabbed) {
 				const hand = r.handStiffness * (this.target - this.angle) - r.handDamping * this.omega
 				t += Math.max(-r.handMaxTorque, Math.min(r.handMaxTorque, hand))

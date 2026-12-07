@@ -387,3 +387,159 @@ describe('speed fade on a steep shape', () => {
 		})
 	}
 })
+
+// A free-wheel that coasts towards the end of its range slows down ahead of it
+// and arrives at walking pace: a small overshoot, no ringing against the wall,
+// and the rebound does not start the wheel the other way. Also with 4 ms of
+// torque delay in the simulator, where the wall alone used to ring.
+describe('a free-wheel running into its end', () => {
+	async function hit(speed: number, hard: boolean, torqueDelay: number) {
+		const c = fromPreset(presets.find(p => p.name === 'List')!)
+		if (hard) Object.assign(c.feel, {softEnds: 0, endStiffness: 20, endDamping: 0.1, endImpact: 0.35})
+		const sim = new SimulatorTransport({autoRun: false, rotor: {torqueDelay}})
+		const dial = new DetentDial({streamHz: 400})
+		await dial.connect(sim)
+		await dial.setProfile(build(c, true, true).binding.profile)
+		const w = dial.wireProfile!
+		sim.step(50)
+		// Walk to 2 rad before the upper end, then flick into it.
+		sim.grab()
+		let a0 = sim.rotorAngle
+		const near = a0 + (w.maxAngle - dial.state!.angle) - 2.0
+		for (let i = 1; i <= 3000; i++) {
+			sim.drag(a0 + ((near - a0) * i) / 3000)
+			sim.step(1)
+		}
+		sim.step(300)
+		a0 = sim.rotorAngle
+		const n = Math.round((1.5 / speed) * 1000 * 2)
+		for (let i = 1; i <= n; i++) {
+			sim.drag(a0 + 1.5 * (i / n) ** 2)
+			sim.step(1)
+		}
+		const released = sim.rotorSpeed
+		sim.release()
+		const edge = sim.rotorAngle + (w.maxAngle - dial.state!.rawAngle)
+		let over = 0
+		let hitAt = -1
+		let arrival = 0
+		let backAt = -1
+		let reversals = 0
+		let dir = 0
+		let guard = false
+		for (let t = 0; t < 4000; t++) {
+			sim.step(1)
+			const v = sim.rotorSpeed
+			if (hitAt < 0 && sim.rotorAngle > edge) {
+				hitAt = t
+				arrival = v
+			}
+			over = Math.max(over, sim.rotorAngle - edge)
+			if (hitAt >= 0 && backAt < 0 && sim.rotorAngle < edge) backAt = t - hitAt
+			const d = v > 0.3 ? 1 : v < -0.3 ? -1 : dir
+			if (d !== dir) {
+				if (dir !== 0) reversals++
+				dir = d
+			}
+			if (dial.state!.flags & SF.RUNAWAY) guard = true
+		}
+		return {sim, dial, released, arrival, hitAt, over, backAt, reversals, guard, rest: sim.rotorAngle - edge, w}
+	}
+	const DEG = Math.PI / 180
+	const cases = [
+		[15, 0],
+		[25, 0],
+		[15, 0.004],
+		[25, 0.004],
+	]
+	for (const hard of [false, true]) {
+		for (const [speed, delay] of cases) {
+			it(`List${hard ? ' with hard ends' : ''} flicked at ${speed} rad/s (torque delay ${delay * 1000} ms) arrives slowly and stays at the end`, async () => {
+				const r = await hit(speed, hard, delay)
+				expect(r.released).toBeGreaterThan(speed * 0.85)
+				// It does get there, at walking pace, and hardly overshoots.
+				expect(r.hitAt).toBeGreaterThanOrEqual(0)
+				expect(r.arrival).toBeGreaterThan(0)
+				// (the flick is let go only 0.5 rad before the end, well over the speed
+				// allowed there; with the torque delay the brake bites a little later)
+				expect(r.arrival).toBeLessThan(delay ? 5 : 3)
+				expect(r.over).toBeLessThan(3 * DEG)
+				// It stays at the end: within a degree either side (with the torque delay
+				// the end throws it back a few degrees).
+				expect(r.rest).toBeLessThan(1 * DEG)
+				expect(r.rest).toBeGreaterThan(-(delay ? 6 : 1) * DEG)
+				expect(r.reversals).toBeLessThan(4)
+				expect(r.guard).toBe(false)
+				expect(r.sim.engine.flywheelSpeed).toBe(0)
+				expect(Math.abs(r.sim.rotorSpeed)).toBeLessThan(0.01)
+				expect(r.dial.state!.angle).toBeLessThanOrEqual(r.w.maxAngle)
+				expect(r.dial.state!.angle).toBeGreaterThan(r.w.maxAngle - (delay ? 6 : 1) * DEG)
+			})
+		}
+	}
+})
+
+// Center-detent feels: level everywhere, one narrow notch in the middle.
+describe('the center notch', () => {
+	for (const name of ['Pan pot', 'Volume', 'EQ gain']) {
+		const p = presets.find(p => p.name === name)!
+		it(`${name}: the landscape is flat with one well at the center and no rim`, () => {
+			const w = toWire(build(fromPreset(p), true, true).binding.profile)
+			const n = w.table.length
+			const range = w.maxAngle - w.minAngle
+			const half = ((Number(p.opts!.notchWidth) * Math.PI) / 180 / 2 / range) * (n - 1)
+			const mid = (n - 1) / 2
+			expect(w.table[mid]).toBe(0)
+			let energy = 0
+			let top = 0
+			let bottom = 0
+			for (let i = 0; i < n; i++) {
+				// No torque at all outside the notch; inside, always towards the center.
+				if (Math.abs(i - mid) > half + 1) expect(w.table[i]).toBe(0)
+				else if (i !== mid) expect(Math.sign(w.table[i])).not.toBe(Math.sign(i - mid))
+				if (i > 0) energy -= (w.table[i] + w.table[i - 1]) / 2
+				top = Math.max(top, energy)
+				bottom = Math.min(bottom, energy)
+			}
+			expect(top).toBe(0) // never above the level it starts from: no hill around the notch
+			expect(bottom).toBeLessThan(-100)
+			expect(energy).toBe(0) // the same level on both sides
+		})
+		it(`${name}: dropped into the notch it reads exactly the center, outside it stays where it is left`, async () => {
+			const run = async (offDeg: number) => {
+				const sim = new SimulatorTransport({autoRun: false})
+				const dial = new DetentDial({streamHz: 400})
+				await dial.connect(sim)
+				const b = build(fromPreset(p), true, true)
+				await dial.setProfile(b.binding.profile)
+				sim.step(300)
+				sim.grab()
+				const a0 = sim.rotorAngle
+				for (let i = 1; i <= 600; i++) {
+					sim.drag(a0 + (((offDeg * Math.PI) / 180) * i) / 600)
+					sim.step(1)
+				}
+				sim.step(300)
+				const held = dial.state!.torque
+				sim.release()
+				sim.step(2500)
+				return {s: dial.state!, text: b.format(dial.state!), value: b.binding.toValue(dial.state!) as number, held, w: dial.wireProfile!}
+			}
+			const center = name === 'Pan pot' ? 'C' : name === 'EQ gain' ? '0.0 dB' : '50%'
+			for (const off of [3, -4]) {
+				const r = await run(off)
+				expect(r.s.flags & SF.RESTING).toBeTruthy()
+				expect(Math.abs(r.s.angle - r.w.maxAngle / 2)).toBeLessThan(1e-5)
+				expect(r.value).toBe(0.5)
+				expect(r.text).toBe(center)
+				expect(Math.abs(r.held)).toBeGreaterThan(0.02) // the notch pulled while it was held off center
+			}
+			for (const off of [25, -40]) {
+				const r = await run(off)
+				expect(Math.abs(r.held)).toBeLessThan(0.02) // free: nothing pushes out here
+				expect((r.s.angle - r.w.maxAngle / 2) * (180 / Math.PI)).toBeCloseTo(off, 0)
+				expect(r.text).not.toBe(center)
+			}
+		})
+	}
+})

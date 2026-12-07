@@ -53,6 +53,12 @@ const REST_EASE = 0.06 // s, how fast the held value eases to the valley bottom
 const REST_SNAP_MAX = 1.5 // rad, furthest valley bottom that a resting knob is taken to have reached
 const REST_EASE_PER_RAD = 0.3 // s/rad
 const WALL_DAMP_RAMP = 0.02 // rad of penetration over which the wall damping fades in
+const WALL_DAMP_MAX = 0.1 // ratio per rad/s, the most viscous gain known to be stable on the knob
+const FLY_END_DECEL = 120.0 // rad/s^2, how hard the wheel slows down ahead of an end
+const FLY_END_SPEED = 1.5 // rad/s, speed it arrives with
+const FLY_END_BRAKE = 0.08 // ratio per rad/s over the allowed speed
+const FLY_END_BRAKE_MAX = 0.7 // ratio
+const FLY_WALL_COOLDOWN = 0.4 // s after an end before the wheel can start again
 const WALL_EXIT_DAMPING = 0.4 // fraction of end_damping applied while leaving a hard wall
 const PULSES = 3
 // Oscillation guard: a hand never reverses the knob this often.
@@ -130,6 +136,7 @@ export class Engine {
 	private wall = 0 // -1 at min, +1 at max, 0 free
 	private entrySpeed = 0
 	private wallArmed = true
+	private wallCooldown = 0
 	private hand_ = 0
 	private lastOut = 0
 
@@ -456,7 +463,7 @@ export class Engine {
 				const pushing = velocity * wall > 0
 				// Full damping going in. Coming out, a hard wall keeps a little so a
 				// released knob does not rattle against it; a soft end damps both ways.
-				let d = h.endDamping * (1 + this.entrySpeed * 0.2)
+				let d = Math.min(h.endDamping * (1 + this.entrySpeed * 0.2), WALL_DAMP_MAX)
 				if (!pushing && !(h.flags & PF.END_SOFT)) d *= WALL_EXIT_DAMPING
 				// Fade the damping in over the first degree and ignore velocity below the
 				// noise floor: a knob resting on a detent at the wall sits right on this
@@ -508,7 +515,9 @@ export class Engine {
 			const v = fv
 			// Only a hand makes the knob clearly faster than the wheel: the motor's own
 			// push stops short of that (see FLY_AHEAD), so the wheel cannot wind itself up.
+			if (this.wallCooldown > 0) this.wallCooldown -= dt // the rebound off an end must not start the wheel
 			if (
+				this.wallCooldown <= 0 &&
 				Math.abs(v) > Math.abs(this.flyW) + (this.flyW !== 0 ? FLY_RELATCH : 0) &&
 				Math.abs(v) > h.flyEngage &&
 				(this.flyW === 0 || v * this.flyW > 0)
@@ -545,9 +554,21 @@ export class Engine {
 					torque += dir * (ff + clamp(h.flyCoupling * lag, 0, FLY_PULL))
 				}
 			}
+			// A spinning wheel that runs towards an end slows down ahead of it, like a
+			// list that eases to its last item, and arrives at walking pace: the end
+			// then only has a small overshoot to bring back.
+			if (bounded && this.flyW !== 0) {
+				const dir = this.flyW > 0 ? 1 : -1
+				const dist = dir > 0 ? h.maxAngle - theta : theta - h.minAngle
+				const vmax = Math.sqrt(2 * FLY_END_DECEL * Math.max(dist, 0)) + FLY_END_SPEED
+				if (this.flyW * dir > vmax) this.flyW = dir * vmax
+				const over = v * dir - vmax
+				if (over > 0) torque -= dir * clamp(FLY_END_BRAKE * over, 0, FLY_END_BRAKE_MAX)
+			}
 		} else {
 			this.flyW = 0 // a wall stops the wheel dead
 			this.flyLag = 0
+			if (wall !== 0) this.wallCooldown = FLY_WALL_COOLDOWN
 		}
 		// Pressing down on the knob works like a finger on a spinning wheel: it brakes.
 		const brake = clamp((this.press - PRESS_BRAKE_START) / (1 - PRESS_BRAKE_START), 0, 1)

@@ -105,6 +105,10 @@ interface Transport {
   (`new SimulatorTransport({autoRun: false})`). Its rotor is the one the rotor
   globals describe: setting them changes the simulated rotor, and
   `Calibrate.ROTOR_MEASURE` reports it.
+  `rotor.torqueDelay` (seconds, default 0) delays the commanded torque on its
+  way to the rotor. Open measurement: the real knob's ringing against an end
+  only showed in the simulator with about 4 ms of it, more than the 3 ms the
+  `DELAY_COMP` global assumes; the actual loop delay has not been measured.
 - A WebHID transport for the Detent Dial board (native USB) can be added by
   implementing the same interface; reports would carry the same frames.
 

@@ -369,10 +369,24 @@ describe('engine', () => {
 		expect(kept).toBeLessThan(0.11)
 		// A wall stops the wheel dead.
 		const w = engine({...fly, bounded: true, minAngle: 0, maxAngle: 1, endStiffness: 0, endDamping: 0, endImpact: 0, initialAngle: 0.5})
-		run(w, 12, 200, 0.5)
+		run(w, 12, 200, 0)
 		expect(w.flywheelSpeed).toBeGreaterThan(6)
-		w.update(1.01, 12, DT)
+		w.update(0.51, 12, DT)
 		expect(w.flywheelSpeed).toBe(0)
+		// Ahead of an end the wheel slows down: never faster than sqrt(2 * 120 * distance) + 1.5,
+		// and a knob that is faster than that is braked (0.08 per rad/s over, at most 0.7).
+		const near = engine({...fly, bounded: true, minAngle: 0, maxAngle: 1, endStiffness: 0, endDamping: 0, endImpact: 0, initialAngle: 0.5})
+		run(near, 12, 200, 0)
+		const braked = run(near, 12, 100, 0.48) // 0.02 rad before the end: 3.69 rad/s allowed
+		const allowed = Math.sqrt(2 * 120 * 0.02) + 1.5
+		expect(near.flywheelSpeed).toBeLessThanOrEqual(allowed + 1e-6)
+		expect(braked).toBeLessThan(-0.08 * (12 - allowed) + 0.12) // the brake, less the wheel's own push
+		expect(braked).toBeGreaterThanOrEqual(-0.7)
+		// Running away from the end it is free.
+		const away = engine({...fly, bounded: true, minAngle: 0, maxAngle: 1, endStiffness: 0, endDamping: 0, endImpact: 0, initialAngle: 0.5})
+		run(away, -12, 200, 0)
+		run(away, -12, 100, 0.48)
+		expect(away.flywheelSpeed).toBeLessThan(-10)
 		// Invalid values are rejected.
 		expect(new Engine().setProfile(toWire(makeProfile({flyEngage: -1})), 0)).toBe(false)
 		expect(new Engine().setProfile(toWire(makeProfile({flyDecay: NaN})), 0)).toBe(false)
