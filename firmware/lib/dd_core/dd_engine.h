@@ -1,7 +1,7 @@
 // Detent Dial haptic engine: turns (angle, velocity) into a torque command.
 // Portable C++ (no Arduino dependency) so it can be unit-tested on the host.
 // web/src/engine.ts is a line-by-line port used by the browser simulator.
-// Copyright 2026 baku89. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 #pragma once
 #include "dd_protocol.h"
 
@@ -32,6 +32,7 @@ class Engine {
     float update(float raw_angle, float velocity, float dt);
 
     float angle() const { return value_angle_; }
+    bool resting() const { return resting_; }  // the reported angle is being held still
     float rawAngle() const { return theta_; }
     int32_t index() const { return index_; }
     uint8_t flags() const { return flags_; }
@@ -46,6 +47,9 @@ class Engine {
     float theta_ = 0;        // raw - origin
     float theta_e_ = 0;      // theta after backlash
     float value_angle_ = 0;
+    bool resting_ = false;
+    float rest_time_ = 0, rest_value_ = 0, rest_band_ = 0, rest_offset_ = 0;
+    float rest_tv_ = 0, rest_target_ = 0, rest_ease_ = 0.06f;
     int32_t index_ = 0;
     uint8_t flags_ = 0;
     float max_table_slope_ = 0;

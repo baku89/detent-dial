@@ -2,7 +2,7 @@
 //   npx tsx scripts/hw-check.ts [/dev/cu.usbserial-410] [baud]
 //   npx tsx scripts/hw-check.ts --sim        (same sequence on the simulator)
 // Torques stay modest: strength <= 0.5 and the torque limit is never touched.
-// Copyright 2026 baku89. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 
 import {DetentDial, SF, SimulatorTransport, makeProfile, shapes, type Profile, type RGB, type State} from '../src/lib'
 import {NodeSerialTransport} from './node-serial'

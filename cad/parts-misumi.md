@@ -1,33 +1,33 @@
-# 機構の購入部品（ミスミ）
+# Purchased mechanical parts (Misumi)
 
-1台分の数。価格は2026-12-07にミスミのサイトで見た通常単価（税別）。数量割引や最小発注数で変わるので、注文の前に「価格を確認」で確かめる。注文は人が行う。
+Quantities are for one unit. Prices are the regular unit prices (excluding tax) seen on the Misumi site on 2026-12-07. They change with volume discounts and minimum order quantities, so check them with "Check price" before ordering. A person places the order.
 
-| 用途 | 型番 | 品名 | 寸法 | 1台の数 | 売り方、単価 | 出荷 |
+| Use | Part number | Product name | Dimensions | Qty per unit | How it is sold, unit price | Ships |
 |---|---|---|---|---|---|---|
-| アクリル、基板、トレイを留める | E-GCBSTSR3-10 | 【エコノミーシリーズ】超極低頭ボルト 六角穴（ミスミ） | M3×10、SUSXM7 | 4 | バラ、80円 | 当日 |
-| 上のナット | E-GSKNTR3 | 【エコノミーシリーズ】六角ナット（ミスミ） | M3、3種（厚さ1.8） | 4 | 単品は500個から（4円）。小箱もある | 当日 |
-| アクリルと基板の間のスペーサー | WSS-PA-M3 | ナイロン 丸ワッシャー（小形）（SUNCO） | 内径3.3、外径6、厚さ0.5 | 4 | バラ、226円 | 当日 |
-| MountBaseとモーター（基板の裏から） | CSPPN1P-SUS-M1.6-7 | 0番1種 十字穴付なべ小ねじ（SUNCO） | M1.6×7、SUS304、頭φ2.4×0.55 | 3 | 100個入り、1,504円 | 当日 |
-| KnobHubとロータ | CSPCS3P-SUS-M1.6-3 | 0番3種 十字穴付低頭皿ねじ（SUNCO） | M1.6×3、SUS304、頭φ2.8×0.8 | 3 | バラ、264円 | 当日 |
-| ノブのOリング | AS568-027-1A | AS568 Oリング（武蔵オイルシール工業） | 内径33.05、太さ1.78、NBR 70 | 2 | バラ、88円 | 7日目 |
+| Fastens the acrylic, the board and the tray | E-GCBSTSR3-10 | [Economy Series] Ultra Low Head Bolt, Hex Socket (Misumi) | M3×10, SUSXM7 | 4 | Loose, 80 yen | Same day |
+| Nut for the above | E-GSKNTR3 | [Economy Series] Hex Nut (Misumi) | M3, Type 3 (thickness 1.8) | 4 | Single pieces from 500 pcs (4 yen). Small boxes are also available | Same day |
+| Spacer between the acrylic and the board | WSS-PA-M3 | Nylon Round Washer (Small) (SUNCO) | Inner diameter 3.3, outer diameter 6, thickness 0.5 | 4 | Loose, 226 yen | Same day |
+| MountBase and motor (from the back of the board) | CSPPN1P-SUS-M1.6-7 | No. 0 Type 1 Cross Recessed Pan Head Machine Screw (SUNCO) | M1.6×7, SUS304, head φ2.4×0.55 | 3 | Pack of 100, 1,504 yen | Same day |
+| KnobHub and rotor | CSPCS3P-SUS-M1.6-3 | No. 0 Type 3 Cross Recessed Low Head Countersunk Screw (SUNCO) | M1.6×3, SUS304, head φ2.8×0.8 | 3 | Loose, 264 yen | Same day |
+| O-rings for the knob | AS568-027-1A | AS568 O-Ring (Musashi Oil Seal Mfg.) | Inner diameter 33.05, cross-section 1.78, NBR 70 | 2 | Loose, 88 yen | Day 7 |
 
-## メモ
+## Notes
 
-- スペーサーは透明のポリカーボネートで外径6、厚さ0.5のものがミスミになかった。ポリカーボネートのWS-PC-M3は外径8、厚さ0.8、特殊サイズのWSX-PC-M3は外径10、厚さ0.8。寸法が同じナイロン（乳白色）のWSS-PA-M3にした
-- M1.6のなべ小ねじは、1個から買える型番（CSPPN1-SUS-M1.6-7）が実際は箱売り（約9,500円）だったので、100個入りのパック品にした。鍋屋バイテックのSNZS（バラ）は長さ7がない
-- KnobHubの皿ねじは、JISの皿小ねじ（頭φ3.0、90°）はM1.6のバラがなく、0番3種の低頭皿ねじにした。頭がφ2.8なので、いまの皿もみ（φ3.3、90°）だと頭は上板の面から約0.25沈み、ロータに約1.65入る。ロータの上面の穴の深さは未確認なので、心配なら×2.5（CSPCS3P-SUS-M1.6-2.5、ロータに約1.15）にする
-- ゴム足は手持ちを使うので買わない（2026-12-07）。ミスミならタカチのTB-8（φ8、高さ2.6、10個入り358円）がトレイの底面の印（φ8.3の輪）に合う。手持ちの径に合わせて`foot_d`を直す
+- For the spacer, Misumi had no clear polycarbonate washer with outer diameter 6 and thickness 0.5. The polycarbonate WS-PC-M3 is outer diameter 8, thickness 0.8, and the special-size WSX-PC-M3 is outer diameter 10, thickness 0.8. The nylon (milky white) WSS-PA-M3, which has the required dimensions, was chosen
+- For the M1.6 pan head machine screw, the part number that can be bought from 1 piece (CSPPN1-SUS-M1.6-7) was actually sold by the box (about 9,500 yen), so the pack of 100 was chosen. The SNZS from Nabeya Bi-tech (loose) is not available in length 7
+- For the KnobHub countersunk screw, the JIS countersunk machine screw (head φ3.0, 90°) is not sold loose in M1.6, so the No. 0 Type 3 low head countersunk screw was chosen. Because the head is φ2.8, with the current countersink (φ3.3, 90°) the head sits about 0.25 below the surface of the top plate and the screw goes about 1.65 into the rotor. The depth of the holes in the top face of the rotor has not been checked, so if in doubt use ×2.5 (CSPCS3P-SUS-M1.6-2.5, about 1.15 into the rotor)
+- Rubber feet are not bought because ones on hand are used (2026-12-07). From Misumi, the Takachi TB-8 (φ8, height 2.6, pack of 10 for 358 yen) fits the marks on the bottom of the tray (φ8.3 rings). Adjust `foot_d` to the diameter of the feet on hand
 
-## Oリング
+## O-rings
 
-AS568-027-1A（内径33.05、太さ1.78）にした（2026-12-07）。内径32、太さ1.0はミスミにない。内径30〜35で一番細いのは、武蔵オイルシール工業のAS568（太さ1.78）と、NOK Sシリーズの太さ2.0（S35のCO0527Aなど）。合わなかったもの: ミスミ独自のORS（太さ1.5）は内径21.5まで、NOK SSシリーズ（太さ1.0）は内径11.5まで、NOK Sシリーズの太さ1.5は内径21.5まで、NOKのISO相当（太さ1.8）は内径17まで。
+AS568-027-1A (inner diameter 33.05, cross-section 1.78) was chosen (2026-12-07). Misumi has no O-ring with inner diameter 32 and cross-section 1.0. For inner diameters 30 to 35, the thinnest are the AS568 from Musashi Oil Seal Mfg. (cross-section 1.78) and the NOK S series with cross-section 2.0 (such as CO0527A for S35). Those that did not fit: Misumi's own ORS (cross-section 1.5) goes up to inner diameter 21.5, the NOK SS series (cross-section 1.0) up to inner diameter 11.5, the NOK S series with cross-section 1.5 up to inner diameter 21.5, and the NOK ISO equivalent (cross-section 1.8) up to inner diameter 17.
 
-- 溝はKnobHubの外周に付け、KnobCapはただの筒にした。キャップの外側を旋盤やフライスで自由に加工できるようにするため
-- 太さ1.78の溝を掘るために、ハブの外径を35から37.2に増やした。溝の底の径は34.37、溝の下に残る壁は1.04
-- Oリングはハブの上下に2本（1本だとキャップが横にずれて傾きやすい）。溝にはめると4.0%伸び、キャップの内径37.4で15%つぶれる。キャップの外径は40.4（壁1.5）
-- 一度キャップの内側に溝を付ける形（AS568-028-1A、内径34.65）も試したが、キャップの形が複雑になるのでやめた
+- The grooves are on the outside of the KnobHub, and the KnobCap is a plain tube. This is so that the outside of the cap can be machined freely on a lathe or mill
+- To cut grooves for a cross-section of 1.78, the outer diameter of the hub was increased from 35 to 37.2. The diameter at the bottom of the groove is 34.37, and the wall left under the groove is 1.04
+- There are two O-rings, at the top and bottom of the hub (with one, the cap tends to shift sideways and tilt). Fitted in the groove, the O-ring stretches 4.0%, and it is compressed 15% by the cap inner diameter of 37.4. The outer diameter of the cap is 40.4 (wall 1.5)
+- A version with the groove on the inside of the cap (AS568-028-1A, inner diameter 34.65) was also tried once, but it was dropped because it makes the shape of the cap complicated
 
-## 2台分をカートに入れた（2026-12-08）
+## Parts for two units put in the cart (2026-12-08)
 
-- E-GCBSTSR3-10を8本、WSS-PA-M3を8枚、AS568-027-1Aを10個（10個からの販売、出荷は7日目）。M1.6のねじ2種類は手持ちを使うので入れていない
-- ナットは保留。エコノミーのE-GSKNTR3はバラだと500個から（4円×500で2,000円）、小箱も数百個入り。同じ寸法（3種、厚さ1.8、二面幅5.5）で1個から買えるSUNCOのHNT3-SUS-M3は1個290円で、在庫が0だった
+- 8 of E-GCBSTSR3-10, 8 of WSS-PA-M3, and 10 of AS568-027-1A (sold from 10 pcs, ships on day 7). The two kinds of M1.6 screws are not included because ones on hand are used
+- The nuts are on hold. The economy E-GSKNTR3 is sold loose only from 500 pcs (4 yen × 500 = 2,000 yen), and the small boxes also hold several hundred. The SUNCO HNT3-SUS-M3, which has the same dimensions (Type 3, thickness 1.8, width across flats 5.5) and can be bought from 1 piece, is 290 yen each and had 0 in stock

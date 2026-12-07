@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Detent Dial command line tool for bring-up and debugging over serial.
-Copyright 2026 baku89. GPL-3.0-or-later.
+Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 
   dd.py [--port P] info | watch [seconds] | log [seconds]
   dd.py profile sine --period-deg 10 --strength 0.6 [--click 0.3] [--min-deg 0 --max-deg 270] ...

@@ -79,8 +79,9 @@ describe('DetentDial over the simulator', () => {
 			const dial = new DetentDial({streamHz: 400})
 			await dial.connect(sim)
 			const v: number[] = []
+			// Only the first 100 ms: after that the knob counts as resting and reports 0.
 			dial.on('state', s => v.push(s.velocity))
-			sim.step(2000)
+			sim.step(100)
 			return Math.sqrt(v.reduce((a, x) => a + x * x, 0) / v.length)
 		}
 		const on = await rms()

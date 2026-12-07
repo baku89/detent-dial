@@ -1,5 +1,5 @@
 // Canvas drawing for the demo: dial, energy landscape, torque trace, shape editor.
-// Copyright 2026 baku89. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 
 import {Engine, Global, PF, SF, type State, type WireProfile} from '../lib'
 
@@ -180,15 +180,17 @@ export function drawDial(canvas: HTMLCanvasElement, v: DialView) {
 		ctx.globalAlpha = 1
 	}
 
-	// Pointer mark (follows the raw angle so overscroll and backlash are visible)
-	const a = screenAngle(raw, offset)
+	// Pointer mark: the reported angle, which is held still at rest. Only past a
+	// wall does it follow the raw angle, to show the overshoot.
+	const atWall = !!s && (s.flags & (SF.AT_MIN | SF.AT_MAX)) !== 0
+	const a = screenAngle(atWall ? raw : angle, offset)
 	ctx.strokeStyle = C.accent
 	ctx.lineWidth = 3
 	ctx.beginPath()
 	ctx.moveTo(cx + Math.cos(a) * kr * 0.72, cy + Math.sin(a) * kr * 0.72)
 	ctx.lineTo(cx + Math.cos(a) * kr * 0.95, cy + Math.sin(a) * kr * 0.95)
 	ctx.stroke()
-	if (Math.abs(raw - angle) > 0.002) {
+	if (atWall && Math.abs(raw - angle) > 0.002) {
 		// Value angle, when it differs (backlash, walls)
 		const av = screenAngle(angle, offset)
 		ctx.fillStyle = C.fg
@@ -210,7 +212,7 @@ export function drawRecord(canvas: HTMLCanvasElement, s: State | null) {
 	const cx = w / 2
 	const cy = h / 2
 	const R = Math.min(w, h) / 2 - 6
-	const a = (s?.rawAngle ?? 0) - Math.PI / 2 // clockwise positive, marker up at 0
+	const a = (s?.angle ?? 0) - Math.PI / 2 // clockwise positive, marker up at 0
 	ctx.fillStyle = C.knob
 	ctx.strokeStyle = C.knobEdge
 	ctx.lineWidth = 1.5
@@ -269,7 +271,7 @@ export function drawScroll(canvas: HTMLCanvasElement, wire: WireProfile | null, 
 	const bounded = (wire.flags & PF.BOUNDED) !== 0
 	const origin = bounded ? wire.minAngle : 0
 	// rawAngle goes past the walls, so overscroll shows as the list pulling away.
-	const px = (s.rawAngle - origin) * SCROLL_PX_PER_RAD
+	const px = ((s.flags & (SF.AT_MIN | SF.AT_MAX) ? s.rawAngle : s.angle) - origin) * SCROLL_PX_PER_RAD
 	const rows = bounded ? Math.max(1, Math.round(((wire.maxAngle - wire.minAngle) * SCROLL_PX_PER_RAD + h) / ROW)) : Infinity
 	const first = Math.floor(px / ROW)
 	ctx.font = `13px ${getComputedStyle(document.body).getPropertyValue('--tq-font-ui') || 'system-ui'}`

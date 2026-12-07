@@ -1,4 +1,4 @@
-// Copyright 2026 baku89. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 #include "dd_engine.h"
 
 #include <math.h>
@@ -10,6 +10,16 @@ static const float INDEX_HYSTERESIS = 0.05f;  // fraction of a period
 static const float ACCEL_TF = 0.015f;         // s
 static const float FEEL_TF = 0.008f;          // s, smoothing of the velocity used by the feel terms
 static const float RUNAWAY_VELOCITY = 60.0f;  // rad/s
+static const float REST_VELOCITY = 0.35f;    // rad/s of the smoothed velocity: below this nobody is turning
+static const float REST_DELAY = 0.12f;       // s
+static const float REST_BAND = 0.006f;       // rad (0.34 deg): encoder jitter stays inside
+static const float REST_BAND_MAX = 0.03f;    // rad
+static const float REST_SNAP = 0.25f;        // share of the period around a detent that reads as the detent
+static const float REST_BLEND = 0.1f;        // s
+static const float REST_EASE = 0.06f;        // s, how fast the held value eases to the valley bottom
+static const float REST_SNAP_MAX = 1.5f;     // rad, furthest valley bottom that a resting knob is taken to have reached
+static const float REST_FRICTION = 0.06f;    // ratio, a little above the rotor friction (about 0.045)
+static const float REST_EASE_PER_RAD = 0.3f; // s/rad
 static const float IDLE_VELOCITY = 0.05f;     // rad/s
 static const float IDLE_DELAY = 0.5f;         // s
 static const float IDLE_MAX_SHIFT = 0.087f;   // rad (5 deg)
@@ -90,6 +100,8 @@ bool Engine::setProfile(const Profile& p, float raw_angle) {
     origin_ = raw_angle - theta;
     has_origin_ = true;
     theta_ = theta_e_ = value_angle_ = theta;
+    resting_ = false;
+    rest_time_ = rest_offset_ = 0;
     index_ = h.period > 0 ? (int32_t)lroundf(theta / h.period) : 0;
     wall_ = 0;
     flags_ = 0;
@@ -185,7 +197,6 @@ float Engine::update(float raw_angle, float velocity, float dt) {
     else if (theta_e_ - theta > half) theta_e_ = theta + half;
 
     float tv = bounded ? clampf(theta_e_, h.min_angle, h.max_angle) : theta_e_;
-    value_angle_ = tv;
 
     // Speed fade: 1 at rest, 0.5 at fade_speed, towards 0 when spun fast.
     float fade = 1;
@@ -358,6 +369,57 @@ float Engine::update(float raw_angle, float velocity, float dt) {
     // Idle correction: at rest slightly off a minimum, move the landscape under the knob
     // so the motor does not push against friction forever.
     idle_ewma_ += (velocity - idle_ewma_) * fminf(1.0f, dt * 1.0f);
+    // Reported value: a knob nobody is turning reads perfectly still, and on a detent it
+    // reads the exact detent angle. The torque above keeps using the live angle.
+    rest_time_ = fabsf(feel_velocity_) < REST_VELOCITY ? rest_time_ + dt : 0;
+    if (!resting_ && rest_time_ > REST_DELAY) {
+        resting_ = true;
+        rest_tv_ = tv;
+        rest_value_ = value_angle_;  // start from what was last reported and ease to the target
+        rest_target_ = tv;
+        rest_ease_ = REST_EASE;
+        rest_band_ = REST_BAND;
+        if (h.table_len >= 2 && h.strength > 0 && wall == 0) {
+            // Where the landscape says the knob should be: the bottom of the valley it is
+            // in. Friction leaves the real knob a little short of it, and pushing harder
+            // to close the gap would only make it ring, so the value is taken as arrived.
+            float x = tv;
+            bool ok = false;
+            if (h.period > 0 && !(h.flags & PF_TABLE_SPAN) && fabsf(tv - index_ * h.period) < REST_SNAP * h.period) {
+                x = index_ * h.period;
+                ok = true;
+            } else if (fabsf(land) < REST_FRICTION) {
+                // Only where the landscape pushes less than the motor's own friction: there
+                // the knob may have been let go. A stronger push means a hand is holding it.
+                for (int i = 0; i < 4; i++) {  // Newton steps down to zero torque
+                    float sl, tq = tableTorque(x, &sl);
+                    ok = sl < 0;
+                    if (!ok) break;
+                    x -= tq / sl;
+                    if (fabsf(x - tv) > REST_SNAP_MAX) { ok = false; break; }
+                }
+                if (bounded) x = clampf(x, h.min_angle, h.max_angle);
+            }
+            if (ok) {
+                rest_target_ = x;
+                rest_ease_ = REST_EASE + REST_EASE_PER_RAD * fabsf(x - value_angle_);  // further away: glide longer
+                rest_band_ = fmaxf(REST_BAND, fminf(0.5f * fabsf(x - tv) + REST_BAND, REST_BAND_MAX));
+            }
+        }
+    }
+    if (resting_ && (fabsf(tv - rest_tv_) > rest_band_ || fabsf(feel_velocity_) > 2 * REST_VELOCITY)) {
+        resting_ = false;
+        rest_time_ = 0;
+        rest_offset_ = value_angle_ - tv;  // no jump on release: the difference fades out
+    }
+    if (resting_) {
+        rest_value_ += (rest_target_ - rest_value_) * fminf(1.0f, dt / rest_ease_);
+        if (fabsf(rest_target_ - rest_value_) < 1e-5f) rest_value_ = rest_target_;
+        value_angle_ = rest_value_;
+    } else {
+        rest_offset_ -= rest_offset_ * fminf(1.0f, dt / REST_BLEND);
+        value_angle_ = tv + rest_offset_;
+    }
     if (fabsf(idle_ewma_) > IDLE_VELOCITY || fabsf(velocity) > 1.0f) idle_time_ = 0;
     else idle_time_ += dt;
     // At rest, let the friction bristle relax too so no torque is held for nothing.
@@ -371,6 +433,7 @@ float Engine::update(float raw_angle, float velocity, float dt) {
             theta_e_ += shift;
             theta_ += shift;
             friction_anchor_ += shift;
+            rest_tv_ += shift;  // the coordinate moved under a resting knob: not a turn
         }
     }
 

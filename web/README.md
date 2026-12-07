@@ -3,7 +3,7 @@
 Browser library and demo for the Detent Dial haptic knob. Based on
 [SmartKnob](https://github.com/scottbez1/smartknob) by Scott Bezek
 (Copyright 2022 Scott Bezek, Apache 2.0 / CC BY 4.0), modified.
-This code: Copyright 2026 baku89, GPL-3.0-or-later.
+This code: Copyright 2026 Baku Hashimoto, GPL-3.0-or-later.
 
 ```
 npm install
@@ -134,6 +134,11 @@ Protocol versions 3 and 4 (104-byte profile header) add to the profile:
   drive and the free-wheel
 - a power guard (global `BRAKE_DERATE`): torque that opposes the motion is cut
   as the speed rises, because braking a spinning motor spikes the supply current
+- rest hold (`SF.RESTING`): a knob nobody is turning reports a perfectly still
+  angle (exactly `index * period` on a detent) and velocity 0. Bindings take
+  discrete values from the index and write them with the step's decimals (0.3,
+  not 0.30000000000000004); `params.watchValue(dial, binding, fn)` calls back
+  only when the value changes
 - `dial.setLabel(Label.NAME | Label.VALUE, text)`: feel name and value readout for
   a board with a display (`info.flags & SF.DISPLAY`). Text is folded to ASCII
   ("180°" becomes "180 deg"), 31 characters at most. The demo sends both when

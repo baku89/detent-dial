@@ -1,10 +1,31 @@
 // Parameter bindings: describe what the knob controls, get a profile and the
 // mapping between State and a value.
-// Copyright 2026 baku89. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 
 import {makeProfile, type EnergyInput, type Profile} from './profile'
 import type {State} from './protocol'
 import {shapes} from './shapes'
+
+/**
+ * Call `listener` with the binding's value whenever it changes (and once for the
+ * first state). Discrete values come from the index and continuous ones from the
+ * rest-held angle, so a knob nobody touches emits nothing. Returns the unsubscribe.
+ */
+export function watchValue<T>(
+	dial: {on(type: 'state', fn: (s: State) => void): () => void},
+	binding: Binding<T>,
+	listener: (value: T, state: State) => void
+): () => void {
+	let has = false
+	let last: T
+	return dial.on('state', s => {
+		const v = binding.toValue(s)
+		if (has && Object.is(v, last)) return
+		has = true
+		last = v
+		listener(v, s)
+	})
+}
 
 export interface Binding<T> {
 	profile: Profile
@@ -24,6 +45,17 @@ interface Common {
 }
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v)
+
+/** Decimal places needed to write a number (0.25 -> 2, 1e-3 -> 3, 5 -> 0). */
+function decimals(v: number): number {
+	if (!Number.isFinite(v)) return 0
+	for (let d = 0; d <= 12; d++) if (Math.abs(v - Number(v.toFixed(d))) < 1e-12 * Math.max(1, Math.abs(v))) return d
+	return 12
+}
+/** Round to a number of decimal places, giving the closest double to the decimal (0.3, not 0.30000000000000004). */
+const round = (v: number, places: number) => Number(v.toFixed(clamp(places, 0, 12)))
+/** Places for a continuous value over `range`: about four significant digits of the range. */
+const placesFor = (range: number) => clamp(Math.ceil(-Math.log10(Math.abs(range) || 1)) + 4, 0, 12)
 
 function ends(kind: Ends): Partial<Profile> {
 	return kind === 'soft'
@@ -61,6 +93,10 @@ export function number(o: NumberOptions): Binding<number> {
 	const perStep = o.anglePerStep ?? clamp((1.5 * Math.PI) / Math.max(1, steps), 0.05, 0.6)
 	const sweep = o.sweep ?? (steps ? steps * perStep : 1.5 * Math.PI)
 	const period = steps ? sweep / steps : 0
+	const stepSize = steps ? range / steps : 0
+	const places = steps
+		? Math.max(decimals(o.step!), decimals(o.min), decimals(stepSize) < 12 ? decimals(stepSize) : 0)
+		: placesFor(range)
 	const profile = makeProfile({
 		bounded: true,
 		minAngle: 0,
@@ -76,9 +112,10 @@ export function number(o: NumberOptions): Binding<number> {
 		profile,
 		{
 			toValue(s) {
-				if (steps && detents) return o.min + clamp(s.index, 0, steps) * (range / steps)
-				const v = o.min + clamp(s.angle / sweep, 0, 1) * range
-				return steps ? o.min + Math.round((v - o.min) / (range / steps)) * (range / steps) : v
+				// Stepped: from the index, never the angle, and written with the step's
+				// decimals so the values are clean (0.3, not 0.30000000000000004).
+				if (steps) return clamp(round(o.min + clamp(s.index, 0, steps) * stepSize, places), o.min, o.max)
+				return round(o.min + clamp(s.angle / sweep, 0, 1) * range, places)
 			},
 			fromValue: v => clamp((v - o.min) / range, 0, 1) * sweep,
 		},
@@ -116,7 +153,8 @@ export function logNumber(o: LogNumberOptions): Binding<number> {
 	return finish(
 		profile,
 		{
-			toValue: s => o.min * Math.exp(clamp(s.angle / sweep, 0, 1) * ratio),
+			// Four significant digits: finer than the knob resolves, and steady at rest.
+			toValue: s => clamp(Number((o.min * Math.exp(clamp(s.angle / sweep, 0, 1) * ratio)).toPrecision(4)), o.min, o.max),
 			fromValue: v => clamp(Math.log(clamp(v, o.min, o.max) / o.min) / ratio, 0, 1) * sweep,
 		},
 		o.value,
@@ -213,7 +251,8 @@ export function endless(o: EndlessOptions = {}): Binding<number> {
 	return finish(
 		profile,
 		{
-			toValue: s => (n > 0 ? s.index * period : s.angle),
+			// With detents: from the index (index * 2 pi / n). Smooth: the rest-held angle.
+			toValue: s => (n > 0 ? (s.index * 2 * Math.PI) / n : round(s.angle, 4)),
 			fromValue: v => v,
 		},
 		o.value,
@@ -246,7 +285,7 @@ export function returnToCenter(o: ReturnToCenterOptions = {}): Binding<number> {
 	return finish(
 		profile,
 		{
-			toValue: s => clamp(s.angle / range, -1, 1),
+			toValue: s => round(clamp(s.angle / range, -1, 1), 3),
 			fromValue: v => clamp(v, -1, 1) * range,
 		},
 		undefined,
@@ -296,7 +335,7 @@ export function magnetic(o: MagneticOptions): Binding<number> {
 				const v = o.min + clamp(s.angle / sweep, 0, 1) * range
 				// Report the magnet's exact value while resting in it.
 				for (const pos of o.positions) if (Math.abs(v - pos) < width * 0.25) return pos
-				return v
+				return round(v, placesFor(range))
 			},
 			fromValue: v => clamp((v - o.min) / range, 0, 1) * sweep,
 		},

@@ -1,72 +1,74 @@
-# Detent Dialのファームウェア
+# Detent Dial firmware
 
-SmartKnob（Copyright 2022 Scott Bezek、Apache 2.0、https://github.com/scottbez1/smartknob ）のファームウェアを元にしている。`src/upstream/`は元のファイルのコピーで、Apache 2.0のまま。それ以外（Copyright 2026 baku89）はGPL-3.0-or-later。
+Based on the firmware of SmartKnob (Copyright 2022 Scott Bezek, Apache 2.0, https://github.com/scottbez1/smartknob). `src/upstream/` holds copies of the original files, still under Apache 2.0. Everything else (Copyright 2026 Baku Hashimoto) is GPL-3.0-or-later.
 
-## 構成
+## Layout
 
-- `lib/dd_core/dd_protocol.h`: ホストとの通信の定義。ブラウザ側（`web/src/lib/protocol.ts`）と`tools/dd.py`はここに合わせる
-- `lib/dd_core/dd_engine.cpp`: 触覚エンジン。角度と速度からトルクの指令を出す。Arduinoに依存しないので、PC上で試験できる
-- `src/motor_task.cpp`: SimpleFOCでモーターを回し、毎周期エンジンを呼ぶ。キャリブレーションは元のコード
-- `src/comm_task.cpp`: シリアル通信、ひずみ（HX711）、LED
-- `src/display_task.cpp`: 丸いディスプレイ（ダイヤル、値、フィールの名前）。`platformio.ini`の`DD_DISPLAY`で切り替え、向きは`DD_DISPLAY_ROTATION`（2でUSBが上）
-- `test/native/test_engine.cpp`: PC上の試験。ロータの簡単なモデルにエンジンをつないで、デテントに落ち着くか、壁で止まるかなどを見る
-- `tools/dd.py`: シリアル越しに動作を確かめるコマンド
+- `lib/dd_core/dd_protocol.h`: the protocol with the host. The browser side (`web/src/lib/protocol.ts`) and `tools/dd.py` follow this file
+- `lib/dd_core/dd_engine.cpp`: the haptic engine. Angle and velocity in, torque command out. It does not depend on Arduino, so it can be tested on a PC
+- `src/motor_task.cpp`: runs the motor with SimpleFOC and calls the engine every cycle. The calibration is the original code
+- `src/comm_task.cpp`: serial communication, strain gauge (HX711), LEDs
+- `src/display_task.cpp`: the round display (dial, value, name of the feel). Switched with `DD_DISPLAY` in `platformio.ini`; orientation with `DD_DISPLAY_ROTATION` (2 = USB at the top), brightness with `DD_BACKLIGHT`
+- `test/native/test_engine.cpp`: tests on a PC. The engine is connected to a simple rotor model to see that it settles in detents, stops at walls and so on
+- `tools/dd.py`: commands to check the device over serial
 
-## 対応している基板
+## Supported boards
 
-- `view_base`: 元のSmartKnob Viewの基板（ESP32-PICO、TMC6300、MT6701、HX711、LED 8個、GC9A01のディスプレイ）。CH340経由のシリアル、230400bps(macOSのCH340ドライバは460800以上でデータが化ける)
-- 新しい基板（ESP32-S3、DRV8311、MT6835、ADS1220が2個、TinyUSBのHID）は未対応。エンジンとプロトコルは共通で使える
+- `view_base`: the board of the original SmartKnob View (ESP32-PICO, TMC6300, MT6701, HX711, 8 LEDs, GC9A01 display). Serial through a CH340 at 230400 bps (the macOS CH340 driver corrupts data at 460800 and above)
+- The new board (ESP32-S3, DRV8311, MT6835, two ADS1220, TinyUSB HID) is not supported yet. The engine and the protocol are shared
 
-## ビルドと書き込み
+## Build and flash
 
 ```
-~/.platformio/penv/bin/pio run                 # ビルド
-~/.platformio/penv/bin/pio run -t upload       # 書き込み
-c++ -std=c++17 -Ilib/dd_core test/native/test_engine.cpp lib/dd_core/*.cpp -o /tmp/t && /tmp/t   # PC上の試験
+~/.platformio/penv/bin/pio run                 # build
+~/.platformio/penv/bin/pio run -t upload       # flash
+c++ -std=c++17 -Ilib/dd_core test/native/test_engine.cpp lib/dd_core/*.cpp -o /tmp/t && /tmp/t   # tests on a PC
 ```
 
-パーティションは元のファームと同じ（`default_ffat.csv`）なので、FFatに保存されたモーターとひずみのキャリブレーションは引き継がれる。
+The partition table is the same as the original firmware (`default_ffat.csv`), so the motor and strain calibration stored in FFat carry over.
 
-## 動作の確認
+## Checking the device
 
 ```
 ~/.platformio/penv/bin/python tools/dd.py info
 ~/.platformio/penv/bin/python tools/dd.py watch 5
 ~/.platformio/penv/bin/python tools/dd.py profile sine --period-deg 10 --strength 0.5 --click 0.2
 ~/.platformio/penv/bin/python tools/dd.py profile sine --period-deg 15 --min-deg 0 --max-deg 270 --initial-deg 0
-~/.platformio/penv/bin/python tools/dd.py calibrate motor     # ノブに触れないこと
+~/.platformio/penv/bin/python tools/dd.py calibrate motor     # do not touch the knob
 ~/.platformio/penv/bin/python tools/dd.py global max_slope 5
-~/.platformio/penv/bin/python tools/dd.py calibrate diagnose  # 開ループで回して、モーターの相が欠けていないか見る
-~/.platformio/penv/bin/python tools/trace.py table=none strength=0 fly_engage=5 fly_coupling=0.05 fly_decay=0.13 kick=0.5 kick_ms=100 push=1 secs=6   # 空転の時系列
+~/.platformio/penv/bin/python tools/dd.py calibrate diagnose  # turns open loop to see whether a motor phase is missing
+~/.platformio/penv/bin/python tools/trace.py table=none strength=0 fly_engage=5 fly_coupling=0.05 fly_decay=0.13 kick=0.5 kick_ms=100 push=1 secs=6   # time series of a free-wheel coast
 ```
 
-## プロファイルの考え方
+## How profiles work
 
-- デテントは1周期ぶんのトルクの表（エネルギー地形E(θ)の傾きに負号を付けたもの）で渡す。表は`period`ごとに繰り返すか、`PF_TABLE_SPAN`で可動範囲全体に1回だけ張る
-- トルクはすべて0〜1の比率。`torque_limit`（グローバル）を掛けてから出力する
-- 速度に応じた項: 粘性、クーロン摩擦、仮想の慣性、ガタ（反転したとき地形が遅れてついてくる）
-- デテントを越えたとき（`index`が変わったとき）と壁に当たったときに短いパルスを重ねる
-- 端: 片側だけのばねと、押し込む向きだけのダンピング。`PF_END_SOFT`で両向きのダンピング（オーバースクロール）。`clutch_angle`を越えると壁がノブと一緒に滑る。`warn_range`で端の手前のデテントを重くする
-- 安定性: 表の傾きが`max_slope`を越えるときは強さを自動で下げ、傾きに比例したダンピングを自動で足す。元基板での実測では、制御ループ4kHzで8までは落ち着き、12で発振した（初期値は8）
-- 静止時の補正: 止まっているのにトルクが残る位置では、地形のほうをゆっくりノブの位置へずらす（モーターが摩擦に逆らって押し続けないように）
-- 発振の保護: 速度の向きが短時間に何度も反転したら（手ではありえない速さ）、ばねのゲインを半分ずつ下げ、ゆっくり戻す。発振が続くとUSBの電源が落ちるため
-- トルクの上限（`torque_limit`）の初期値は0.5。元基板をMacに直接つないだ状態でも、0.6の反転パルス（40msずつ）や発振が続いたときにUSBが切断された
+- Detents are given as a torque table for one period (the negative slope of an energy landscape E(θ)). The table repeats every `period`, or with `PF_TABLE_SPAN` it spans the whole range once
+- All torques are ratios from 0 to 1, multiplied by `torque_limit` (a global) before output
+- Velocity dependent terms: viscosity, Coulomb friction, virtual inertia, backlash (the landscape follows late after a reversal)
+- A short pulse is added when a detent is crossed (when `index` changes) and when a wall is hit
+- Ends: a one-sided spring with damping only in the direction going in. `PF_END_SOFT` damps both ways (overscroll). Past `clutch_angle` the wall slips along with the knob. `warn_range` makes the detents heavier just before the end
+- Stability: when the slope of the table exceeds `max_slope` the strength is lowered automatically, and damping proportional to the slope is added. Measured on the original board with a control loop of about 3.2 kHz: 8 settles, 12 oscillates (default 8)
+- Idle correction: where torque remains although the knob is at rest, the landscape is slowly moved to the knob (so the motor does not keep pushing against friction)
+- Oscillation guard: when the velocity reverses many times in a short time (faster than a hand can), the spring gains are halved and recover slowly. Sustained oscillation browns out the USB supply
+- The default `torque_limit` is 0.5. Even with the original board connected directly to a Mac, USB disconnected on a 0.6 reversing pulse (40 ms each way) and on sustained oscillation
+- Free-wheel (`fly_engage`, `fly_coupling`, `fly_decay`): when the hand is faster than `fly_engage` a virtual wheel takes that speed, and the motor keeps the knob turning after the hand lets go. It lets go when the knob falls well behind the wheel (stopped by hand). While it spins the detents fade and the clicks keep 40% of their strength
+- Drive (`drive_speed`, `drive_torque`): turns the knob at a steady speed through a slipping clutch (turntable). `drive_torque` is what the clutch transmits on top of the motor's own friction
+- Press brake: in profiles with free-wheel or drive, pressing down on the knob (strain) brakes it
+- Detents that fade with speed (`fade_speed`), vibration (`buzz_amp`, `buzz_hz`)
+- Brake derate (`brake_derate`): torque that opposes the motion is limited more the faster the knob turns. Braking a spinning motor adds its back-EMF to the drive voltage, and the current spike browns out the USB supply. The default 0.006 is provisional
+- Reported value: when nobody is turning the knob the reported angle is held still and velocity reads 0 (`SF_RESTING`); on a detent it reads the exact detent angle. The torque keeps using the live angle
+- Calibration and diagnosis drive the motor open loop at 40% of the voltage limit. The original used the full limit, which browned out the USB supply together with the backlight
+- `Reset reason` is logged at boot. `BROWNOUT` means the supply dropped
 
-- 空転（`fly_engage`、`fly_coupling`、`fly_decay`）: 手の速さが`fly_engage`を越えると仮想の輪がその速さを覚え、手を離したあともモーターがノブを回し続ける。ノブが輪より大きく遅れたら（手で止めたら）離す。空転中はデテントが消え、クリックだけ4割残る
-- 駆動（`drive_speed`、`drive_torque`）: 滑るクラッチ越しに一定の速さで回す（ターンテーブル）。`drive_torque`がクラッチの伝える上限
-- 押し込みのブレーキ: 空転か駆動のあるプロファイルでは、ノブを押し込む力（ひずみ）に応じて止める
-- 速度で消えるデテント（`fade_speed`）、振動（`buzz_amp`、`buzz_hz`）
-- 制動の制限（`brake_derate`）: 回転と逆向きのトルクは、速いほど上限を下げる。回っているモーターを制動すると逆起電力のぶん電流が増え、USBの電源が落ちるため。初期値0.006は仮の値
-- 起動時に`Reset reason`をログに出す。`BROWNOUT`なら電源が落ちて再起動した
+## A unit with a dead phase
 
-## 2台目の個体
+On one unit calibration fails with "Unexpected calculated pole pairs". `calibrate diagnose` shows steps alternating between about 0° and 25° per quarter electrical turn: one motor phase is not driven. Check the wiring, the solder joints and the TMC6300 outputs. Calibration cannot fix it.
 
-2台目はキャリブレーションが「Unexpected calculated pole pairs」で失敗する。`calibrate diagnose`では、電気角の1/4回転ごとの動きが0°と25°を交互に繰り返し、モーターの1相が出ていない。配線、はんだ、TMC6300の出力を見ること。キャリブレーションでは直らない。
+## Going back to the original firmware
 
-## 元のファームに戻す
-
-`backup/view_base_stock_8MB.bin`が1台目の書き込み前の全領域のバックアップ（2026-12-07）。2台目のバックアップは取っていない。
+Before flashing for the first time, take a full backup of the flash (it is specific to the unit and not in this repository):
 
 ```
+~/.platformio/penv/bin/python ~/.platformio/packages/tool-esptoolpy/esptool.py -p /dev/cu.usbserial-410 -b 230400 read_flash 0 0x800000 backup/view_base_stock_8MB.bin
 ~/.platformio/penv/bin/python ~/.platformio/packages/tool-esptoolpy/esptool.py -p /dev/cu.usbserial-410 -b 230400 write_flash 0 backup/view_base_stock_8MB.bin
 ```

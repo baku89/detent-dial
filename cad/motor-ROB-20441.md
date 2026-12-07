@@ -1,43 +1,43 @@
-# モーター（SparkFun ROB-20441）の寸法
+# Dimensions of the motor (SparkFun ROB-20441)
 
-Fusionの`DetentDial_Assembly`のコンポーネント`Motor ROB-20441 (EM3215)`に使った値と出典。座標は基板の上面をz=0、上向きを正とする。
+The values used for the component `Motor ROB-20441 (EM3215)` in the Fusion `DetentDial_Assembly`, and their sources. In the coordinates, the top surface of the board is z=0 and up is positive.
 
-## 出典
+## Sources
 
-- A: SparkFunの製品ページ（https://www.sparkfun.com/products/20441）
-  - コネクタはMolex 51021-0300。基板側の相手はMolex 53261-0371（SMD）など
-  - 取り付け穴はデータシートでは貫通に見えるが実際は止まり穴で、ネジが入るのは約1.5mm。それより長いと壊すおそれがある
-- B: データシート（製品ページからリンク）: Shenzhen Once Top Motor「OT-EM3215D2450Y1R-BEZE」Customer Confirmation、版A0、2022-09-23。8ページの外観図（Motor appearance diagram）
+- A: SparkFun product page (https://www.sparkfun.com/products/20441)
+  - The connector is a Molex 51021-0300. The mating part on the board side is a Molex 53261-0371 (SMD) or similar
+  - The mounting holes look like through holes in the datasheet, but they are actually blind holes, and a screw goes in only about 1.5mm. A longer screw may damage the motor
+- B: Datasheet (linked from the product page): Shenzhen Once Top Motor "OT-EM3215D2450Y1R-BEZE" Customer Confirmation, revision A0, 2022-09-23. The outline drawing on page 8 (Motor appearance diagram)
   - https://cdn.sparkfun.com/assets/e/b/2/8/3/OT-EM3215_DC_Brushless_Gimbal_Motor_3_Phase_Datasheet.pdf
-- C: `smartknob/README.md`の「32mm Rotor, Hollow Shaft, Diametric magnet」の節
-- D: 元設計のFusionモデル（ユーザーのFusionの`Smartknob`プロジェクトにある`BLDCMotor`と`SmartKnob View`）。作者の手測りで、ユーザーパラメータはdiameter 32、magnet_diameter 11.5、inner_diameter 5.9、height 12.75
+- C: The section "32mm Rotor, Hollow Shaft, Diametric magnet" in `smartknob/README.md`
+- D: The Fusion model of the original design (`BLDCMotor` and `SmartKnob View` in the `Smartknob` project in the user's Fusion). Measured by hand by the author; the user parameters are diameter 32, magnet_diameter 11.5, inner_diameter 5.9, height 12.75
 
-## 使った寸法
+## Dimensions used
 
-| 項目 | 値 | 出典 |
+| Item | Value | Source |
 |---|---|---|
-| 外径（ステータ、ロータとも） | φ32.0（公差±0.025の表記） | B、C、D |
-| 全高（磁石込み） | 15.0±0.2 | B、C |
-| 本体の高さ（磁石なし） | 12.8±0.2（Dは12.75） | B、C、D |
-| ロータ（缶）の高さ | 9.0 | B、C |
-| ステータ側の段の高さ | 3.5 | B、D |
-| ステータとロータのすき間 | 0.3（12.8-9.0-3.5）。φ30の首として描いた | Bから計算、径は推定 |
-| 磁石 | φ11.5±0.1、ステータ面から2.2出る（15.0-12.8）。Dでは2.25 | B、D |
-| 中空シャフト | φ5.9（+0.1/-0.1） | B、C |
-| ステータ面の取り付け穴 | 3-M1.6×0.35、PCDφ20.5±0.1、120°間隔。モデルは深さ1.5の止まり穴 | B、深さはA |
-| ロータ上面の穴 | 3-M1.6×0.35と2-φ2.0、どちらもPCDφ21.0±0.1 | B |
-| 線の出口 | ステータ面の+x側、半径約9.4〜13、幅約8mmの切り欠き。モデルは深さ0.5のくぼみ | Bの図から縮尺で読んだ推定値 |
-| リード線 | 3本、長さ30（+1/-5）、1.25mmピッチの3P（Molex 51021-0300） | A、B |
-| 極数 | 8極、3相、外転子 | B |
+| Outer diameter (both stator and rotor) | φ32.0 (tolerance given as ±0.025) | B, C, D |
+| Overall height (including the magnet) | 15.0±0.2 | B, C |
+| Body height (without the magnet) | 12.8±0.2 (12.75 in D) | B, C, D |
+| Rotor (can) height | 9.0 | B, C |
+| Height of the step on the stator side | 3.5 | B, D |
+| Gap between stator and rotor | 0.3 (12.8-9.0-3.5). Drawn as a φ30 neck | Calculated from B; the diameter is an estimate |
+| Magnet | φ11.5±0.1, protrudes 2.2 from the stator face (15.0-12.8). 2.25 in D | B, D |
+| Hollow shaft | φ5.9 (+0.1/-0.1) | B, C |
+| Mounting holes on the stator face | 3-M1.6×0.35, PCD φ20.5±0.1, 120° spacing. Blind holes 1.5 deep in the model | B; depth from A |
+| Holes on the top face of the rotor | 3-M1.6×0.35 and 2-φ2.0, both on PCD φ21.0±0.1 | B |
+| Wire exit | A notch on the +x side of the stator face, radius about 9.4 to 13, about 8mm wide. A recess 0.5 deep in the model | Estimate read off the drawing in B by scale |
+| Lead wires | 3 wires, length 30 (+1/-5), 3-pin at 1.25mm pitch (Molex 51021-0300) | A, B |
+| Poles | 8 poles, 3 phases, outrunner | B |
 
-## 基板の穴との照合
+## Check against the holes in the board
 
-- ステータの取り付け穴はPCDφ20.5で、基板のMM1(-10.25, 0)、MM2(5.13, 8.88)、MM3(5.13, -8.88)（半径10.25、120°間隔）と一致する
-- 外観図では線の出口と穴の1つが180°反対にある。線の出口を+x（基板の長穴(8.75, 0)側）に向けると、穴は180°、±60°になり、MM1〜MM3と合う
-- モデルの線は長穴の中のx=10.0に3本まっすぐ下ろした（実物の出口は半径9.4〜13なので、少し内側へ曲げて長穴に入れる）
+- The stator mounting holes are on PCD φ20.5, which matches MM1(-10.25, 0), MM2(5.13, 8.88) and MM3(5.13, -8.88) on the board (radius 10.25, 120° spacing)
+- In the outline drawing, the wire exit and one of the holes are 180° opposite each other. With the wire exit facing +x (the side of the slot at (8.75, 0) in the board), the holes are at 180° and ±60°, which matches MM1 to MM3
+- The wires in the model drop straight down as three wires at x=10.0 inside the slot (the real exit is at radius 9.4 to 13, so the wires are bent slightly inward to enter the slot)
 
-## 元設計の高さ（Dの`SmartKnob View`から読んだ値）
+## Heights in the original design (values read from `SmartKnob View` in D)
 
-- 元の基板の上面をz=0として、ステータ面はz=6.0、磁石の下端はz=3.75、MT6701（SOIC-8、高さ1.75）の上面はz=1.75。磁石とチップのすき間は2.0mm
-- 元のMountBaseはモーターの座面まで高さ6.0、M1.6の通し穴はφ1.8。中心にはディスプレイを支える軸（φ5.5）が中空シャフトを通って上まで伸びている
-- このアセンブリでは、MT6835（高さ1.2）でも同じすき間2.0mmになるようMountBaseを5.4mmにした（パラメータ`mag_gap`、`mb_h = chip_h + mag_gap + mag_h`）
+- With the top surface of the original board as z=0, the stator face is at z=6.0, the bottom of the magnet is at z=3.75, and the top of the MT6701 (SOIC-8, height 1.75) is at z=1.75. The gap between the magnet and the chip is 2.0mm
+- The original MountBase is 6.0 high up to the motor seat, and the M1.6 clearance holes are φ1.8. At the center, a shaft (φ5.5) that supports the display extends up through the hollow shaft to the top
+- In this assembly, the MountBase was made 5.4mm so that the gap is the same 2.0mm with the MT6835 (height 1.2) (parameter `mag_gap`, `mb_h = chip_h + mag_gap + mag_h`)

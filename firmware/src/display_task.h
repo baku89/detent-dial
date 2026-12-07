@@ -1,6 +1,6 @@
 // Round display of the SmartKnob View base: dial, value and feel name.
 // Loosely based on SmartKnob display_task (Copyright 2022 Scott Bezek, Apache 2.0).
-// Copyright 2026 baku89. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 #pragma once
 
 #if DD_DISPLAY

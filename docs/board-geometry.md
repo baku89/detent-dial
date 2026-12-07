@@ -1,57 +1,57 @@
-# 元基板（view_base）の形状の実測値
+# Measured geometry of the original board (view_base)
 
-`smartknob/electronics/view_base/view_base.kicad_pcb`のEdge.Cutsと穴の座標から読み取った値。KiCadの座標で中心は(100, 100)、Yは下向きが正。以下は中心からの相対値（mm）で書く。
+Values read from the Edge.Cuts and hole coordinates in `smartknob/electronics/view_base/view_base.kicad_pcb`. In KiCad coordinates the center is (100, 100) and Y is positive downward. The values below are relative to the center (mm).
 
-## 外形
+## Outline
 
-- 81.2mm角（±40.6）、角R4
-- 下辺の中央x=±4.62にUSB-Cの切り欠き（フットプリント内のEdge.Cuts、奥行き約6.2mm、角R0.5）
-- 基板厚1.2mm（stackup: 銅35µm／FR4 1.11mm／銅35µm）。元のREADMEに「機構の設計上1.2mmが必須（標準の1.6mmではない）」とある
+- 81.2mm square (±40.6), corner R4
+- USB-C cutout at the middle of the bottom edge, x=±4.62 (Edge.Cuts inside the footprint, about 6.2mm deep, corner R0.5)
+- Board thickness 1.2mm (stackup: copper 35µm / FR4 1.11mm / copper 35µm). The original README says "1.2mm is required by the mechanical design (not the standard 1.6mm)"
 
-## 島とスリット
+## Island and slits
 
-- 島の半径15.0mm
-- リング状のスリット: 内径r15.0、外径r16.0（幅1mm）。4本の梁の位置で途切れる
-- 梁: 0°/90°/180°/270° の4本。幅5.0mm（梁の中心線から±2.5mm）
-- 梁の両脇の放射状スリット: 幅1mm（中心線から2.5〜3.5mm）、リングからr=23.79まで延び、先端はR0.5の半円
-- 梁の長さ: 島の縁r15からスリット先端r≈23.3まで約8.3mm
-- 梁の付け根（リングと放射スリットの交点）はR0.5程度のフィレット
+- Island radius 15.0mm
+- Ring-shaped slit: inner radius r15.0, outer radius r16.0 (1mm wide). It is interrupted at the positions of the 4 beams
+- Beams: 4 beams at 0°/90°/180°/270°. Width 5.0mm (±2.5mm from the beam centerline)
+- Radial slits on both sides of each beam: 1mm wide (2.5 to 3.5mm from the centerline), extending from the ring to r=23.79, ending in an R0.5 semicircle
+- Beam length: about 8.3mm, from the island edge at r15 to the slit ends at r≈23.3
+- The beam roots (where the ring meets the radial slits) have a fillet of about R0.5
 
-## 穴
+## Holes
 
-| 用途 | 位置 | 穴径 | 備考 |
+| Use | Position | Hole diameter | Notes |
 |---|---|---|---|
-| モーター線の長穴 | 中心(+8.75, 0)、3.5×7mm（x 7.0〜10.5、y ±3.5）、角R0.75 | | 残す |
-| ディスプレイ配線の丸穴 | (−7.07, +7.07) | φ3.0 | 削除 |
-| モーター台の固定（M1.6） | r=10.25、120°間隔（(−10.25, 0)、(+5.13, ±8.88)） | φ1.7、パッドφ2.4 | 島の上、MountBaseを固定 |
-| M2（ISO7380） | (0, ±29.8)、(±29.8, 0) | φ2.2、パッドφ3.5 | 元の筐体の固定用 |
-| M2（ISO7380、locked） | (±35, 0) | φ2.2、パッドφ3.5 | 同上 |
+| Slot for the motor wires | Center (+8.75, 0), 3.5×7mm (x 7.0 to 10.5, y ±3.5), corner R0.75 | | Keep |
+| Round hole for the display wiring | (−7.07, +7.07) | φ3.0 | Remove |
+| Motor mount fixing (M1.6) | r=10.25, 120° spacing ((−10.25, 0), (+5.13, ±8.88)) | φ1.7, pad φ2.4 | On the island, fixes the MountBase |
+| M2 (ISO7380) | (0, ±29.8), (±29.8, 0) | φ2.2, pad φ3.5 | For fixing the original enclosure |
+| M2 (ISO7380, locked) | (±35, 0) | φ2.2, pad φ3.5 | Same as above |
 
-- 元のMT6701（SOIC-8）は**表面（F.Cu）**の(0, 0)、180°回転。モーターと同じ面
+- The original MT6701 (SOIC-8) is on the **front side (F.Cu)** at (0, 0), rotated 180°. The same side as the motor
 
-## 新設計への影響
+## Impact on the new design
 
-### 基板厚
+### Board thickness
 
-- `easyeda-brief.md`では1.6mmとしていたが、元設計は1.2mm。梁の曲げ剛性は厚さの3乗に比例するので、1.6mmだと約2.4倍硬くなり、同じ押し込み力でのひずみが約0.56倍に減る（ひずみ ∝ 1/t²）。モーター台など3Dプリント部品の寸法も1.2mm前提
-- 新設計も1.2mmにする（決定。JLCは1.2mmを追加費用なしかごくわずかで選べる）
+- `easyeda-brief.md` specified 1.6mm, but the original design is 1.2mm. The bending stiffness of a beam is proportional to the cube of its thickness, so at 1.6mm it becomes about 2.4 times stiffer, and the strain for the same pressing force drops to about 0.56 times (strain ∝ 1/t²). The dimensions of the 3D-printed parts such as the motor mount also assume 1.2mm
+- The new design also uses 1.2mm (decided. JLC offers 1.2mm at no or very little extra cost)
 
-### エンコーダの面とギャップ
+### Encoder side and gap
 
-**決定（2026-12-06）: MT6835は表面に置き、手ではんだ付けする。** 以下の裏面案は、Discordで磁石が弱いという報告が複数あったため見送った（`docs/discord-notes.md`の4章）。MountBaseは元設計と同じくチップの上にすき間を残す形にする
+**Decision (2026-12-06): the MT6835 goes on the front side and is soldered by hand.** The back-side plan below was dropped because there were several reports on Discord that the magnet is weak (chapter 4 of `docs/discord-notes.md`). The MountBase leaves a gap above the chip, as in the original design
 
-- 元設計では磁石とMT6701が同じ面（表面）で向き合っていた。MountBaseはMT6701（高さ1.75mm）の上にすき間を残してモーターを支えている
-- 新設計でMT6835を裏面に置くと、磁石とチップの間に基板1.2mmが入る。一方で表面に部品がなくなるので、モーターは基板に近づけられる
-- 方針: MountBaseを作り直し、磁石の下端と基板の上面のすき間を0.3〜0.5mmまで詰める。チップ上面から見たギャップは「すき間＋基板1.2mm」で約1.5〜1.7mmになり、MT6835の推奨1.0〜3.0mmに入る（裏向き実装なので、実際にはダイまでの距離にパッケージ厚の差が少し加わる）
-- 予備案: MT6835だけ表面に実装する（両面実装になりPCBAの費用が上がり、上面の外観も変わる）
-- 磁石の下端の位置はモーターの実物かFusionのモデルで確認し、届いたら磁界を測る
+- In the original design, the magnet and the MT6701 faced each other on the same side (the front side). The MountBase supports the motor while leaving a gap above the MT6701 (height 1.75mm)
+- If the MT6835 is placed on the back side in the new design, the 1.2mm board comes between the magnet and the chip. On the other hand, there are no longer any parts on the front side, so the motor can be brought closer to the board
+- Approach: remake the MountBase and close the gap between the bottom of the magnet and the top surface of the board to 0.3 to 0.5mm. The gap seen from the top of the chip is "gap + board 1.2mm", about 1.5 to 1.7mm, which is within the 1.0 to 3.0mm recommended for the MT6835 (since the chip is mounted face down, in practice a small difference from the package thickness is added to the distance to the die)
+- Fallback: mount only the MT6835 on the front side (this makes the board double-sided, which raises the PCBA cost and changes the look of the top side)
+- Check the position of the bottom of the magnet on the real motor or in the Fusion model, and measure the magnetic field once the motor arrives
 
-## 新設計の外形（2026-12-06決定）
+## Outline of the new design (decided 2026-12-06)
 
-- 66mm角、角R3.5（四隅のネジ穴と同心円）、斜めカットなし。島、スリット、梁、モーター線の長穴の寸法は元設計と同じ
-- ただしスリットと梁を-45°回し、梁を四隅に向けた。長穴とM1.6穴は元の向きのまま（長穴は右側。元の基板と同じくモーターのコネクタを長穴の近くに置くため）。USB-Cを下辺の中心に置くため（梁の先の歪み抵抗が中心から27.5mmまで来るので、梁の延長線上にUSB-Cは置けない）
-- 生成スクリプト: `easyeda/layout/outline_geom.py`（座標は`outline.json`）
-- 四隅のネジ穴: M3、(±29.5, ±29.5)、穴φ3.2、パッドφ6.0。ネジ頭とナットのため半径3.5mmは部品を置かない
-- M1.6（モーター台の固定）: (-10.25, 0)、(5.13, ±8.88)。配線の長穴の中心は(8.75, 0)。どちらも元設計と同じ
-- 元の丸穴（ディスプレイ配線用）は削除
-- 傾きの2軸は基板の辺に対して45°になる。ファームウェアで座標を回す
+- 66mm square, corner R3.5 (concentric with the screw holes in the four corners), no diagonal cuts. The dimensions of the island, slits, beams and motor wire slot are the same as in the original design
+- However, the slits and beams are rotated by -45° so that the beams point to the four corners. The slot and the M1.6 holes keep their original orientation (the slot is on the right. As on the original board, this is to place the motor connector near the slot). This is to place USB-C at the center of the bottom edge (the strain resistors beyond the beams reach 27.5mm from the center, so USB-C cannot be placed on the extension of a beam)
+- Generation script: `easyeda/layout/outline_geom.py` (coordinates in `outline.json`)
+- Screw holes in the four corners: M3, (±29.5, ±29.5), hole φ3.2, pad φ6.0. No parts are placed within a radius of 3.5mm, for the screw head and nut
+- M1.6 (motor mount fixing): (-10.25, 0), (5.13, ±8.88). The center of the wiring slot is (8.75, 0). Both are the same as in the original design
+- The original round hole (for the display wiring) is removed
+- The two tilt axes are at 45° to the edges of the board. The coordinates are rotated in firmware

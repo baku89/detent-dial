@@ -1,4 +1,4 @@
-// Copyright 2026 baku89. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 #include "dd_protocol.h"
 
 #include <string.h>

@@ -1,7 +1,7 @@
 // Detent Dial haptic engine. Line-by-line port of
 // firmware/lib/dd_core/dd_engine.cpp, used by the browser simulator and for
 // plotting. Keep the two in sync.
-// Copyright 2026 baku89. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 
 import {Global, MAX_TABLE, PF, SF, type WireProfile} from './protocol'
 
@@ -30,6 +30,16 @@ const FLY_GRAB_LAG = 3.0 // rad/s behind the wheel (plus 30% of its speed) = hel
 const FLY_GRAB_TIME = 0.03 // s
 const DAMP_DEADBAND = 0.25 // rad/s, just above the velocity noise at rest
 const IMPACT_MIN_SPEED = 1.5 // rad/s
+const REST_VELOCITY = 0.35 // rad/s of the smoothed velocity: below this nobody is turning
+const REST_DELAY = 0.12 // s
+const REST_BAND = 0.006 // rad (0.34 deg): encoder jitter stays inside
+const REST_BAND_MAX = 0.03 // rad
+const REST_SNAP = 0.25 // share of the period around a detent that reads as the detent
+const REST_BLEND = 0.1 // s
+const REST_EASE = 0.06 // s, how fast the held value eases to the valley bottom
+const REST_SNAP_MAX = 1.5 // rad, furthest valley bottom that a resting knob is taken to have reached
+const REST_FRICTION = 0.06 // ratio, a little above the rotor friction (about 0.045)
+const REST_EASE_PER_RAD = 0.3 // s/rad
 const WALL_DAMP_RAMP = 0.02 // rad of penetration over which the wall damping fades in
 const WALL_EXIT_DAMPING = 0.4 // fraction of end_damping applied while leaving a hard wall
 const PULSES = 3
@@ -117,6 +127,14 @@ export class Engine {
 	private driveI = 0 // integral of the drive
 	private buzzPhase = 0
 	private idleEwma = 0
+	private resting_ = false
+	private restTime = 0
+	private restValue = 0
+	private restBand = 0
+	private restOffset = 0
+	private restTv = 0
+	private restTarget = 0
+	private restEase = REST_EASE
 	private idleTime = 0
 
 	private guardScale_ = 1
@@ -209,6 +227,8 @@ export class Engine {
 		this.flyW = 0
 		this.flyLag = 0
 		this.driveI = 0
+		this.resting_ = false
+		this.restTime = this.restOffset = 0
 		this.guardScale_ = 1
 		this.guardCount = 0
 
@@ -325,7 +345,6 @@ export class Engine {
 		else if (this.thetaE - theta > half) this.thetaE = theta + half
 
 		const tv = bounded ? clamp(this.thetaE, h.minAngle, h.maxAngle) : this.thetaE
-		this.valueAngle = tv
 
 		// Speed fade: 1 at rest, 0.5 at fade_speed, towards 0 when spun fast.
 		let fade = 1
@@ -510,6 +529,69 @@ export class Engine {
 		// Idle correction: at rest slightly off a minimum, move the landscape under
 		// the knob so the motor does not push against friction forever.
 		this.idleEwma += (velocity - this.idleEwma) * Math.min(1.0, dt * 1.0)
+		// Reported value: a knob nobody is turning reads perfectly still, and on a
+		// detent it reads the exact detent angle. The torque above keeps using the
+		// live angle.
+		this.restTime = Math.abs(this.feelVelocity) < REST_VELOCITY ? this.restTime + dt : 0
+		if (!this.resting_ && this.restTime > REST_DELAY) {
+			this.resting_ = true
+			this.restTv = tv
+			this.restValue = this.valueAngle // start from what was last reported and ease to the target
+			this.restTarget = tv
+			this.restEase = REST_EASE
+			this.restBand = REST_BAND
+			if (h.table.length >= 2 && h.strength > 0 && wall === 0) {
+				// Where the landscape says the knob should be: the bottom of the valley
+				// it is in. Friction leaves the real knob a little short of it, and
+				// pushing harder to close the gap would only make it ring, so the
+				// value is taken as arrived.
+				let x = tv
+				let ok = false
+				if (
+					h.period > 0 &&
+					!(h.flags & PF.TABLE_SPAN) &&
+					Math.abs(tv - this.index_ * h.period) < REST_SNAP * h.period
+				) {
+					x = this.index_ * h.period
+					ok = true
+				} else if (Math.abs(land) < REST_FRICTION) {
+					// Only where the landscape pushes less than the motor's own friction:
+					// there the knob may have been let go. A stronger push means a hand
+					// is holding it.
+					const sl = {slope: 0}
+					for (let i = 0; i < 4; i++) {
+						// Newton steps down to zero torque
+						const tq = this.tableTorque(x, sl)
+						ok = sl.slope < 0
+						if (!ok) break
+						x -= tq / sl.slope
+						if (Math.abs(x - tv) > REST_SNAP_MAX) {
+							ok = false
+							break
+						}
+					}
+					if (bounded) x = clamp(x, h.minAngle, h.maxAngle)
+				}
+				if (ok) {
+					this.restTarget = x
+					this.restEase = REST_EASE + REST_EASE_PER_RAD * Math.abs(x - this.valueAngle) // further away: glide longer
+					this.restBand = Math.max(REST_BAND, Math.min(0.5 * Math.abs(x - tv) + REST_BAND, REST_BAND_MAX))
+				}
+			}
+		}
+		if (this.resting_ && (Math.abs(tv - this.restTv) > this.restBand || Math.abs(this.feelVelocity) > 2 * REST_VELOCITY)) {
+			this.resting_ = false
+			this.restTime = 0
+			this.restOffset = this.valueAngle - tv // no jump on release: the difference fades out
+		}
+		if (this.resting_) {
+			this.restValue += (this.restTarget - this.restValue) * Math.min(1.0, dt / this.restEase)
+			if (Math.abs(this.restTarget - this.restValue) < 1e-5) this.restValue = this.restTarget
+			this.valueAngle = this.restValue
+		} else {
+			this.restOffset -= this.restOffset * Math.min(1.0, dt / REST_BLEND)
+			this.valueAngle = tv + this.restOffset
+		}
 		if (Math.abs(this.idleEwma) > IDLE_VELOCITY || Math.abs(velocity) > 1.0) this.idleTime = 0
 		else this.idleTime += dt
 		// At rest, let the friction bristle relax too so no torque is held for nothing.
@@ -529,6 +611,7 @@ export class Engine {
 				this.thetaE += shift
 				this.theta += shift
 				this.frictionAnchor += shift
+				this.restTv += shift // the coordinate moved under a resting knob: not a turn
 			}
 		}
 
@@ -580,6 +663,10 @@ export class Engine {
 	/** Speed of the free-wheel, rad/s (0 while it is not engaged). */
 	get flywheelSpeed(): number {
 		return this.flyW
+	}
+	/** The reported angle is being held still (State flag SF.RESTING, velocity reported as 0). */
+	get resting(): boolean {
+		return this.resting_
 	}
 	get guardScale(): number {
 		return this.guardScale_

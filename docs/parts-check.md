@@ -1,222 +1,222 @@
-# 部品の在庫確認と定数の検討（2026-12-06）
+# Part stock check and review of component values (2026-12-06)
 
-JLCPCB部品ライブラリ（jlcpcb.com/parts）の検索結果を2026-12-06に目視で確認したもの。在庫は日々変わるので、発注前にEasyEDAのBOM画面で再確認すること。
+Search results from the JLCPCB parts library (jlcpcb.com/parts), checked by eye on 2026-12-06. Stock changes daily, so check again on the EasyEDA BOM screen before ordering.
 
-## 1. 在庫の確認結果
+## 1. Stock check results
 
-| 部品 | 型番 | LCSC | JLC在庫 | 判定 |
+| Part | Part number | LCSC | JLC stock | Verdict |
 |---|---|---|---|---|
-| MCUモジュール | ESP32-S3-MINI-1-N8 | C2913206 | 19,832 | OK |
-| モータードライバ | TMC6300-LA | C5196961 | **0** | **欠品**（取り寄せのみ） |
-| モータードライバ | TMC6300-LA-T | C5274455 | **0** | **欠品**（取り寄せ、納期17日の表示） |
-| 電流制限スイッチ | TPS2553DBVR | C55266 | 30,741 | OK |
-| 電流センスアンプ | INA180A2IDBVR | C192764 | 31,197 | OK |
-| LDO | AP2112K-3.3TRG1 | C51118 | 25,208 | OK（C23380830も同型番で102,288） |
+| MCU module | ESP32-S3-MINI-1-N8 | C2913206 | 19,832 | OK |
+| Motor driver | TMC6300-LA | C5196961 | **0** | **Out of stock** (back order only) |
+| Motor driver | TMC6300-LA-T | C5274455 | **0** | **Out of stock** (back order, lead time shown as 17 days) |
+| Current-limit switch | TPS2553DBVR | C55266 | 30,741 | OK |
+| Current sense amplifier | INA180A2IDBVR | C192764 | 31,197 | OK |
+| LDO | AP2112K-3.3TRG1 | C51118 | 25,208 | OK (C23380830 is the same part number with 102,288) |
 | 24bit ADC | ADS1220IPWR | C48263 | 18,936 | OK |
-| 磁気エンコーダ | MT6701CT-STD | C2856764／C3003196／C5451785 | **0** | **欠品** |
-| 磁気エンコーダ（代替） | MT6701CT-ACD-R | C3202694 | 3,241 | 同じSOP-8、I2C／SSI対応。STDとの設定の違いは要確認 |
+| Magnetic encoder | MT6701CT-STD | C2856764 / C3003196 / C5451785 | **0** | **Out of stock** |
+| Magnetic encoder (alternative) | MT6701CT-ACD-R | C3202694 | 3,241 | Same SOP-8, supports I2C / SSI. The difference in configuration from STD needs checking |
 | USB-C | TYPE-C-31-M-12 | C165948 | 358,846 | OK |
-| USB ESD | USBLC6-2SC6 | C7519 | 4,375 | OK（同型番の別ロットC2827654が190,870） |
-| レベル変換 | SN74LV1T34DBVR | C100024 | 13,803 | OK |
-| モーターコネクタ | Molex 532610371 | C293630 | 43,551 | OK |
+| USB ESD | USBLC6-2SC6 | C7519 | 4,375 | OK (another lot of the same part number, C2827654, has 190,870) |
+| Level shifter | SN74LV1T34DBVR | C100024 | 13,803 | OK |
+| Motor connector | Molex 532610371 | C293630 | 43,551 | OK |
 
-部品区分はタクトスイッチ以外すべてExtended（部品ごとにフィーダー費がかかる）。
+All parts except the tactile switch are in the Extended category (a feeder fee is charged per part).
 
-## 2. 未定だった部品の候補
+## 2. Candidates for the parts that were undecided
 
-| 部品 | 推奨 | LCSC | JLC在庫 | 理由 |
+| Part | Recommendation | LCSC | JLC stock | Reason |
 |---|---|---|---|---|
-| ひずみ用抵抗 | 2512 1kΩ ±1% ±100ppm（UNI-ROYAL 25121WF1001T4E） | C54315 | 44,435 | 下の3節を参照。元設計のC19866と同じメーカーの1%品 |
-| ひずみ用抵抗（330Ωのままにする場合） | 2512 330Ω ±1%（CRH2512F330RE04Z） | C175302 | 2,922 | 元のC19866（±5%）は在庫74,715あるが、ばらつきでADCのレンジを外れやすい |
-| シャント | 1206 50mΩ ±1% 1/3W（1206W3F500MT5E） | C127691 | 63,104 | 1Aで50mW。温度係数は大きいが電流監視の用途には十分 |
-| TVS | SMF5.0A（SOD-123FL） | C193402 | 407,529 | スタンドオフ5V、クランプ9.2V。TMC6300（11V）にもDRV8311（20V）にも収まる |
-| タクトスイッチ | TS-1187A-B-A-B（5.1mm角、高さ1.5mm） | C318884 | 448,795 | **Basic部品**。裏面に実装すると筐体の中に隠れる点に注意（4節） |
-| LED（上面発光案） | SK6812MINI-HS（3535） | C2922787 | 82,781 | 裏面に実装すると下向きに光る |
-| LED（側面発光案） | SK6812SIDE-A-RVS（元設計と同じ） | C2890037 | 50,700 | PCBA区分が「Standard Only」。SK6812SIDE-A（C5378721）は在庫4,152 |
+| Strain resistor | 2512 1kΩ ±1% ±100ppm (UNI-ROYAL 25121WF1001T4E) | C54315 | 44,435 | See section 3 below. A 1% part from the same manufacturer as C19866 in the original design |
+| Strain resistor (if staying with 330Ω) | 2512 330Ω ±1% (CRH2512F330RE04Z) | C175302 | 2,922 | The original C19866 (±5%) has 74,715 in stock, but its spread easily takes the signal out of the ADC range |
+| Shunt | 1206 50mΩ ±1% 1/3W (1206W3F500MT5E) | C127691 | 63,104 | 50mW at 1A. The temperature coefficient is large, but it is good enough for current monitoring |
+| TVS | SMF5.0A (SOD-123FL) | C193402 | 407,529 | Standoff 5V, clamp 9.2V. Within the limits of both the TMC6300 (11V) and the DRV8311 (20V) |
+| Tactile switch | TS-1187A-B-A-B (5.1mm square, height 1.5mm) | C318884 | 448,795 | **Basic part**. Note that when mounted on the back side it is hidden inside the enclosure (section 4) |
+| LED (top-emitting option) | SK6812MINI-HS (3535) | C2922787 | 82,781 | Shines downward when mounted on the back side |
+| LED (side-emitting option) | SK6812SIDE-A-RVS (same as the original design) | C2890037 | 50,700 | The PCBA category is "Standard Only". SK6812SIDE-A (C5378721) has 4,152 in stock |
 
-## 3. ひずみ用抵抗の値について
+## 3. Value of the strain resistors
 
-- ハーフブリッジの中点と基準ハーフブリッジの中点の差をADS1220で読む。抵抗のばらつきがそのまま差電圧のオフセットになる
-- ±5%の抵抗だと、オフセットは最悪で3.3V×2.5%≒±80mV。ADS1220のゲイン128（±16mV）はもちろん、ゲイン32（±64mV）でも振り切れる可能性がある
-- ±1%なら最悪±16mV程度。ゲイン32なら余裕を持って収まり、ゼロ点はファームの自動補正で追える
-- 1kΩにすると、ブリッジ5組の電流が約25mA（330Ω）から約8mAに減り、1個あたりの自己発熱も約8mWから約3mWに減る。ADS1220は比率で測るので、励起電流が減っても感度は変わらない
-- 以上から、**2512 1kΩ ±1%を10個（C54315）**を推奨する
+- The ADS1220 reads the difference between the midpoint of a half bridge and the midpoint of the reference half bridge. The spread of the resistors becomes the offset of the differential voltage directly
+- With ±5% resistors, the worst-case offset is 3.3V×2.5%≈±80mV. This can saturate not only the ADS1220 gain of 128 (±16mV) but also gain 32 (±64mV)
+- With ±1%, the worst case is about ±16mV. At gain 32 it fits with margin, and the zero point can be tracked by automatic correction in firmware
+- With 1kΩ, the current of the 5 bridge pairs drops from about 25mA (330Ω) to about 8mA, and the self-heating per resistor also drops from about 8mW to about 3mW. The ADS1220 measures ratiometrically, so the sensitivity does not change when the excitation current drops
+- For these reasons, **ten 2512 1kΩ ±1% resistors (C54315)** are recommended
 
-## 4. タクトスイッチの位置
+## 4. Position of the tactile switch
 
-- 部品は全数裏面なので、BOOT／RESETボタンは下面アクリルと枠の内側に隠れる
-- ネイティブUSBなら通常の書き込みはUSB経由のリセットで済むが、ファームが壊れたときにBOOTを押せないと復旧できない
-- 対策案: 枠の辺のすぐ内側に置き、下面アクリルに細い穴（ピンで押す）を開ける。または枠の側面から押せる横押しスイッチにする
+- All parts are on the back side, so the BOOT / RESET buttons are hidden inside the bottom acrylic and the frame
+- With native USB, normal flashing only needs a reset over USB, but if the firmware is broken, the device cannot be recovered unless BOOT can be pressed
+- Options: place it just inside an edge of the frame and make a thin hole in the bottom acrylic (pressed with a pin). Or use a side-actuated switch that can be pressed from the side of the frame
 
-## 5. TPS2553のILIM抵抗
+## 5. ILIM resistor of the TPS2553
 
-データシート（SLVS841G）の式（RILIMはkΩ、IOSはmA、推奨範囲15〜232kΩ）:
+Equations from the datasheet (SLVS841G) (RILIM in kΩ, IOS in mA, recommended range 15 to 232kΩ):
 
 - IOS(nom) = 23950 / RILIM^0.977
 - IOS(min) = 25230 / RILIM^1.016
 - IOS(max) = 22980 / RILIM^0.94
 
-| RILIM | 最小 | 標準 | 最大 |
+| RILIM | Min | Nominal | Max |
 |---|---|---|---|
 | 20kΩ | 1.20A | 1.28A | 1.38A |
 | 24.9kΩ | 0.96A | 1.04A | 1.12A |
 | 27kΩ | 0.89A | 0.96A | 1.04A |
-| 24.9kΩ∥68kΩ（18.2kΩ） | 1.32A | 1.41A | 1.50A |
+| 24.9kΩ∥68kΩ (18.2kΩ) | 1.32A | 1.41A | 1.50A |
 
-- **推奨: RILIM=24.9kΩ（標準1.04A）**
-- モーターは線間抵抗約9Ωなので、5Vで最大トルクを出しても電源側は約0.5A。1Aの制限で足りるため、ILIM_HIの切り替え回路は載せなくてよい（GPIO7が空く）
-- 将来1.5A以上のホストで余裕を持たせたくなったら、24.9kΩに68kΩを並列にすると標準1.41A。ただしMCUとLEDの電流も同じVBUSから取るので、ホストの1.5Aをこれ1つで使い切らないよう、ファームの上限で管理する
+- **Recommendation: RILIM=24.9kΩ (nominal 1.04A)**
+- The motor has a line-to-line resistance of about 9Ω, so even at maximum torque at 5V the supply side draws about 0.5A. A 1A limit is enough, so the ILIM_HI switching circuit does not need to be fitted (GPIO7 becomes free)
+- If more margin is wanted in future on hosts that supply 1.5A or more, putting 68kΩ in parallel with the 24.9kΩ gives a nominal 1.41A. However, the MCU and LED current is also taken from the same VBUS, so manage it with an upper limit in firmware so that this alone does not use up the host's 1.5A
 
-## 6. ESP32-S3-MINI-1のピン割り当て
+## 6. Pin assignment of the ESP32-S3-MINI-1
 
-データシート（v1.7）のTable 3-1と照合した結果、`easyeda-brief.md`の4節で使っているGPIO（1、2、4〜18、19、20、38〜44、47、48）はすべてMINI-1-N8のピンに出ている。問題なし。
+Checked against Table 3-1 of the datasheet (v1.7): all GPIOs used in section 4 of `easyeda-brief.md` (1, 2, 4 to 18, 19, 20, 38 to 44, 47, 48) are brought out to pins on the MINI-1-N8. No problem.
 
-- GPIO39〜42はJTAG（MTCK、MTDO、MTDI、MTMS）と兼用。既定ではUSB経由のJTAGを使うので、そのままGPIOとして使ってよい
-- GPIO15、16は32kHz水晶用と兼用だが、水晶を載せないので問題なし
-- GPIO26はN4R2ではPSRAMに使われるが、N8なら空いている（今回は未使用）
+- GPIO39 to 42 are shared with JTAG (MTCK, MTDO, MTDI, MTMS). By default JTAG over USB is used, so they can be used as GPIO as they are
+- GPIO15 and 16 are shared with the 32kHz crystal, but no crystal is fitted, so there is no problem
+- GPIO26 is used for PSRAM on the N4R2, but it is free on the N8 (not used this time)
 
-## 7. TMC6300の欠品への対応（要判断）
+## 7. Handling the TMC6300 being out of stock (decision needed)
 
-選択肢:
+Options:
 
-1. **TMC6300を取り寄せ（Pre-order）で使う**。回路は元設計のまま。JLCのグローバル調達で入るまで発注が止まる。少量の商品化を考えると、供給が細いのは不安材料
-2. **TI DRV8311H（C5218862、WQFN-24 3×3mm、在庫19,835）に置き換える**
-   - 3〜20V、ピーク5A、6x／3x PWM。ハードウェア設定版（Hは抵抗でモード設定、SPI不要）
-   - 3相それぞれの電流センスアンプを内蔵（外付けシャント不要）。FOCで実際の相電流からトルクを制御でき、触覚の質を上げられる
-   - CSA出力3本を読むにはADC1（GPIO1〜10）があと3本必要。ILIM_HIをやめてGPIO7を空け、PWMの6本をGPIO8〜13からADC1以外（GPIO11〜14、21、33など）に移せば、GPIO7〜9をCSAに回せる。ピン表は置き換えを決めてから作り直す
-   - 回路とフットプリントは新規になるので、データシートの推奨回路（チャージポンプ、AVDDのコンデンサなど）で組む
-3. STSPIN233（C2653468、1.8〜10V）は在庫366で少ないため見送り
+1. **Use the TMC6300 by back order (Pre-order)**. The circuit stays as in the original design. The order is held until the part arrives through JLC's global sourcing. Considering small-volume production as a product, the thin supply is a concern
+2. **Replace it with the TI DRV8311H (C5218862, WQFN-24 3×3mm, 19,835 in stock)**
+   - 3 to 20V, 5A peak, 6x / 3x PWM. Hardware-configured version (the H sets the mode with resistors, no SPI needed)
+   - Built-in current sense amplifier for each of the 3 phases (no external shunt needed). With FOC, torque can be controlled from the actual phase currents, which can improve the quality of the haptics
+   - Reading the 3 CSA outputs needs 3 more ADC1 pins (GPIO1 to 10). If ILIM_HI is dropped to free GPIO7, and the 6 PWM lines are moved from GPIO8 to 13 to pins outside ADC1 (GPIO11 to 14, 21, 33 and so on), GPIO7 to 9 can be given to the CSA. The pin table will be redone after the replacement is decided
+   - The circuit and footprint are new, so build it from the recommended circuit in the datasheet (charge pump, AVDD capacitor and so on)
+3. The STSPIN233 (C2653468, 1.8 to 10V) is passed over because its stock is low at 366
 
-私見では2（DRV8311H）が有力。
+In my opinion, option 2 (DRV8311H) is the leading choice.
 
-## 8. 元回路から引き継ぐ周辺部品（view_base.kicad_schのネットリストより）
+## 8. Peripheral parts carried over from the original circuit (from the netlist of view_base.kicad_sch)
 
-- TMC6300: VS=5V、VIO/STDBY=3V3、VCPとVSの間に100nF（C15）、1V8OUTに100nF（C21）、BRUVとBRWはGNDに直結（電流センスなし）、PWM入力6本にそれぞれ10kΩのプルダウン（R7〜R12）、DIAGはESP32へ
-- MT6701: VDDとMODEを3V3へ（MODE=HighでSSI）、CLKとDOに2.2kΩのプルアップ（R16、R15）、CSNはESP32へ直結。ANALOG/PWMとPUSHは未接続
-- USB-C: CC1、CC2に5.1kΩ（R1、R2）
+- TMC6300: VS=5V, VIO/STDBY=3V3, 100nF between VCP and VS (C15), 100nF on 1V8OUT (C21), BRUV and BRW tied directly to GND (no current sense), a 10kΩ pull-down on each of the 6 PWM inputs (R7 to R12), DIAG to the ESP32
+- MT6701: VDD and MODE to 3V3 (MODE=High for SSI), 2.2kΩ pull-ups on CLK and DO (R16, R15), CSN directly to the ESP32. ANALOG/PWM and PUSH are not connected
+- USB-C: 5.1kΩ on CC1 and CC2 (R1, R2)
 
-## 9. 再精査と意見（2026-12-06、追記）
+## 9. Re-examination and opinions (2026-12-06, addendum)
 
-### 9.1 モータードライバはDRV8311Hを推奨
+### 9.1 DRV8311H is recommended for the motor driver
 
-- TMC6300はJLCで在庫0のうえ、供給が細い。DRV8311HRRWR（C5218862）は在庫19,835、1個$2.29
-- 一番の利点は相電流センスアンプの内蔵（ローサイド、3相）。電圧だけでなく実際の電流でトルクを制御できるので、デテントや粘性の手触りがモーターの温度や個体差に左右されにくくなる
-- 設定（GAIN、SLEW、MODEの各ピンを抵抗かAVDD／AGND直結で決める）
-  - MODE=AVDD: 3x PWM、OCP 5A。INHxの3本でPWM、INLxの3本はまとめて1本のGPIOにつなぎ、Lowで出力をHi-Z（モーターを空転）にできる
-  - GAIN=AVDD: 2V/A。線間抵抗約9Ωで5Vなら相電流は最大約0.55Aなので、出力の振れは約±1.1V
-  - SLEW: 75V/µs（47kΩでAGND）程度から始める。EMIと効率のバランスで調整
-- 必要な外付け部品: VMとCPの間に0.1µF、VIN_AVDDに0.1µF＋10µF以上、AVDDにコンデンサ（データシート参照）
-- 電流センスのオフセットは最大±50mA相当なので、起動時（電流ゼロ）に校正する
-- 注意: ローサイドの電流センスはPWMの中央でADCを読む必要がある。SimpleFOCのESP32-S3でのローサイド電流センス対応は、ファームを書く前に確認すること
+- The TMC6300 has 0 stock at JLC, and its supply is thin as well. The DRV8311HRRWR (C5218862) has 19,835 in stock at $2.29 each
+- The biggest advantage is the built-in phase current sense amplifiers (low-side, 3 phases). Torque can be controlled by the actual current and not only by voltage, so the feel of detents and viscosity becomes less dependent on the motor temperature and unit-to-unit variation
+- Settings (the GAIN, SLEW and MODE pins are each set by a resistor or by tying directly to AVDD / AGND)
+  - MODE=AVDD: 3x PWM, OCP 5A. The 3 INHx lines carry the PWM, and the 3 INLx lines are joined and connected to a single GPIO, so that Low puts the outputs in Hi-Z (the motor freewheels)
+  - GAIN=AVDD: 2V/A. With a line-to-line resistance of about 9Ω at 5V, the phase current is at most about 0.55A, so the output swing is about ±1.1V
+  - SLEW: start at around 75V/µs (47kΩ to AGND). Adjust for the balance between EMI and efficiency
+- External parts required: 0.1µF between VM and CP, 0.1µF + 10µF or more on VIN_AVDD, a capacitor on AVDD (see the datasheet)
+- The current sense offset is equivalent to ±50mA at most, so calibrate at startup (zero current)
+- Note: low-side current sensing requires the ADC to be read at the center of the PWM. Check SimpleFOC's support for low-side current sensing on the ESP32-S3 before writing the firmware
 
-### 9.2 エンコーダはMT6835を推奨（MT6701-ACDは予備）
+### 9.2 MT6835 is recommended for the encoder (MT6701-ACD as backup)
 
 | | MT6835GT-STD-R | MT6701CT-ACD-R |
 |---|---|---|
 | LCSC | C2932578 | C3202694 |
-| JLC在庫 | 5,344 | 3,241 |
-| 価格 | $4.91 | $1.93 |
-| 分解能 | 21bit | 14bit |
-| 接続 | SPI（4線） | SSI（3線） |
-| パッケージ | TSSOP-16 | SOP-8 |
+| JLC stock | 5,344 | 3,241 |
+| Price | $4.91 | $1.93 |
+| Resolution | 21bit | 14bit |
+| Interface | SPI (4-wire) | SSI (3-wire) |
+| Package | TSSOP-16 | SOP-8 |
 
-- 粘性、仮想慣性、ダンピングはどれも角速度を使う。角度のノイズが小さいほど速度がきれいに取れ、ざらつきのない手触りになる。差額約$3はこの製品の要の部分なので払う価値があると考える
-- SimpleFOCのドライバ集（Arduino-FOC-drivers）にMT6835用がある
-- 要確認: モーター内蔵の磁石の強さと、元設計のエアギャップがMT6835の推奨磁界の範囲に入るか
-- SPIはADS1220と別のバスにする（ESP32-S3のSPI2とSPI3）。エンコーダはFOCのループで毎回読むので、ADCの読み出しと取り合わないように
+- Viscosity, virtual inertia and damping all use angular velocity. The lower the angle noise, the cleaner the velocity, and the smoother the feel, with no graininess. The difference of about $3 is for the core of this product, so I think it is worth paying
+- The SimpleFOC driver collection (Arduino-FOC-drivers) has one for the MT6835
+- To check: whether the strength of the magnet built into the motor and the air gap of the original design fall within the recommended field range of the MT6835
+- Put its SPI on a different bus from the ADS1220 (SPI2 and SPI3 of the ESP32-S3). The encoder is read on every pass of the FOC loop, so it must not contend with the ADC readout
 
-### 9.3 ADS1220の配線の改善
+### 9.3 Improved wiring of the ADS1220
 
-元の案（AIN0=MID_N、AIN1=REF_MID、AIN2=MID_S、AIN3=REF_MID）は入力を1本むだにしている。次の配線にすると、向かい合う梁の差を直接測れる。
+The original plan (AIN0=MID_N, AIN1=REF_MID, AIN2=MID_S, AIN3=REF_MID) wastes one input. With the following wiring, the difference between opposite beams can be measured directly.
 
-- ADC1: AIN0=MID_N、AIN1=MID_S、AIN2=REF_MID、AIN3=空き
-- ADC2: AIN0=MID_E、AIN1=MID_W、AIN2=REF_MID、AIN3=空き
-- ズラシ（Y）はAIN0−AIN1（N−S）を直接読む。基準ブリッジのノイズや温度ドリフトが乗らない
-- 押し込みはAIN0−AIN2、AIN1−AIN2（各梁−基準）の和
-- 空いたAIN3には、梁の近くに置いたNTCを入れて温度補正に使える（任意）
+- ADC1: AIN0=MID_N, AIN1=MID_S, AIN2=REF_MID, AIN3=free
+- ADC2: AIN0=MID_E, AIN1=MID_W, AIN2=REF_MID, AIN3=free
+- The slide (Y) is read directly as AIN0−AIN1 (N−S). The noise and temperature drift of the reference bridge are not added
+- The press is the sum of AIN0−AIN2 and AIN1−AIN2 (each beam − reference)
+- The freed AIN3 can take an NTC placed near the beams and be used for temperature compensation (optional)
 
-### 9.4 電源まわり
+### 9.4 Power
 
-- ILIM_HIの切り替え回路は削除（5節）
-- INA180はV1では残す。DRV8311の相電流から電源電流はある程度推定できるが、USBの供給上限をきちんと守れているかを実測で確かめたい。量産版で外すかを判断する
-- VMOTのバルクは電解ではなくセラミック（22µF 10V程度を2〜3個）。高さ4mmに収まり、寿命の心配もない。DC電圧で容量が減るので、耐圧は高めを選ぶ
-- 3V3側のコンデンサもUSBの突入電流に効くので、合計を大きくしすぎない（ESP32近くの22µFと10µFで十分）
+- The ILIM_HI switching circuit is removed (section 5)
+- The INA180 stays in V1. The supply current can be estimated to some extent from the DRV8311 phase currents, but I want to confirm by measurement that the USB supply limit is properly respected. Whether to remove it in the production version will be decided then
+- The VMOT bulk capacitance is ceramic, not electrolytic (two or three of about 22µF 10V). It fits within a height of 4mm and there is no concern about lifetime. Capacitance drops with DC voltage, so choose a higher voltage rating
+- The capacitors on the 3V3 side also affect the USB inrush current, so do not make the total too large (22µF and 10µF near the ESP32 are enough)
 
-### 9.5 ボタンはBOOTだけにする
+### 9.5 BOOT is the only button
 
-- ネイティブUSBのESP32-S3は、BOOTを押したままUSBを挿せば書き込みモードに入れる。RESETボタンは不要
-- BOOTは枠の辺の近くに置き、下面アクリルの細い穴からピンで押す
-- ENの10kΩと1µFは残す。ENはテストパッドに出す
+- An ESP32-S3 with native USB enters download mode if USB is plugged in while BOOT is held. A RESET button is not needed
+- BOOT is placed near an edge of the frame and pressed with a pin through a thin hole in the bottom acrylic
+- The 10kΩ and 1µF on EN stay. EN is brought out to a test pad
 
 ### 9.6 LED
 
-- SK6812MINI-HS（C2922787）を4個、基板の四隅近くに置くのを推奨。在庫が多く、3535の上面発光なので裏面に実装すれば下向きに光る
-- スリットから光を漏らすには、下面アクリルで反射した光が基板の下に回り込む必要がある。枠の内側を白か乳白にすると明るくなる
-- 全点灯で最大約200mA流れるので、ファームの電源上限の計算に入れる
+- Four SK6812MINI-HS (C2922787) placed near the four corners of the board are recommended. Stock is plentiful, and since it is a 3535 top-emitting part, it shines downward when mounted on the back side
+- For light to leak through the slits, light reflected by the bottom acrylic has to get around under the board. Making the inside of the frame white or milky white makes it brighter
+- With all LEDs fully on, up to about 200mA flows, so include this in the firmware's power limit calculation
 
-### 9.7 ピン割り当て案（DRV8311H＋MT6835の場合）
+### 9.7 Proposed pin assignment (for DRV8311H + MT6835)
 
-TPS2553のENとDRV8311のnSLEEPは同じ信号（MOT_EN）でよい。FAULTもどちらもオープンドレインなので、1本にまとめる（10kΩで3V3へ）。
+EN of the TPS2553 and nSLEEP of the DRV8311 can share the same signal (MOT_EN). The FAULT outputs are both open drain as well, so they are combined into one line (10kΩ to 3V3).
 
-| 信号 | GPIO | 備考 |
+| Signal | GPIO | Notes |
 |---|---|---|
-| CC1_SENSE／CC2_SENSE | 1／2 | ADC1 |
-| IMOT_SENSE | 4 | ADC1、INA180 |
-| SOA／SOB／SOC | 5／6／7 | ADC1、DRV8311の電流センス |
-| INHA／INHB／INHC | 8／9／10 | PWM |
-| INL_EN | 11 | INLA〜INLCをまとめて接続 |
-| MOT_EN | 12 | TPS2553 EN＋DRV8311 nSLEEP、100kΩでプルダウン |
-| MOT_FAULT | 13 | TPS2553 FAULT＋DRV8311 nFAULT |
-| LED_DATA | 14 | SN74LV1T34経由 |
-| ENC_CS／SCK／MOSI／MISO | 15／16／17／18 | MT6835（SPI3） |
-| USB D-／D+ | 19／20 | 固定 |
-| ADC_SCLK／MOSI／MISO | 38／39／40 | ADS1220共通（SPI2） |
-| ADC_CS1／ADC_CS2 | 41／42 | |
-| UART TX／RX | 43／44 | デバッグ用 |
-| ADC_DRDY1／ADC_DRDY2 | 47／48 | |
-| BOOT | 0 | ボタン |
-| 空き | 21、26 | |
+| CC1_SENSE / CC2_SENSE | 1 / 2 | ADC1 |
+| IMOT_SENSE | 4 | ADC1, INA180 |
+| SOA / SOB / SOC | 5 / 6 / 7 | ADC1, DRV8311 current sense |
+| INHA / INHB / INHC | 8 / 9 / 10 | PWM |
+| INL_EN | 11 | INLA to INLC connected together |
+| MOT_EN | 12 | TPS2553 EN + DRV8311 nSLEEP, pulled down with 100kΩ |
+| MOT_FAULT | 13 | TPS2553 FAULT + DRV8311 nFAULT |
+| LED_DATA | 14 | Via SN74LV1T34 |
+| ENC_CS / SCK / MOSI / MISO | 15 / 16 / 17 / 18 | MT6835 (SPI3) |
+| USB D- / D+ | 19 / 20 | Fixed |
+| ADC_SCLK / MOSI / MISO | 38 / 39 / 40 | Shared by the ADS1220s (SPI2) |
+| ADC_CS1 / ADC_CS2 | 41 / 42 | |
+| UART TX / RX | 43 / 44 | For debugging |
+| ADC_DRDY1 / ADC_DRDY2 | 47 / 48 | |
+| BOOT | 0 | Button |
+| Free | 21, 26 | |
 
-### 9.8 費用について
+### 9.8 Cost
 
-- JLCのExtended部品は種類ごとにフィーダー費（1種類$3程度）がかかる。今の構成だとExtendedが約15種類で、それだけで$45前後
-- 受動部品はBasicから選ぶ。値をそろえる（10kΩ、100nF、10µFなど同じ値を使い回す）だけでも種類が減る
+- JLC Extended parts carry a feeder fee per type (about $3 per type). The current configuration has about 15 Extended types, which alone comes to around $45
+- Choose passives from Basic. Just unifying values (reusing the same values such as 10kΩ, 100nF and 10µF) also reduces the number of types
 
-## 10. MT6835とモーター内蔵磁石の相性（データシートで確認、2026-12-06）
+## 10. Compatibility of the MT6835 with the magnet built into the motor (checked in the datasheets, 2026-12-06)
 
-JLCの部品ページから取ったMT6835とMT6701のデータシート（中国語版）で比較した。
+Compared using the MT6835 and MT6701 datasheets (Chinese versions) taken from the JLC part pages.
 
-| | MT6701（元設計、実績あり） | MT6835（新設計） |
+| | MT6701 (original design, proven) | MT6835 (new design) |
 |---|---|---|
-| 方式 | ホール素子。チップ面に垂直な磁界を測る | AMR。チップ面に平行な磁界を測る |
-| 必要な磁界 | 20〜100mT（200〜1,000Gauss） | 30〜1,000mT |
-| 推奨ギャップ（チップ表面と磁石の距離） | 0.5〜2.0mm（標準1.0mm） | 1.0〜3.0mm |
-| 推奨磁石 | 直径6mm、厚さ2.5mm | 直径10mm、厚さ2.5mm |
-| 許容偏心 | 0.3mm | 0.3mm |
-| パッケージの高さ | 1.75mm（SOP-8） | 1.2mm（TSSOP-16） |
+| Principle | Hall elements. Measures the field perpendicular to the chip surface | AMR. Measures the field parallel to the chip surface |
+| Required field | 20 to 100mT (200 to 1,000Gauss) | 30 to 1,000mT |
+| Recommended gap (distance between the chip surface and the magnet) | 0.5 to 2.0mm (typical 1.0mm) | 1.0 to 3.0mm |
+| Recommended magnet | Diameter 6mm, thickness 2.5mm | Diameter 10mm, thickness 2.5mm |
+| Allowed eccentricity | 0.3mm | 0.3mm |
+| Package height | 1.75mm (SOP-8) | 1.2mm (TSSOP-16) |
 
-### ギャップ
+### Gap
 
-- MT6835はチップが0.55mm低いので、同じ位置に置くとギャップが0.55mm広がる
-- 元設計のギャップがMT6701の範囲（0.5〜2.0mm）に入っているなら、MT6835では1.05〜2.55mmになり、MT6835の範囲（1.0〜3.0mm）に収まる
-- 元設計のギャップが0.5mm未満の場合だけ、MT6835の下限1.0mmを割る。これはありそうにない
+- The MT6835 chip is 0.55mm lower, so placed at the same position the gap widens by 0.55mm
+- If the gap of the original design is within the MT6701 range (0.5 to 2.0mm), it becomes 1.05 to 2.55mm with the MT6835, which is within the MT6835 range (1.0 to 3.0mm)
+- Only if the gap of the original design is less than 0.5mm does it fall below the MT6835 lower limit of 1.0mm. This is unlikely
 
-### 磁界の強さ
+### Field strength
 
-- 下限はMT6701の20mTに対して、MT6835は30mT。測る方向も違う（垂直と平行）
-- 径方向に着磁した磁石の真下では、チップ面に平行な成分が主になる。MT6701は中心から少しずれた位置のホール素子で垂直成分を拾っているので、真下の平行成分のほうが一般に強い。このため、MT6701で動いている配置ならMT6835でも30mTを超える可能性が高い
-- AMRは30mT以上で飽和して使うので、磁界が強すぎる側の心配はない（上限1,000mT）
-- ただし、モーター内蔵磁石の寸法と強さは公表されておらず、数値では裏付けられていない。モーターが届いたら、市販のガウスメーターかホールセンサーで、元設計の位置の磁界を一度測ると確実
+- The lower limit is 30mT for the MT6835, against 20mT for the MT6701. The measured direction also differs (perpendicular versus parallel)
+- Directly below a diametrically magnetized magnet, the component parallel to the chip surface dominates. The MT6701 picks up the perpendicular component with Hall elements slightly off center, so the parallel component directly below is generally stronger. For this reason, an arrangement that works with the MT6701 is likely to exceed 30mT with the MT6835 as well
+- AMR is used in saturation at 30mT or more, so there is no concern about the field being too strong (upper limit 1,000mT)
+- However, the dimensions and strength of the magnet built into the motor are not published, so this is not backed by numbers. Once the motor arrives, measuring the field once at the position of the original design with a commercial gaussmeter or a Hall sensor would make it certain
 
-### 結論
+### Conclusion
 
-- MT6835のまま進めてよいと判断する。リスクは「磁界が30mTに届かない」場合だけで、その可能性は低い
-- 保険として、Fusionで筐体を設計するときに元設計のギャップを確認し、3Dプリント部品の厚みでギャップを詰められるようにしておく
+- I judge that it is fine to go ahead with the MT6835. The only risk is the case where "the field does not reach 30mT", and that is unlikely
+- As insurance, check the gap of the original design when designing the enclosure in Fusion, and make it possible to close the gap through the thickness of the 3D-printed parts
 
-### 回路への反映（データシートの推奨回路より）
+### Changes to the circuit (from the recommended circuit in the datasheet)
 
-- VDDとVSSの間に0.1µF以上。EMC対策としてVDDにTVSを入れることが強く推奨されている（任意で追加）
-- CAL_EN（4番）とTEST_EN（13番）は内部で250kΩのプルダウン。TEST_ENはメーカーの試験用なので未接続でよい
-- **CAL_ENはESP32のGPIO21につなぐ**。自校準は、モーターを一定速度（既定400〜800rpm、レジスタで25rpmまで下げられる）で回しながらCAL_ENをHighにし、64回転以上続けると、磁石の偏心などによる非線形を補正してEEPROMに書き込む。補正後のINLは標準で±0.07°以下。モーターで自分を回して校正できるので、組み立て後の工程に入れられる。校正後はチップの電源を一度切る必要がある（USBの抜き差しでよい）
-- SPIはモード3（CPOL=1、CPHA=1）、クロックは最大16MHz。21bitの角度を連続で読むモードがある
-- U、V、W、A、B、Z、OUT（PWM）は未接続。ただしOUTは自校準の状態（デューティ50%で実行中、25%で失敗、99%超で成功）を出すので、テストパッドに出しておくと便利。状態はSPIのレジスタ0x113でも読める
+- 0.1µF or more between VDD and VSS. Adding a TVS on VDD as an EMC measure is strongly recommended (added optionally)
+- CAL_EN (pin 4) and TEST_EN (pin 13) have internal 250kΩ pull-downs. TEST_EN is for the manufacturer's testing, so it can be left unconnected
+- **Connect CAL_EN to GPIO21 of the ESP32**. For self-calibration, CAL_EN is driven High while the motor turns at a constant speed (400 to 800rpm by default, can be lowered to 25rpm by register), and when this continues for 64 revolutions or more, the chip corrects the nonlinearity caused by magnet eccentricity and so on and writes it to the EEPROM. The INL after correction is typically ±0.07° or less. The device can calibrate by turning itself with the motor, so this can be put into the process after assembly. After calibration the chip has to be powered off once (unplugging and replugging USB is enough)
+- SPI is mode 3 (CPOL=1, CPHA=1), with a clock of up to 16MHz. There is a mode for reading the 21bit angle continuously
+- U, V, W, A, B, Z and OUT (PWM) are not connected. However, OUT reports the self-calibration status (50% duty while running, 25% on failure, over 99% on success), so bringing it out to a test pad is convenient. The status can also be read from SPI register 0x113

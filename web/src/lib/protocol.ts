@@ -1,5 +1,5 @@
 // Detent Dial wire protocol. Mirrors firmware/lib/dd_core/dd_protocol.h.
-// Copyright 2026 baku89. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 //
 // Framing: COBS([type u8][payload ...][crc16-ccitt LE]) followed by 0x00.
 // Little-endian, float32. Angles in radians (positive = clockwise seen from
@@ -48,6 +48,8 @@ export const SF = {
 	RUNAWAY: 32,
 	/** Info.flags only: the board has a display and takes Msg.SET_LABEL. */
 	DISPLAY: 64,
+	/** The knob is at rest: angle is held still (and snapped to the detent), velocity reads 0. */
+	RESTING: 128,
 } as const
 
 /** MSG_SET_GLOBAL ids */

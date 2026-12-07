@@ -1,6 +1,6 @@
 // In-browser knob: the haptic engine plus a rotor model, speaking the same
 // binary protocol as the firmware so the library code path is identical.
-// Copyright 2026 baku89. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 
 import {Engine} from './engine'
 import {
@@ -274,11 +274,11 @@ export class SimulatorTransport implements Transport {
 				millis: this.timeMs,
 				angle: e.angle,
 				rawAngle: e.rawAngle,
-				velocity: this.sensedVelocity,
+				velocity: e.resting ? 0 : this.sensedVelocity,
 				torque: this.torque,
 				press: this.pressLevel,
 				index: e.index,
-				flags: e.flags | SF.CALIBRATED | SF.STRAIN_OK | (this.pressed ? SF.PRESSED : 0),
+				flags: e.flags | SF.CALIBRATED | SF.STRAIN_OK | (this.pressed ? SF.PRESSED : 0) | (e.resting ? SF.RESTING : 0),
 				pressCount: this.pressCount,
 				profileId: e.profile.profileId,
 			})

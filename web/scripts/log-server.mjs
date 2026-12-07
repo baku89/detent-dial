@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Receives incident reports from the demo page and writes them to web/logs/,
 // so the firmware developer can read them without the user doing anything.
-// Copyright 2026 baku89. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 //
 //   npm run logs            (http://localhost:4180, files in web/logs/)
 //

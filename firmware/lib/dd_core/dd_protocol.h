@@ -1,4 +1,4 @@
-// Detent Dial wire protocol. Copyright 2026 baku89. GPL-3.0-or-later.
+// Detent Dial wire protocol. Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 //
 // Framing (serial): COBS([type u8][payload ...][crc16-ccitt LE]) followed by 0x00.
 // All multi-byte fields are little-endian. Floats are IEEE754 binary32.
@@ -48,6 +48,7 @@ enum : uint8_t {  // State.flags
     SF_CALIBRATED = 1 << 3,
     SF_STRAIN_OK = 1 << 4,
     SF_RUNAWAY = 1 << 5,     // over speed, or the oscillation guard has cut the gains
+    SF_RESTING = 1 << 7,     // the knob is at rest: angle is held still (and snapped to the detent), velocity reads 0
     SF_DISPLAY = 1 << 6,     // Info.flags only: the board has a display and takes MSG_SET_LABEL
 };
 

@@ -1,6 +1,6 @@
 // Flight recorder data: a ring buffer of State samples and the summary numbers
 // of an incident. Pure code (no DOM), so it is unit tested.
-// Copyright 2026 baku89. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 
 import type {State} from '../lib'
 

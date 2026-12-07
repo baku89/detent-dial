@@ -1,6 +1,6 @@
 // Scratch preview for the turntable feels: a short synthesized loop whose
 // playback rate follows the knob's velocity (backwards too). No assets.
-// Copyright 2026 baku89. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 
 const BPM = 100
 const BEATS = 8

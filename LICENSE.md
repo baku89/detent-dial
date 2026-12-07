@@ -16,7 +16,7 @@ are derived from SmartKnob say so in place.
 
 ## Detent Dial
 
-Copyright 2026 baku89 (Baku Hashimoto). The modifications and additions are
+Copyright 2026 Baku Hashimoto. The modifications and additions are
 released under copyleft licenses:
 
 | Part | Folder | License |
@@ -28,7 +28,7 @@ released under copyleft licenses:
 
 ## Additional permission for SmartKnob
 
-Copyright 2026 baku89. In addition to the licenses above, Scott Bezek and the
+Copyright 2026 Baku Hashimoto. In addition to the licenses above, Scott Bezek and the
 SmartKnob project (github.com/scottbez1/smartknob) may use, modify, and
 redistribute any part of Detent Dial under SmartKnob's own licenses (Apache
 License 2.0 for software, electronics, and documentation; CC BY 4.0 for

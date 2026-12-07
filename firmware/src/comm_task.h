@@ -1,4 +1,4 @@
-// Detent Dial host link, strain gauge and LEDs. Copyright 2026 baku89. GPL-3.0-or-later.
+// Detent Dial host link, strain gauge and LEDs. Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 #pragma once
 
 #include <Arduino.h>

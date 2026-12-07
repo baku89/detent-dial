@@ -1,6 +1,6 @@
 // Composer: the demo's single source of truth. Parameter type + options +
 // detent shape + feel sliders -> a binding (profile and value mapping).
-// Copyright 2026 baku89. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 
 import {makeProfile, params, shapes, type Binding, type Profile, type ShapeName, type State} from '../lib'
 
@@ -101,6 +101,8 @@ export const typeFields: Record<ParamType, Field[]> = {
 		max,
 		{key: 'step', label: 'Step', kind: 'num', min: 0, precision: 4, hint: '0 = smooth, no steps'},
 		{key: 'detents', label: 'Detent per step', kind: 'check'},
+		{key: 'places', label: 'Decimals', kind: 'num', min: -1, max: 6, step: 1, precision: 0, hint: 'Digits shown after the point. -1 = automatic'},
+		{key: 'unit', label: 'Unit', kind: 'text', hint: 'Shown after the value'},
 		sweep,
 		ends,
 	],
@@ -110,7 +112,17 @@ export const typeFields: Record<ParamType, Field[]> = {
 		{key: 'pitch', label: 'Pitch', kind: 'num', min: 2, max: 180, step: 1, precision: 1, suffix: '°', hint: 'Angle between two options'},
 	],
 	boolean: [{key: 'throw', label: 'Throw', kind: 'num', min: 5, max: 180, step: 1, precision: 1, suffix: '°', hint: 'Angle between off and on'}],
-	endless: [{key: 'detentsPerRev', label: 'Detents', kind: 'num', min: 0, max: 360, step: 1, precision: 0, suffix: ' /turn', hint: '0 = no detents'}],
+	endless: [
+		{key: 'detentsPerRev', label: 'Detents', kind: 'num', min: 0, max: 360, step: 1, precision: 0, suffix: ' /turn', hint: '0 = no detents'},
+		{
+			key: 'readout',
+			label: 'Readout',
+			kind: 'dropdown',
+			options: ['angle', 'wrapped', 'value'],
+			labels: ['Angle, accumulating', 'Angle, 0 to 360', 'Number, accumulating'],
+		},
+		{key: 'perTurn', label: 'Per turn', kind: 'num', precision: 3, hint: 'For the number readout: how much one turn adds'},
+	],
 	center: [{key: 'range', label: 'Range', kind: 'num', min: 5, max: 180, step: 1, precision: 1, prefix: '±', suffix: '°'}],
 	log: [{...min, min: 0}, max, sweep, ends],
 	span: [
@@ -138,11 +150,11 @@ export const typeFields: Record<ParamType, Field[]> = {
 }
 
 export const typeDefaults: Record<ParamType, Opts> = {
-	number: {min: 0, max: 100, step: 0, detents: true, sweep: 270, ends: 'hard'},
+	number: {min: 0, max: 100, step: 0, detents: true, places: -1, unit: '', sweep: 270, ends: 'hard'},
 	integer: {min: 0, max: 10, sweep: 270, ends: 'hard'},
 	enum: {labels: 'Sine, Triangle, Saw, Square, Noise', pitch: 30},
 	boolean: {throw: 35},
-	endless: {detentsPerRev: 24},
+	endless: {detentsPerRev: 24, readout: 'angle', perTurn: 1},
 	center: {range: 45},
 	log: {min: 20, max: 20000, sweep: 270, ends: 'hard'},
 	magnetic: {min: 0, max: 100, positions: '0, 25, 50, 75, 100', width: 4, sweep: 270, ends: 'hard'},
@@ -263,7 +275,10 @@ export function build(c: Composer, withFeel: boolean, initial: boolean): Built {
 			const min = num(o.min, 0)
 			const max = Math.max(min + 1e-6, num(o.max, 100))
 			const step = Math.max(0, num(o.step, 0))
-			const digits = step > 0 ? Math.min(6, Math.max(0, Math.ceil(-Math.log10(step)))) : max - min >= 50 ? 1 : 2
+			const places = Math.round(num(o.places, -1))
+			const digits =
+				places >= 0 ? Math.min(6, places) : step > 0 ? Math.min(6, Math.max(0, Math.ceil(-Math.log10(step)))) : max - min >= 50 ? 1 : 2
+			const unit = String(o.unit ?? '')
 			binding = params.number({
 				min,
 				max,
@@ -276,7 +291,7 @@ export function build(c: Composer, withFeel: boolean, initial: boolean): Built {
 				feel,
 			})
 			usesShape = !!o.detents && step > 0
-			format = s => (binding.toValue(s) as number).toFixed(digits)
+			format = s => (binding.toValue(s) as number).toFixed(digits) + unit
 			break
 		}
 		case 'integer': {
@@ -321,7 +336,18 @@ export function build(c: Composer, withFeel: boolean, initial: boolean): Built {
 			const n = Math.max(0, Math.round(num(o.detentsPerRev, 24)))
 			binding = params.endless({detentsPerRev: n, energy, feel})
 			usesShape = n > 0
-			format = s => `${(((binding.toValue(s) as number) / DEG) as number).toFixed(n > 0 ? 0 : 1)}°`
+			const places = n > 0 ? 0 : 1
+			const perTurn = num(o.perTurn, 1)
+			// All three come from the angle (the index only for detents, inside the binding).
+			format =
+				o.readout === 'wrapped'
+					? s => {
+							const deg = parseFloat(((binding.toValue(s) as number) / DEG).toFixed(places)) % 360
+							return `${(deg < 0 ? deg + 360 : deg).toFixed(places)}°`
+						}
+					: o.readout === 'value'
+						? s => (((binding.toValue(s) as number) / (2 * Math.PI)) * perTurn).toFixed(n > 0 ? 2 : 3)
+						: s => `${((binding.toValue(s) as number) / DEG).toFixed(places)}°`
 			break
 		}
 		case 'center': {
@@ -347,7 +373,7 @@ export function build(c: Composer, withFeel: boolean, initial: boolean): Built {
 			usesShape = false
 			format = s => {
 				const v = binding.toValue(s) as number
-				return v >= 1000 ? `${(v / 1000).toFixed(2)}k` : v >= 100 ? v.toFixed(0) : v.toPrecision(3)
+				return v >= 1000 ? `${(v / 1000).toFixed(2)} kHz` : `${v >= 100 ? v.toFixed(0) : v.toPrecision(3)} Hz`
 			}
 			break
 		}
@@ -392,7 +418,7 @@ export function build(c: Composer, withFeel: boolean, initial: boolean): Built {
 			})
 			binding = {
 				profile,
-				toValue: s => Math.max(0, Math.min(1, s.angle / range)),
+				toValue: s => Number(Math.max(0, Math.min(1, s.angle / range)).toFixed(4)),
 				fromValue: (v: number) => Math.max(0, Math.min(1, v)) * range,
 			}
 			usesShape = false
@@ -431,8 +457,9 @@ export interface Preset {
 	host?: HostPattern
 }
 
-export type CategoryId = 'detents' | 'smooth' | 'scroll' | 'drive' | 'texture' | 'switch' | 'spring' | 'control' | 'host'
+export type CategoryId = 'continuous' | 'detents' | 'smooth' | 'scroll' | 'drive' | 'texture' | 'switch' | 'spring' | 'control' | 'host'
 export const categories: {id: CategoryId; label: string; icon: string}[] = [
+	{id: 'continuous', label: 'Continuous values', icon: 'mdi:ray-start-end'},
 	{id: 'detents', label: 'Detents', icon: 'mdi:sine-wave'},
 	{id: 'smooth', label: 'Smooth and heavy', icon: 'mdi:water-outline'},
 	{id: 'scroll', label: 'Scrolling and momentum', icon: 'mdi:gesture-swipe-vertical'},
@@ -450,6 +477,13 @@ const freeEndless = {detentsPerRev: 0}
 // Everything here stays within what is safe at torque limit 50% and stable at
 // max stiffness 8 per rad (the engine caps steeper landscapes by itself).
 export const presets: Preset[] = [
+	// ---- Continuous values: no detents, no clicks. The readout follows the angle, not the index.
+	{name: 'Continuous value', icon: 'mdi:ray-start-end', note: '0 to 100%, smooth, hard walls, nothing else', category: 'continuous', type: 'number', opts: {min: 0, max: 100, step: 0, places: 1, unit: '%', sweep: 270, ends: 'hard'}, feel: {viscous: 0.012}},
+	{name: 'Continuous, unbounded', icon: 'mdi:infinity', note: 'an endless smooth number that adds up as you turn, like a jog or scrub', category: 'continuous', type: 'endless', opts: {detentsPerRev: 0, readout: 'value', perTurn: 1}, feel: {viscous: 0.012}},
+	{name: 'Continuous angle', icon: 'mdi:angle-acute', note: '0 to 360 degrees, wraps around, smooth', category: 'continuous', type: 'endless', opts: {detentsPerRev: 0, readout: 'wrapped'}, feel: {viscous: 0.012}},
+	{name: 'Fine float', icon: 'mdi:decimal', note: '0 to 1 with three decimals over two full turns', category: 'continuous', type: 'number', opts: {min: 0, max: 1, step: 0, places: 3, sweep: 720, ends: 'hard'}, feel: {viscous: 0.02}},
+	{name: 'Continuous frequency', icon: 'mdi:waveform', note: 'log scale, 20 Hz to 20 kHz, smooth', category: 'continuous', type: 'log', feel: {viscous: 0.02}},
+
 	// ---- Detents
 	{name: 'Coarse detents', icon: 'mdi:sine-wave', note: '12 per turn, firm', category: 'detents', type: 'endless', opts: {detentsPerRev: 12}, shape: 'sine', feel: {strength: 0.8, viscous: 0.006}},
 	{name: 'Fine clicks', icon: 'mdi:dots-horizontal', note: '72 per turn, ticks', category: 'detents', type: 'endless', opts: {detentsPerRev: 72}, shape: 'sine', feel: {strength: 0.6, clickAmp: 0.35, clickMs: 3, viscous: 0.004}},
@@ -522,7 +556,6 @@ export const presets: Preset[] = [
 	{name: 'Volume, center detent', icon: 'mdi:volume-high', note: 'smooth, one notch at half way', category: 'control', type: 'span', opts: {curve: 'centerNotch', sweep: 270, readout: 'percent', ends: 'hard'}, feel: {strength: 0.5, viscous: 0.02}},
 	{name: 'Pan pot', icon: 'mdi:pan-horizontal', note: 'left to right with a center notch', category: 'control', type: 'span', opts: {curve: 'centerNotch', sweep: 180, readout: 'bipolar', ends: 'hard'}, feel: {strength: 0.6, viscous: 0.015}},
 	{name: 'Magnetic snaps', icon: 'mdi:magnet', note: 'smooth, pulls at quarters', category: 'control', type: 'magnetic'},
-	{name: 'Frequency', icon: 'mdi:waveform', note: 'log scale, 20 Hz to 20 kHz', category: 'control', type: 'log', feel: {viscous: 0.02}},
 	{name: 'Focus ring', icon: 'mdi:camera-iris', note: 'long, damped, silky, hard stops', category: 'control', type: 'number', opts: {min: 0, max: 100, step: 0, sweep: 200, ends: 'hard'}, feel: {viscous: 0.06, coulomb: 0.03, inertia: 0.0004}},
 	{name: 'Aperture ring', icon: 'mdi:camera-outline', note: 'third-stop clicks, f/1.4 to f/22', category: 'control', type: 'enum', opts: {labels: 'f/1.4, f/1.6, f/1.8, f/2, f/2.2, f/2.5, f/2.8, f/3.2, f/3.5, f/4, f/4.5, f/5, f/5.6, f/6.3, f/7.1, f/8, f/9, f/10, f/11, f/13, f/14, f/16, f/18, f/20, f/22', pitch: 7}, shape: 'sine', feel: {strength: 0.5, clickAmp: 0.15, clickMs: 3, viscous: 0.01}},
 

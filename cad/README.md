@@ -1,143 +1,143 @@
-# CAD（機構の初稿）
+# CAD (first draft of the mechanics)
 
-Fusionのデザイン`DetentDial_Assembly`（Fusionの`Smartknob`プロジェクトの直下に保存）。同じものを`DetentDial_Assembly.f3d`と`DetentDial_Assembly.step`としてこのフォルダにも書き出した。Fusion MCPから作った初稿で、細部はまだ詰めていない。
+The Fusion design `DetentDial_Assembly` (saved directly under the `Smartknob` project in Fusion). The same design is also exported to this folder as `DetentDial_Assembly.f3d` and `DetentDial_Assembly.step`. It is a first draft made through the Fusion MCP, and the details are not yet worked out.
 
-元設計はSmartKnob（Scott Bezek、github.com/scottbez1/smartknob、機構はCC BY 4.0）。
+The original design is SmartKnob (Scott Bezek, github.com/scottbez1/smartknob, mechanics under CC BY 4.0).
 
-## 座標
+## Coordinates
 
-- 基板の中心が原点、基板の上面がz=0、上向きが+z。+yは北（表から見て上）、USB-Cは南の辺
-- 平面の座標は`easyeda/layout/outline.json`と同じ（mm、y上向き）
+- The center of the board is the origin, the top surface of the board is z=0, and up is +z. +y is north (up when seen from the front), and USB-C is on the south edge
+- The plane coordinates are the same as `easyeda/layout/outline.json` (mm, y up)
 
-## コンポーネント
+## Components
 
-| 名前 | 中身 |
+| Name | Contents |
 |---|---|
-| PCB | `outline.json`の外形とスリット、長穴から作った厚さ1.2mmの板。M3穴φ3.2、M1.6穴φ1.7 |
-| PCB_Parts (placeholder boxes) | 部品を箱で置いたもの（81個）。位置と大きさは`easyeda/layout/placements.py`のフットプリントの外形、高さは下の表の推定値。U8（MT6835）とC26だけ表面 |
-| Motor ROB-20441 (EM3215) | ステータ、ロータ、磁石、リード線3本。寸法と出典は`motor-ROB-20441.md` |
-| MountBase (draft) | 元設計（Fusionの`SmartKnob View`のMountBase）の寸法をもとにした。下端の外径30（`mb_od`、元と同じ。島の半径15ちょうど）から上端の外径32（`mb_top_d`、モーターとスリットの外径と同じ）へテーパー。高さ4.4（下の「MountBaseとM1.6のネジ」）。磁石の逃げの内径12.5（`mb_id`、元と同じ）は下まで抜けている。元にあったエンコーダーの上の床は、磁石がチップに近すぎて入らないのでやめた。U8とC26はこの穴の中（半径6.25以内）に収める。モーター線の窓は元と同じ8×4（x 9〜13、y±4、外側に2mmの壁を残す）を+x側に。M1.6の通し穴φ1.8を3つ。元にあった画面用の軸と配線の溝、光の仕切り（φ43のつば）は入れていない。上端を下にして刷る。透明で刷り、下面の(0, 9.0)にLEDのレンズの逃げのポケット（基板の光の穴3.2×3.6に0.3ずつ足した3.8×4.2、深さ0.8＝レンズ0.5＋0.3、`led_lens_pocket`、2026-12-07。LEDが(0, 11.2)から中心へ2.2寄ったので動かした。磁石の逃げの穴とのあいだの壁は0.65） |
-| TopPlate_Acrylic_2mm | 72mm角、角R6.5、厚さ2。中央にφ34の穴、四隅にφ3.4 |
-| Spacer x4 | M3用の小形丸座金（JIS B 1256）、ポリカーボネート。外径6（ネジの頭と同じ）、穴3.2、厚さ0.5。買うのはナイロンのWSS-PA-M3（ミスミに同じ寸法のポリカーボネートがない）。モデルの材質はPolycarbonate, Clearのまま |
-| Tray (print, one piece) | 枠と底が一体。外形72mm角、角R6.5、壁2.5、基板の辺との間0.5。底の厚さ2.2（`nut_t + nut_recess`）、四隅にφ7の柱、柱の底に六角の穴（二面幅5.65、深さ2.2）。六角の天井の上にネジ穴をふさぐ1層の膜（`bridge_membrane`）。底面にゴム足の位置の印として、φ8.3の輪の切れ目（幅0.1、1層分の深さ、`foot_d`、`foot_mark_w`、`foot_mark_depth = bridge_layer_h`）。1層目だけに切れ目が入り、スライサーがその両側に丸い壁の線を引くので、塗りつぶしの斜めの線の中に輪が描かれる |
-| KnobHub (print, screwed to rotor) | ロータの上面のM1.6穴3つにねじ止めする内側のカバー。外径37.2（`hub_od`）の円筒、ロータとの径方向のすき間0.15（壁2.45）、上板1.6（`hub_top_t`）。M1.6の皿ねじ（CSPCS3P-SUS-M1.6-3、頭φ2.8）用に、φ1.8の通し穴の上にφ3.3、90°の皿もみ。スカートはロータの下端の0.3上まで（`hub_skirt` = `rotor_can_h - 0.3`、8.7、z=8.5〜17.2）。キャップとの重なりを長くして、キャップのぐらつきとたわみを抑える。ステータの横までは伸ばさない（止まっているステータとのすき間が要り、慣性も増えるため）。Oリングの溝を上下に2本（底の径34.37＝`oring_groove_d`、幅2.4）。上はz=16.6（`oring_z`、ハブの上面から1.0の縁）、下はz=10.7（`oring_z2`、スカートの下端から1.0の縁、縁の幅は`oring_land`）。2本の間を離して、キャップの横ずれと傾きを抑える。溝の下に残る壁は1.04。外径はOリングの太さ1.78をこの溝に収めるために35から増やした |
-| KnobCap (print, snap-on) | KnobHubに上から被せるカバー。ただのカップ（内径37.4、外径40.4、壁1.5、天板1.2）で、溝も段もない。天面の外周に0.8の面取り（`cap_top_chamfer`）。向きを合わせる必要がなく、旋盤でもフライスでも外側を自由に加工できる。内側の底がハブの上面に当たって高さが決まり、押し込みの力もここで伝わる（`cap_top_gap`＝0）。回転と抜け止めはOリングの摩擦。下端の内側に0.5の面取り（Oリングに乗り上げやすくする）。スカートはステータとMountBaseの外を通って、アクリルの上面から0.8（`cap_acr_gap`）まで下りる。旋盤だけで削れる形なので、3Dプリントでもアルミの削り出しでも同じ寸法で作れる |
-| O-ring AS568-027 NBR x2 (on hub) | AS568-027-1A（ミスミ、内径33.05、太さ1.78、NBR 70）を2本。ハブの溝にはめると4.0%伸び、キャップの内径で太さ方向に15%つぶれる（`oring_squeeze`）。モデルはつぶす前の太さで描いたので、キャップとの重なりは意図どおり |
-| Screw E-GCBSTSR3-10 (modeled) ×4 | 頭φ6×0.8、六角穴1.5、軸φ2.95×10 |
-| Nut E-GSKNTR3 (modeled) ×4 | 二面幅5.5、厚さ1.8 |
+| PCB | A 1.2mm thick plate made from the outline, slits and slot in `outline.json`. M3 holes φ3.2, M1.6 holes φ1.7 |
+| PCB_Parts (placeholder boxes) | The parts placed as boxes (81 of them). Positions and sizes are the footprint outlines in `easyeda/layout/placements.py`, and heights are the estimates in the table below. Only U8 (MT6835) and C26 are on the front side |
+| Motor ROB-20441 (EM3215) | Stator, rotor, magnet and 3 lead wires. Dimensions and sources are in `motor-ROB-20441.md` |
+| MountBase (draft) | Based on the dimensions of the original design (the MountBase in `SmartKnob View` in Fusion). It tapers from an outer diameter of 30 at the bottom (`mb_od`, same as the original. Exactly the island radius of 15) to an outer diameter of 32 at the top (`mb_top_d`, same as the outer diameter of the motor and the slits). Height 4.4 (see "MountBase and the M1.6 screws" below). The magnet clearance bore of inner diameter 12.5 (`mb_id`, same as the original) goes all the way through to the bottom. The floor above the encoder that the original had was dropped, because the magnet is too close to the chip for it to fit. U8 and C26 fit inside this bore (within radius 6.25). The window for the motor wires is the same 8×4 as the original (x 9 to 13, y±4, leaving a 2mm wall on the outside), on the +x side. Three M1.6 clearance holes of φ1.8. The shaft for the display, the wiring groove and the light barrier (the φ43 flange) that the original had are not included. Printed with the top end down. Printed in clear material, with a pocket in the bottom face at (0, 9.0) to clear the LED lens (3.8×4.2, which is the 3.2×3.6 light hole in the board plus 0.3 on each side, depth 0.8 = lens 0.5 + 0.3, `led_lens_pocket`, 2026-12-07. Moved because the LED moved 2.2 toward the center from (0, 11.2). The wall between it and the magnet clearance bore is 0.65) |
+| TopPlate_Acrylic_2mm | 72mm square, corner R6.5, thickness 2. A φ34 hole in the center, φ3.4 in the four corners |
+| Spacer x4 | Small round washer for M3 (JIS B 1256), polycarbonate. Outer diameter 6 (same as the screw head), hole 3.2, thickness 0.5. The part actually bought is the nylon WSS-PA-M3 (Misumi has no polycarbonate one with the same dimensions). The material in the model is still Polycarbonate, Clear |
+| Tray (print, one piece) | The frame and the bottom are one piece. Outline 72mm square, corner R6.5, wall 2.5, 0.5 between the wall and the edges of the board. Bottom thickness 2.2 (`nut_t + nut_recess`), φ7 posts in the four corners, a hexagonal hole in the bottom of each post (width across flats 5.65, depth 2.2). Above the ceiling of the hexagon, a one-layer membrane closes the screw hole (`bridge_membrane`). On the bottom face, as a mark for the position of the rubber feet, a φ8.3 ring-shaped cut (width 0.1, one layer deep, `foot_d`, `foot_mark_w`, `foot_mark_depth = bridge_layer_h`). The cut is only in the first layer, and the slicer draws round wall lines on both sides of it, so a ring is drawn within the diagonal lines of the infill |
+| KnobHub (print, screwed to rotor) | The inner cover screwed to the three M1.6 holes in the top face of the rotor. A cylinder of outer diameter 37.2 (`hub_od`), radial clearance of 0.15 to the rotor (wall 2.45), top plate 1.6 (`hub_top_t`). For the M1.6 countersunk screws (CSPCS3P-SUS-M1.6-3, head φ2.8), a φ3.3, 90° countersink above the φ1.8 clearance holes. The skirt goes down to 0.3 above the bottom of the rotor (`hub_skirt` = `rotor_can_h - 0.3`, 8.7, z=8.5 to 17.2). The overlap with the cap is made long to reduce wobble and flex of the cap. It is not extended down beside the stator (a clearance to the stationary stator would be needed, and the inertia would also increase). Two O-ring grooves, upper and lower (bottom diameter 34.37 = `oring_groove_d`, width 2.4). The upper one is at z=16.6 (`oring_z`, a 1.0 land from the top face of the hub, `oring_land`), the lower one at z=11.61 (`oring_z2`). The hub is printed top face down, so in each groove the wall on the skirt side would start in mid air and sag: that wall is a 45° chamfer over the whole groove depth (`oring_groove_print_chamfer`, depth `oring_groove_depth` = 1.41, 2026-12-08). The wall on the top side stays square. The lower groove was raised by 0.91 to make room for its chamfer, which leaves a 0.5 land at the bottom of the skirt (`oring_land2`); the two O-rings are now 4.99 apart (5.9 before). `KnobHub.step` is the export for printing. The two are spaced apart to reduce sideways shift and tilt of the cap. The wall left under the grooves is 1.04. The outer diameter was increased from 35 to fit the O-ring cross-section of 1.78 in these grooves |
+| KnobCap (print, snap-on) | The cover that goes over the KnobHub from above. A plain cup (inner diameter 37.4, outer diameter 40.4, wall 1.5, top 1.2) with no grooves or steps. A 0.8 chamfer on the outer edge of the top face (`cap_top_chamfer`). It does not need to be oriented, and the outside can be machined freely on a lathe or a mill. The inside bottom rests on the top face of the hub, which sets the height, and the pressing force is also transmitted here (`cap_top_gap` = 0). Rotation and retention are by the friction of the O-rings. A 0.5 chamfer on the inside of the bottom edge (to make it easier to ride over the O-rings). The skirt passes outside the stator and the MountBase and comes down to 0.8 (`cap_acr_gap`) above the top surface of the acrylic. The shape can be cut on a lathe alone, so it can be made to the same dimensions by 3D printing or by machining from aluminum |
+| O-ring AS568-027 NBR x2 (on hub) | Two AS568-027-1A (Misumi, inner diameter 33.05, cross-section 1.78, NBR 70). Fitted in the hub grooves they stretch 4.0%, and they are compressed 15% across the cross-section by the inner diameter of the cap (`oring_squeeze`). The model is drawn with the uncompressed cross-section, so the overlap with the cap is intended |
+| Screw E-GCBSTSR3-10 (modeled) ×4 | Head φ6×0.8, hex socket 1.5, shank φ2.95×10 |
+| Nut E-GSKNTR3 (modeled) ×4 | Width across flats 5.5, thickness 1.8 |
 
-## 高さ（z、mm）
+## Heights (z, mm)
 
-| 部分 | 範囲 |
+| Part | Range |
 |---|---|
-| トレイの底面 | -7.9 |
-| ゴム足の印の切れ目 | -7.9〜-7.7（1層目だけ） |
-| ナット | -7.5〜-5.7（底面から0.4引っ込める、`nut_recess`） |
-| 底板の上面 | -5.7 |
-| 柱 | -5.7〜-1.2 |
-| 基板 | -1.2〜0 |
-| スペーサー | 0〜0.5 |
-| トレイの壁の上端 | 0.2（アクリルとの間に0.3のすき間） |
-| アクリル | 0.5〜2.5 |
-| ネジの頭 | 2.5〜3.3 |
-| MountBase | 0〜4.4 |
-| 磁石 | 2.2〜4.4（MT6835の上面1.2とのすき間1.0） |
-| ステータ | 4.4〜7.9 |
-| ロータの上面 | 17.2 |
-| KnobHubの上面 | 18.8 |
-| KnobCap | 3.3〜20.0 |
+| Bottom face of the tray | -7.9 |
+| Cut for the rubber foot mark | -7.9 to -7.7 (first layer only) |
+| Nut | -7.5 to -5.7 (recessed 0.4 from the bottom face, `nut_recess`) |
+| Top face of the floor | -5.7 |
+| Posts | -5.7 to -1.2 |
+| Board | -1.2 to 0 |
+| Spacer | 0 to 0.5 |
+| Top of the tray wall | 0.2 (a 0.3 gap to the acrylic) |
+| Acrylic | 0.5 to 2.5 |
+| Screw head | 2.5 to 3.3 |
+| MountBase | 0 to 4.4 |
+| Magnet | 2.2 to 4.4 (a gap of 1.0 to the top of the MT6835 at 1.2) |
+| Stator | 4.4 to 7.9 |
+| Top face of the rotor | 17.2 |
+| Top face of the KnobHub | 18.8 |
+| KnobCap | 3.3 to 20.0 |
 
-ノブを除いて全高25.1mm（トレイの底からロータの上面まで、ゴム足を除く）、KnobCapまで含めて27.9mm（2026-12-07の初めの版の31.7mmから3.8mm低くした）、外形72mm角。
+Overall height without the knob is 25.1mm (from the bottom of the tray to the top face of the rotor, excluding the rubber feet), 27.9mm including the KnobCap (3.8mm lower than the 31.7mm of the first version on 2026-12-07), and the outline is 72mm square.
 
-主な値はユーザーパラメータにした（`t_pcb`、`t_sp`、`t_acr`、`clr_bot`、`t_floor`、`nut_t`、`nut_recess`、`screw_L`、`screw_head_h`、`mag_gap`、`mag_h`、`chip_h`、`mb_h`、`tray_depth`、`acr_gap`など）。高さ方向はパラメータで動く。平面の外形（72mm角、壁の位置、穴の位置）は数値で描いたので、パラメータを変えても動かない。
+The main values are user parameters (`t_pcb`, `t_sp`, `t_acr`, `clr_bot`, `t_floor`, `nut_t`, `nut_recess`, `screw_L`, `screw_head_h`, `mag_gap`, `mag_h`, `chip_h`, `mb_h`, `tray_depth`, `acr_gap` and so on). The height direction follows the parameters. The plan outline (72mm square, wall positions, hole positions) was drawn with numbers, so it does not move when the parameters are changed.
 
-## 裏面の部品の高さ（推定）
+## Heights of the parts on the back side (estimates)
 
-下の値で`clr_bot`（基板の裏から底板の上面まで）を4.5mmにした。一番高いSW1との余裕は1.0mm。
+With the values below, `clr_bot` (from the back of the board to the top face of the floor) was set to 4.5mm. The margin to SW1, the tallest part, is 1.0mm.
 
-| 部品 | 高さ | 根拠 |
+| Part | Height | Basis |
 |---|---|---|
-| SW1（Alps SKRTLAE010） | 3.5 | 推定。押し子の軸が基板から1.7mm（HANDOFF.md）なので、その約2倍 |
-| J2（Molex 532610371） | 3.4 | 推定 |
-| J1（TYPE-C-31-M-12） | 3.26 | 推定 |
-| U6（ESP32-S3-MINI-1） | 2.45 | データシートの約2.4に余裕 |
-| D1（TVS） | 2.3 | 推定 |
-| 22µFの1206（C9、C10、C19） | 1.8 | 推定 |
-| 0805 | 1.25 | 推定 |
-| IC類、MT6835 | 1.2 | 推定 |
-| LED（SK6812MINI-EA、裏向き実装、1個） | 裏面から0.5、レンズは表面から0.5出る | 基板側の値。仮の箱は光の穴に収まる形で描いた |
-| 0603 | 0.9 | 推定 |
-| 2512の歪み抵抗、その他の抵抗 | 0.6 | 推定 |
+| SW1 (Alps SKRTLAE010) | 3.5 | Estimate. The axis of the plunger is 1.7mm from the board (HANDOFF.md), so about twice that |
+| J2 (Molex 532610371) | 3.4 | Estimate |
+| J1 (TYPE-C-31-M-12) | 3.26 | Estimate |
+| U6 (ESP32-S3-MINI-1) | 2.45 | About 2.4 in the datasheet, plus margin |
+| D1 (TVS) | 2.3 | Estimate |
+| 22µF 1206 (C9, C10, C19) | 1.8 | Estimate |
+| 0805 | 1.25 | Estimate |
+| ICs, MT6835 | 1.2 | Estimate |
+| LED (SK6812MINI-EA, reverse mount, 1 pc) | 0.5 from the back side, and the lens protrudes 0.5 from the front side | Values on the board side. The placeholder box is drawn to fit inside the light hole |
+| 0603 | 0.9 | Estimate |
+| 2512 strain resistors, other resistors | 0.6 | Estimate |
 
-## ネジの長さ: M3×10（E-GCBSTSR3-10）
+## Screw length: M3×10 (E-GCBSTSR3-10)
 
-- 頭の下から数えると、アクリル2.0＋スペーサー0.5＋基板1.2＋柱4.5（`clr_bot`）＋ナット1.8＝10.0。10mmだと先端がナットの下面にちょうど来て、ナット1.8mmの全部にねじが掛かる。先端は底面から0.4引っ込んだところで止まり、ゴム足を押さない
-- 底板の厚さは`t_floor = nut_t + nut_recess`。`nut_recess`（0.4）を変えると底板とトレイの高さが同じだけ変わり、ナットとネジの関係（ナットの上面が底板の上面）は変わらない。ゴム足の凹みはやめて輪の切れ目の印にしたので、`nut_recess`はもう凹みとつないでいない。0.5から0.4にしたのは、六角の天井（ブリッジの膜の下面）を台から2.2mm、0.2mmピッチのちょうど11層目の境目にそろえるため（2026-12-07）。積層ピッチを変えるなら、天井の高さ`t_floor`がピッチの整数倍になるように`nut_recess`を合わせる
-- 8mmは先端がz=-5.5で、ナット（上面z=-5.7）に届かない
-- 12mmは先端がトレイの底面から1.8mm出る。ゴム足を厚くすれば隠れるが、机に当たるおそれがある
-- スペーサーを1.0mmにすると、10mmでナットに掛かるのは1.3mm（約2.6山）に減る。その場合は`clr_bot`を4.0mmにする（SW1との余裕は0.5mm）か、`nut_recess`を0にする
+- Counting from under the head: acrylic 2.0 + spacer 0.5 + board 1.2 + post 4.5 (`clr_bot`) + nut 1.8 = 10.0. With 10mm the tip comes exactly to the bottom face of the nut, and the thread engages the full 1.8mm of the nut. The tip stops 0.4 recessed from the bottom face and does not push on the rubber feet
+- The floor thickness is `t_floor = nut_t + nut_recess`. Changing `nut_recess` (0.4) changes the floor and the tray height by the same amount, and the relation between the nut and the screw (the top face of the nut is at the top face of the floor) does not change. The recesses for the rubber feet were dropped in favor of the ring-cut marks, so `nut_recess` is no longer linked to a recess. It was changed from 0.5 to 0.4 to align the ceiling of the hexagon (the underside of the bridge membrane) at 2.2mm from the bed, exactly at the boundary of the 11th layer at 0.2mm pitch (2026-12-07). If the layer pitch is changed, adjust `nut_recess` so that the ceiling height `t_floor` is an integer multiple of the pitch
+- With 8mm the tip is at z=-5.5 and does not reach the nut (top face at z=-5.7)
+- With 12mm the tip sticks out 1.8mm from the bottom face of the tray. Thicker rubber feet would hide it, but it might touch the desk
+- If the spacer is made 1.0mm, the engagement with the nut at 10mm drops to 1.3mm (about 2.6 threads). In that case set `clr_bot` to 4.0mm (the margin to SW1 becomes 0.5mm) or set `nut_recess` to 0
 
-## MountBaseとM1.6のネジ
+## MountBase and the M1.6 screws
 
-- 元設計（Fusionの`SmartKnob View`）は磁石とMT6701の間が2.0mm、モーターの座面が基板の上面から6.0mm。この設計ではMT6835の推奨範囲（1.0〜3.0mm）の下限の1.0mmにした（`mag_gap`、2026-12-07）。このモーターの磁石は弱いという報告があり、近いほど磁界が強いため。高さは`chip_h + mag_gap + mag_h` = 1.2＋1.0＋2.2 = 4.4mm
-- M1.6は基板の裏から入れる。基板1.2＋MountBase 4.4＝5.6なので、M1.6×7でモーターに1.4mm入る（SparkFunの注意では約1.5mmまで）。×8は2.4mm入るので使わない
-- 磁界が強すぎる、または公差でぶつかりそうなら`mag_gap`を1.5にする（高さ4.9、M1.6×7で0.9mm掛かる）。ネジの長さとあわせて決める
+- The original design (`SmartKnob View` in Fusion) has 2.0mm between the magnet and the MT6701, and the motor seat is 6.0mm above the top surface of the board. This design uses 1.0mm, the lower limit of the recommended range of the MT6835 (1.0 to 3.0mm) (`mag_gap`, 2026-12-07). This is because there are reports that the magnet of this motor is weak, and the closer it is, the stronger the field. The height is `chip_h + mag_gap + mag_h` = 1.2 + 1.0 + 2.2 = 4.4mm
+- The M1.6 screws go in from the back of the board. Board 1.2 + MountBase 4.4 = 5.6, so an M1.6×7 goes 1.4mm into the motor (SparkFun's note says up to about 1.5mm). ×8 would go in 2.4mm, so it is not used
+- If the field is too strong, or the parts are likely to collide due to tolerances, set `mag_gap` to 1.5 (height 4.9, an M1.6×7 engages 0.9mm). Decide this together with the screw length
 
-## ミスミのCADデータ
+## Misumi CAD data
 
-ミスミのSTEPはダウンロードできなかった。Claude in Chromeの拡張機能がつながっていなかった（2回試して2回とも「Browser extension is not connected」）。ネジとナットはカタログの寸法（HANDOFF.mdの値）で自作したモデルを置いてある。`cad/vendor/misumi/`にSTEPを入れたら差し替える。
+The Misumi STEP files could not be downloaded. The Claude in Chrome extension was not connected (tried twice, and both times got "Browser extension is not connected"). For the screws and nuts, models made by hand from the catalogue dimensions (the values in HANDOFF.md) are in place. They will be replaced once the STEP files are put in `cad/vendor/misumi/`.
 
-## トレイのもう一つの案: アクリルを重ねる（2026-12-07、たたき台）
+## Another option for the tray: stacked acrylic (2026-12-07, rough draft)
 
-刷ったトレイの代わりに、レーザーカットのアクリル3枚を接着剤（溶剤）でくっつけてトレイにする案。部品`Tray_Acrylic option (laser-cut layers, glued)`として足し、ふだんは非表示にしてある（刷ったトレイと同じ場所に重なる）。比べるときは表示を切り替える。
+An option where, in place of the printed tray, three laser-cut acrylic sheets are bonded with adhesive (solvent) to form the tray. It was added as the part `Tray_Acrylic option (laser-cut layers, glued)` and is normally hidden (it overlaps the same place as the printed tray). Toggle visibility to compare them.
 
-| 層 | 厚さ | z | 形 |
+| Layer | Thickness | z | Shape |
 |---|---|---|---|
-| L1 | 2（`lc_post_t`） | -3.2〜-1.2 | 枠と四隅の台。台に基板の角が乗る。φ3.2のネジ穴 |
-| L2 | 3（`lc_nut_t`） | -6.2〜-3.2 | 同じ枠の形。四隅に六角の穴（二面幅5.65） |
-| L3 | 2（`lc_bottom_t`） | -8.2〜-6.2 | 72mm角、角R6.5の一枚板、穴なし。ナットを下から隠す |
+| L1 | 2 (`lc_post_t`) | -3.2 to -1.2 | Frame and pads in the four corners. The corners of the board rest on the pads. φ3.2 screw holes |
+| L2 | 3 (`lc_nut_t`) | -6.2 to -3.2 | The same frame shape. Hexagonal holes in the four corners (width across flats 5.65) |
+| L3 | 2 (`lc_bottom_t`) | -8.2 to -6.2 | A single sheet, 72mm square, corner R6.5, no holes. Hides the nuts from below |
 
-- 枠は外形72mm角（角R6.5）、内側は基板から0.5離した線（刷ったトレイの壁と同じ）。四隅の台は、ネジのまわり半径3.5の円と、基板の角の外側（基板の角はネジ穴と同心のR3.5）を壁までつないだ形。基板の部品を置かない範囲（ネジから半径3.5）の外には出ない
-- 基板の下の空きは5.0（刷ったトレイは4.5）。トレイの底から基板の裏までは7.0で、刷ったトレイより0.3高い
-- ネジはM3×8。頭の下からアクリル2＋スペーサー0.5＋基板1.2＋L1の2で、L2の六角の穴の中のナット（L1の下面に引き寄せられる）にネジが掛かり、先端はナットの下面から0.5出て、底板の0.7手前で止まる。刷ったトレイはM3×10のまま。同じシリーズにM3×8があるかは未確認
-- USB-Cは、L1とL2の南の壁に幅10の切り欠き（底板から基板の裏まで高さ5）。基板の高さには壁がないので、プラグの根元の太い部分は上に逃げる
-- BOOTは、L1とL2の東の壁の真ん中に幅2.4の切り欠き（z -6.2〜-1.2）。押し子の軸（z=-2.9）がこの中に入る
-- 切り欠きが2か所あるので、L1とL2はそれぞれ2つに分かれる（北東、北西、南西の角を含む大きい方と、南東の角だけの小さい方）。どれもネジ穴を持つので、ネジを通して位置を合わせてからくっつける
-- 基板とスペーサーの横は壁がなく、外から見える
-- 材料はキャスト材がよい。押出材は溶剤でくっつけると切り口のまわりにひびが入りやすい
-- Fusionの中では、テンポラリのBRepで作ったベースフィーチャーなので、`lc_*`のパラメータを変えても形は追従しない。決めたらスケッチで作り直す
+- The frame has an outline of 72mm square (corner R6.5), and its inside is a line 0.5 away from the board (same as the wall of the printed tray). Each corner pad is a circle of radius 3.5 around the screw, joined to the wall along the outside of the board corner (the board corner is R3.5, concentric with the screw hole). It does not extend beyond the area of the board where no parts are placed (radius 3.5 from the screw)
+- The space under the board is 5.0 (4.5 for the printed tray). From the bottom of the tray to the back of the board is 7.0, which is 0.3 higher than the printed tray
+- The screws are M3×8. From under the head: acrylic 2 + spacer 0.5 + board 1.2 + L1 2, then the screw engages the nut in the hexagonal hole of L2 (the nut is pulled up against the underside of L1), and the tip sticks out 0.5 from the bottom face of the nut and stops 0.7 short of the bottom sheet. The printed tray stays with M3×10. Whether the same series has an M3×8 has not been checked
+- For USB-C, a notch 10 wide in the south wall of L1 and L2 (height 5, from the bottom sheet to the back of the board). There is no wall at the height of the board, so the thick part at the base of the plug clears upward
+- For BOOT, a notch 2.4 wide in the middle of the east wall of L1 and L2 (z -6.2 to -1.2). The axis of the plunger (z=-2.9) falls inside it
+- Because there are two notches, L1 and L2 are each split into two pieces (a larger one including the northeast, northwest and southwest corners, and a smaller one with only the southeast corner). Every piece has screw holes, so they are aligned by passing the screws through and then bonded
+- There is no wall beside the board and the spacers, so they are visible from outside
+- Cast acrylic is the better material. Extruded acrylic tends to crack around the cut edges when bonded with solvent
+- In Fusion these are base features made from temporary BRep, so the shape does not follow changes to the `lc_*` parameters. Once decided, they will be remade with sketches
 
-## アルミのKnobCapの見積もり（2026-12-07、A6061、表面処理なし、送料別）
+## Quotes for an aluminum KnobCap (2026-12-07, A6061, no surface finish, shipping not included)
 
-`KnobCap.step`（面取りを足す前の形）で取った。
+Quoted with `KnobCap.step` (the shape before the chamfer was added).
 
-| 数量 | JLCCNC（1個あたり） | ミスミmeviy（1個あたり、税別） |
+| Quantity | JLCCNC (each) | Misumi meviy (each, excluding tax) |
 |---|---|---|
-| 1 | 26.05ドル | 3,553円 |
-| 10 | 16.68ドル | 2,488円 |
-| 20 | 約14ドル（アルマイト付きで14.25ドル） | 1,620円 |
-| 51〜100 | 即時見積もりなし（人の見積もり） | 1,138円 |
-| 101〜200 | 即時見積もりなし | 750円 |
-| 1000 | 即時見積もりなし | 即時見積もりなし（人の見積もり） |
+| 1 | 26.05 dollars | 3,553 yen |
+| 10 | 16.68 dollars | 2,488 yen |
+| 20 | About 14 dollars (14.25 dollars with anodizing) | 1,620 yen |
+| 51 to 100 | No instant quote (manual quote) | 1,138 yen |
+| 101 to 200 | No instant quote | 750 yen |
+| 1000 | No instant quote | No instant quote (manual quote) |
 
-- JLCCNCは30個以上で人の見積もりになる。アルマイトの有無で値段はほとんど変わらない（10個で173.50ドルと166.80ドル）
-- meviyはアルマイトを選ぶと吊り下げ用の穴を開けてよいか聞かれる。見た目の部品なので断った
+- JLCCNC switches to a manual quote at 30 pieces or more. The price hardly changes with or without anodizing (173.50 dollars and 166.80 dollars for 10 pieces)
+- When anodizing is selected, meviy asks whether a hole for hanging may be made. This is a cosmetic part, so this was declined
 
-## 購入部品
+## Purchased parts
 
-ミスミで買う部品の型番は`parts-misumi.md`。
+The part numbers of the parts bought from Misumi are in `parts-misumi.md`.
 
-## 未解決、要確認
+## Open issues, to be checked
 
-- ノブはまだない。アクリルの穴φ34は、ノブがアクリルより下に入らない前提
-- モーターの線の出口は半径約9.4〜13（図から読んだ推定）で、基板の長穴はx=7〜10.5。MountBaseの窓（x 9〜13）を通して、x 9〜10.5の重なりから長穴へ下ろす（元設計と同じ配置）。実物で確認する
-- USB-Cの穴（2026-12-07に変更）: 元設計と同じく、壁を内側から局所的に薄くして、レセプタクルの外形だけの長円の穴を開けた。TYPE-C-31-M-12の外殻（8.94×3.26、長さ7.35）は前端が基板の辺から1.35mm出る（y=-34.35、EasyEDAのフットプリントの外形から）。壁の内側を幅10、深さ1.1（`usb_pocket_d`）、上が開いた形でくりぬき、残りの壁1.4mmに9.3×3.6の長円（`usb_hole_w`、`usb_hole_h`、中心z=-2.83）を通した。上が開いているので、外殻が壁に入り込んでいても基板を真上から落とせる。外殻の前端から壁の外面までは1.65mm（元設計のUSB4510は1.4mm、元のケーブルのモデルではモールドの前面がレセプタクルの前端から1.88mm前に来る）。部品の仮の箱のJ1は-33.5までしかなく、実物より短い
-- BOOTの穴はφ2.4、右の壁（+x）の真ん中(y=0, z=-2.9)。2026-12-07にSW1が下の辺(x=-8.6)から右の辺(31.27, 2.5、回転270)へ移ったのに合わせて動かし、さらにSW1が右辺の真ん中(31.27, 0)へ下がったので2.5下げた（スケッチは右の壁の内面`east_wall_inner`、x=33.5の上）。押し子の先端は基板の辺から0.27出てx=33.27、壁の内側から0.23手前なので、ピンは壁の外から約2.73入れる。部品の仮の箱のSW1も移動フィーチャー（`move_SW1_to_east_edge`、`move_SW1_to_center`）で動かした。ピンのガイドを付けるかは未定
-- 柱（φ7）と角の壁の間に0.5mmのすき間がある。基板の下では壁と柱をつないで強くしてよい
-- 六角の穴の二面幅5.65（ナット5.5＋0.15）は、プリンタの精度で調整する
-- 底を下にして刷ると、六角の穴の天井（z=-5.7）のφ3.2の穴のまわりが張り出して垂れる。天井の上の1層（`bridge_layer_h`、0.2、スライサーの積層ピッチと合わせる）をφ3.4の膜でふさいで、六角の上を端から端まで渡すブリッジにした（`bridge_membrane`、2026-12-07）。膜はナットを入れる前に、下からドリルかピンで抜く。先に試した2層の段（溝と四角）は、残る部分が小さくスライサーが壁の線で埋めてしまい、ブリッジにならなかった
-- トレイの壁の上端とアクリルの間0.3mmのすき間が見た目に許せるか
-- 部品の箱は`placements.py`の座標で、EasyEDAで並行して直している最新の配置とずれている可能性がある
-- ゴム足は手持ちのものを使う。底面のφ8.3の輪の溝は貼る位置の印だけで、足は平らな底面に貼る。径が違えば`foot_d`を合わせる
-- KnobHubのM1.6はM1.6×3の皿ねじ（DIN 965、頭の高さ約0.96）の想定で、頭は上板に沈み、ロータに1.4mm入る。ロータの上面の穴の深さは未確認（ステータ側は約1.5mm）
-- ツメの掛かり（直径で0.5のしめしろ）は試し刷りで調整する（`bump_h`、`cap_clr`）
+- There is no knob yet. The φ34 hole in the acrylic assumes that the knob does not go below the acrylic
+- The motor wire exit is at radius about 9.4 to 13 (an estimate read from the drawing), and the slot in the board is at x=7 to 10.5. The wires pass through the MountBase window (x 9 to 13) and drop into the slot through the overlap at x 9 to 10.5 (the same arrangement as the original design). To be checked on the real parts
+- USB-C hole (changed on 2026-12-07): as in the original design, the wall is thinned locally from the inside, and an obround hole just the size of the receptacle outline is made. The shell of the TYPE-C-31-M-12 (8.94×3.26, length 7.35) has its front end 1.35mm beyond the edge of the board (y=-34.35, from the footprint outline in EasyEDA). The inside of the wall is hollowed out 10 wide and 1.1 deep (`usb_pocket_d`), open at the top, and a 9.3×3.6 obround (`usb_hole_w`, `usb_hole_h`, center z=-2.83) passes through the remaining 1.4mm of wall. Because the top is open, the board can be dropped in from directly above even though the shell goes into the wall. From the front end of the shell to the outer face of the wall is 1.65mm (1.4mm for the USB4510 of the original design; in the original cable model the front face of the overmold comes 1.88mm in front of the front end of the receptacle). J1 in the placeholder boxes only extends to -33.5 and is shorter than the real part
+- The BOOT hole is φ2.4, in the middle of the right wall (+x) at (y=0, z=-2.9). It was moved on 2026-12-07 to follow SW1 moving from the bottom edge (x=-8.6) to the right edge (31.27, 2.5, rotation 270), and then lowered by 2.5 because SW1 moved down to the middle of the right edge (31.27, 0) (the sketch is on the inner face of the right wall, `east_wall_inner`, at x=33.5). The tip of the plunger is 0.27 beyond the edge of the board at x=33.27, 0.23 short of the inside of the wall, so the pin goes in about 2.73 from the outside of the wall. SW1 in the placeholder boxes was also moved with move features (`move_SW1_to_east_edge`, `move_SW1_to_center`). Whether to add a guide for the pin is undecided
+- There is a 0.5mm gap between the posts (φ7) and the corner walls. Below the board, the wall and the posts may be joined for strength
+- The 5.65 width across flats of the hexagonal holes (nut 5.5 + 0.15) is to be adjusted to the accuracy of the printer
+- When printed bottom down, the area around the φ3.2 hole in the ceiling of the hexagonal hole (z=-5.7) overhangs and sags. One layer above the ceiling (`bridge_layer_h`, 0.2, matched to the slicer's layer pitch) is closed with a φ3.4 membrane, so that it becomes a bridge spanning the hexagon from end to end (`bridge_membrane`, 2026-12-07). The membrane is removed from below with a drill or a pin before the nut is inserted. The two-layer step tried earlier (a groove and a square) did not work as a bridge, because the remaining areas were small and the slicer filled them with wall lines
+- Whether the 0.3mm gap between the top of the tray wall and the acrylic is acceptable visually
+- The part boxes use the coordinates in `placements.py` and may differ from the latest placement, which is being revised in parallel in EasyEDA
+- Rubber feet on hand are used. The φ8.3 ring grooves on the bottom face are only marks for where to stick them, and the feet are stuck on the flat bottom face. If the diameter is different, adjust `foot_d`
+- The M1.6 screws of the KnobHub are assumed to be M1.6×3 countersunk screws (DIN 965, head height about 0.96); the head sinks into the top plate and the screw goes 1.4mm into the rotor. The depth of the holes in the top face of the rotor has not been checked (about 1.5mm on the stator side)
+- The engagement of the snap tabs (an interference of 0.5 on the diameter) is to be adjusted with test prints (`bump_h`, `cap_clr`)

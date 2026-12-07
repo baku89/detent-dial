@@ -1,5 +1,5 @@
 // Energy landscapes over one period, phase 0..1, with the detent at phase 0.
-// Copyright 2026 baku89. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 
 const dist = (p: number) => {
 	const f = p - Math.floor(p)

@@ -132,3 +132,68 @@ describe('demo presets', () => {
 		})
 	}
 })
+
+// Plain continuous values: no detents or clicks, the readout follows the hand
+// at every sample and holds still once the knob is at rest.
+describe('continuous presets', () => {
+	const list = presets.filter(p => p.category === 'continuous')
+	it('are first in the gallery', () => {
+		expect(list.length).toBeGreaterThanOrEqual(4)
+		expect(presets[0].name).toBe('Continuous value')
+		expect(presets.slice(0, list.length).every(p => p.category === 'continuous')).toBe(true)
+	})
+	for (const p of list) {
+		it(`${p.name} has no detents, moves smoothly while turned and is still at rest`, async () => {
+			const sim = new SimulatorTransport({autoRun: false})
+			const dial = new DetentDial({streamHz: 400})
+			await dial.connect(sim)
+			const built = build(fromPreset(p), true, true)
+			await dial.setProfile(built.binding.profile)
+			const w = dial.wireProfile!
+			expect(w.clickAmp).toBe(0)
+			expect(w.strength === 0 || w.period === 0).toBe(true)
+			sim.step(500)
+			const values: number[] = []
+			const texts: string[] = []
+			dial.on('state', s => {
+				values.push(built.binding.toValue(s) as number)
+				texts.push(built.format(s))
+			})
+			// A slow steady turn of 0.6 rad in 1.5 s.
+			sim.grab()
+			const a0 = sim.rotorAngle
+			for (let i = 1; i <= 1500; i++) {
+				sim.drag(a0 + (0.6 * i) / 1500)
+				sim.step(1)
+			}
+			const moving = values.slice(100)
+			// Nearly every sample is a new value, always upward, in small steps
+			// (the library rounds a 0..1 value to 4 decimals, so not quite every one).
+			expect(new Set(moving).size).toBeGreaterThan(moving.length * 0.7)
+			const steps = moving.slice(1).map((v, i) => v - moving[i])
+			const total = moving[moving.length - 1] - moving[0]
+			expect(total).toBeGreaterThan(0)
+			expect(Math.min(...steps)).toBeGreaterThanOrEqual(0)
+			expect(Math.max(...steps)).toBeLessThan(total * 0.02)
+			expect(new Set(texts).size).toBeGreaterThan(20)
+			// Held still: the readout does not flicker.
+			sim.step(1000)
+			texts.length = 0
+			sim.step(1500)
+			sim.release()
+			expect(texts.length).toBeGreaterThan(400)
+			expect(new Set(texts).size).toBe(1)
+		})
+	}
+	it('Continuous angle wraps to 0..360 and the unbounded number keeps counting', async () => {
+		const state = (angle: number) => ({angle, index: 0, velocity: 0, torque: 0, flags: 0}) as any
+		const wrapped = build(fromPreset(presets.find(p => p.name === 'Continuous angle')!), true, true)
+		expect(wrapped.format(state(Math.PI / 2))).toBe('90.0°')
+		expect(wrapped.format(state(-Math.PI / 2))).toBe('270.0°')
+		expect(wrapped.format(state(5 * Math.PI))).toBe('180.0°')
+		expect(wrapped.format(state(2 * Math.PI - 1e-5))).toBe('0.0°')
+		const free = build(fromPreset(presets.find(p => p.name === 'Continuous, unbounded')!), true, true)
+		expect(free.format(state(5 * Math.PI))).toBe('2.500')
+		expect(free.format(state(-3 * Math.PI))).toBe('-1.500')
+	})
+})

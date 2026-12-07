@@ -2,7 +2,7 @@
 // did, freezes them into an incident when the device drops off (or on demand),
 // stores incidents in IndexedDB and posts them to the local log server
 // (npm run logs) so the firmware developer gets them without any hand work.
-// Copyright 2026 baku89. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 
 import {ref, shallowRef} from 'vue'
 
