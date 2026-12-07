@@ -197,7 +197,7 @@ export const feelFields = [
 	{key: 'flyCoupling', group: 'flywheel', label: 'Coupling', min: 0, max: 10, step: 0.1, precision: 1, scale: PCT, suffix: ' %·s/rad', deg: false, hint: 'How hard the wheel pulls the knob along while it coasts'},
 	{key: 'flyDecay', group: 'flywheel', label: 'Decay', min: 0, max: 3, step: 0.05, precision: 2, scale: 1, suffix: ' /s', deg: false, hint: 'How fast the wheel runs down on its own'},
 	{key: 'driveSpeed', group: 'drive', label: 'Speed', min: -120, max: 120, step: 0.01, precision: 2, scale: RPM, suffix: ' rpm', deg: false, hint: 'The motor turns the knob at this speed; negative = counterclockwise. 0 = off'},
-	{key: 'driveTorque', group: 'drive', label: 'Clutch torque', min: 0, max: 40, step: 1, precision: 0, scale: PCT, suffix: '%', deg: false, hint: 'The most the drive pulls: how hard the platter is to hold back'},
+	{key: 'driveTorque', group: 'drive', label: 'Clutch torque', min: 1, max: 40, step: 1, precision: 0, scale: PCT, suffix: '%', deg: false, hint: 'The most the drive pulls: how hard the platter is to hold back. It holds its speed even at 1 or 2%'},
 	{key: 'buzzAmp', group: 'buzz', label: 'Amplitude', min: 0, max: 50, step: 0.5, precision: 1, scale: PCT, suffix: '%', deg: false, hint: 'Vibration strength'},
 	{key: 'buzzHz', group: 'buzz', label: 'Frequency', min: 0, max: 400, step: 1, precision: 0, scale: 1, suffix: ' Hz', deg: false, hint: 'Vibration frequency, 5 to 400 Hz'},
 	{key: 'buzzMoving', group: 'buzz', label: 'Only while turning', min: 0, max: 1, step: 1, precision: 0, scale: 1, suffix: '', deg: false, toggle: true, hint: 'A texture: the buzz grows with speed and stops at rest'},
@@ -532,10 +532,10 @@ export const presets: Preset[] = [
 
 	// ---- Motor driven. The clutch gain is the coupling (0.1, the most viscous
 	// gain known to be stable on the knob).
-	{name: 'Turntable 33', icon: 'mdi:record-player', note: 'turns at 33 1/3 rpm: hold it, scratch it, let go and it spins up. Press down to stop', category: 'drive', type: 'endless', opts: freeEndless, feel: {driveSpeed: RPM33, driveTorque: 0.2, flyCoupling: 0.1, viscous: 0.005}, view: 'record'},
-	{name: 'Turntable 45', icon: 'mdi:album', note: 'the same at 45 rpm, with a firmer pull', category: 'drive', type: 'endless', opts: freeEndless, feel: {driveSpeed: (45 * 2 * Math.PI) / 60, driveTorque: 0.25, flyCoupling: 0.1, viscous: 0.005}, view: 'record'},
+	{name: 'Turntable 33', icon: 'mdi:record-player', note: 'turns at 33 1/3 rpm: hold it, scratch it, let go and it spins up. Press down to stop', category: 'drive', type: 'endless', opts: freeEndless, feel: {driveSpeed: RPM33, driveTorque: 0.05, flyCoupling: 0.1, viscous: 0.005}, view: 'record'},
+	{name: 'Turntable 45', icon: 'mdi:album', note: 'the same at 45 rpm', category: 'drive', type: 'endless', opts: freeEndless, feel: {driveSpeed: (45 * 2 * Math.PI) / 60, driveTorque: 0.06, flyCoupling: 0.1, viscous: 0.005}, view: 'record'},
 	{name: 'Finger', icon: 'mdi:gesture-tap', note: 'finger pressure. a platter with a strong motor: rest a finger on it and the value rises with how hard you brake. With the sound on, it also dulls the music', category: 'drive', type: 'endless', opts: freeEndless, feel: {driveSpeed: RPM33, driveTorque: 0.3, flyCoupling: 0.1, viscous: 0.005}, view: 'record', finger: 'muffle'},
-	{name: 'Tape reel', icon: 'mdi:cassette', note: 'a slow reel with a weak motor: easy to hold back or wind on', category: 'drive', type: 'endless', opts: freeEndless, feel: {driveSpeed: 2.5, driveTorque: 0.12, flyCoupling: 0.1, viscous: 0.01}, view: 'record'},
+	{name: 'Tape reel', icon: 'mdi:cassette', note: 'a slow reel with a weak motor: easy to hold back or wind on', category: 'drive', type: 'endless', opts: freeEndless, feel: {driveSpeed: 2.5, driveTorque: 0.03, flyCoupling: 0.1, viscous: 0.01}, view: 'record'},
 	{name: 'Conveyor', icon: 'mdi:transfer-left', note: 'steadily pulls counterclockwise, hard to resist', category: 'drive', type: 'endless', opts: freeEndless, feel: {driveSpeed: -3, driveTorque: 0.35, flyCoupling: 0.1, viscous: 0.01}},
 
 	// ---- Textures

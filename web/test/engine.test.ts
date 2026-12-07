@@ -399,29 +399,37 @@ describe('engine', () => {
 			return t
 		}
 		const e = engine({driveSpeed: 3.5, driveTorque: 0.2})
+		// The rotor's own drag (0.032 + 0.0038 per rad/s) is cancelled by 85% in the
+		// direction the knob moves, towards the target at a standstill.
+		const drag = (v: number) => 0.032 + 0.0038 * v
+		const cancel = (v: number) => 0.85 * drag(Math.abs(v)) * Math.max(-1, Math.min(1, (v + 0.5) / 0.5))
 		// Held still: gain 0.05 per rad/s of slip at first...
-		expect(run(e, 0, 1)).toBeCloseTo(0.05 * 3.5, 2)
+		expect(run(e, 0, 1)).toBeCloseTo(0.05 * 3.5 + cancel(0), 2)
 		// ...then the integral winds up to the clutch limit and no further.
-		// (the limit is the clutch torque plus 1.3 times the rotor's own drag at that speed)
-		const allow = 1.3 * (0.032 + 0.0038 * 3.5) // 0.059
-		expect(run(e, 0, 1000)).toBeCloseTo(0.2 + allow, 5)
-		// At the set speed a fresh drive asks for (almost) nothing.
-		expect(Math.abs(run(engine({driveSpeed: 3.5, driveTorque: 0.2}), 3.5))).toBeLessThan(0.02)
-		// Against friction the integral makes up the difference: a knob that needs
-		// 0.06 to keep turning is still driven with it when 0.2 rad/s slow.
+		// (the limit is the clutch torque plus a trim of 0.4 times the rotor drag at the set speed)
+		const limit = 0.2 + 0.4 * drag(3.5)
+		expect(run(e, 0, 1000)).toBeCloseTo(limit + cancel(0), 5)
+		// At the set speed a fresh drive only cancels the drag.
+		// (the feel velocity is filtered, so the loop adds a little while it catches up)
+		expect(Math.abs(run(engine({driveSpeed: 3.5, driveTorque: 0.2}), 3.5) - cancel(3.5))).toBeLessThan(0.02)
+		// What the drag model misses the integral makes up, inside the limit.
 		const worn = engine({driveSpeed: 3.5, driveTorque: 0.2})
-		expect(run(worn, 3.3, 8000)).toBeCloseTo(0.2 + allow, 2)
-		// Scratched backwards hard: never more than the clutch limit.
-		expect(run(e, -20)).toBeCloseTo(0.2 + allow, 3)
+		expect(run(worn, 3.3, 8000)).toBeCloseTo(limit + cancel(3.3), 2)
+		// Scratched backwards hard: the clutch limit, and the drag is cancelled the
+		// way the hand moves it, so the hand does not also fight the rotor.
+		expect(run(e, -20)).toBeCloseTo(limit + cancel(-20), 3)
+		expect(cancel(-20)).toBeLessThan(0)
+		// Half way through standstill the cancelling turns over smoothly.
+		expect(run(engine({driveSpeed: 3.5, driveTorque: 0.2}), -0.5, 1)).toBeCloseTo(0.05 * 4, 2)
 		// The coupling sets the gain, and the limit is capped at 0.4.
-		expect(run(engine({driveSpeed: 3.5, driveTorque: 0.9, flyCoupling: 0.5}), -20)).toBeCloseTo(0.4 + allow, 3)
-		expect(run(engine({driveSpeed: -3.5, driveTorque: 0.2, flyCoupling: 0.1}), 0, 1000)).toBeCloseTo(-(0.2 + allow), 3)
-		// Press: nothing below 0.4, then the limit shrinks to zero at full press and damping is added.
+		expect(run(engine({driveSpeed: 3.5, driveTorque: 0.9, flyCoupling: 0.5}), -20)).toBeCloseTo(0.4 + 0.4 * drag(3.5) + cancel(-20), 3)
+		expect(run(engine({driveSpeed: -3.5, driveTorque: 0.2, flyCoupling: 0.1}), 0, 1000)).toBeCloseTo(-(limit + cancel(0)), 3)
+		// Press: nothing below 0.4, then the limit and the cancelling shrink to zero at full press and damping is added.
 		const f = engine({driveSpeed: 3.5, driveTorque: 0.2})
 		f.setPress(0.3)
-		expect(run(f, 0, 1)).toBeCloseTo(0.175, 2)
+		expect(run(f, 0, 1)).toBeCloseTo(0.175 + cancel(0), 2)
 		e.setPress(0.7)
-		expect(run(e, -20)).toBeCloseTo((0.2 + allow) * 0.5 + 0.08 * 0.5 * 20, 3)
+		expect(run(e, -20)).toBeCloseTo((limit + cancel(-20)) * 0.5 + 0.08 * 0.5 * 20, 3)
 		e.setPress(1)
 		expect(run(e, 0)).toBeCloseTo(0, 3)
 		expect(run(e, 5)).toBeCloseTo(-0.08 * 5, 3)
@@ -462,7 +470,8 @@ describe('engine', () => {
 		d.setProfile(toWire(makeProfile({driveSpeed: 40, driveTorque: 0.4, flyCoupling: 1, initialAngle: 0})), 0)
 		let t = 0
 		for (let i = 0; i < 100; i++) t = d.update(0, 20, DT)
-		expect(t).toBeCloseTo((0.4 + (1.3 * (0.032 + 0.0038 * 40)) / 0.5) * 0.5, 3)
+		// (clutch 0.4 + trim 0.4 * drag at 40 rad/s + 0.85 * drag at 20 rad/s, drags in output units)
+		expect(t).toBeCloseTo(0.4 * 0.5 + 0.4 * (0.032 + 0.0038 * 40) + 0.85 * (0.032 + 0.0038 * 20), 3)
 	})
 
 	it('speed fade: detents and clicks fade out as the knob spins faster', () => {

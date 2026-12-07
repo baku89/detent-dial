@@ -20,8 +20,9 @@ describe('driven presets', () => {
 			await dial.connect(sim)
 			await dial.setProfile(build(fromPreset(p), true, true).binding.profile)
 			const target = p.feel!.driveSpeed!
-			// Clutch torque after the torque limit 0.5, plus 1.3 times the rotor drag at that speed.
-			const limit = Math.min(p.feel!.driveTorque!, 0.4) * 0.5 + 1.3 * (0.032 + 0.0038 * Math.abs(target))
+			// Held still: clutch torque after the torque limit 0.5, plus the trim (0.4 times the
+			// rotor drag at the set speed) and the cancelled drag at a standstill (0.85 * 0.032).
+			const limit = Math.min(p.feel!.driveTorque!, 0.4) * 0.5 + 0.4 * (0.032 + 0.0038 * Math.abs(target)) + 0.85 * 0.032
 			let guard = false
 			const seen: number[] = []
 			const torque: number[] = []
@@ -35,8 +36,8 @@ describe('driven presets', () => {
 			seen.length = 0
 			sim.step(2000)
 			const speed = mean(seen)
-			expect(speed / target).toBeGreaterThan(0.85)
-			expect(speed / target).toBeLessThan(1.15)
+			expect(speed / target).toBeGreaterThan(0.95)
+			expect(speed / target).toBeLessThan(1.05)
 			// Steady: every 100 ms average stays within 15% of the mean.
 			for (let i = 0; i + 40 <= seen.length; i += 40)
 				expect(Math.abs(mean(seen.slice(i, i + 40)) / speed - 1)).toBeLessThan(0.15)
@@ -67,20 +68,90 @@ describe('driven presets', () => {
 	}
 })
 
+// The platter holds its speed by feedback even with a very light clutch, and is
+// light to stop and to scratch backwards: the rotor's own drag is cancelled the
+// way the knob moves, so the hand feels the clutch torque and little else.
 describe('drive', () => {
+	const RPM33 = (100 / 3) * ((2 * Math.PI) / 60)
+	const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length
+	const DRAG = 0.032 // rotor globals, in output units
+	const DRAG_SPEED = 0.0038
+	/** `real`: the rotor's actual drag relative to what the rotor globals say. */
+	async function platter(driveTorque: number, real = 1, viscous = 0.005) {
+		const sim = new SimulatorTransport({autoRun: false, rotor: {friction: DRAG * 0.035 * real, viscous: DRAG_SPEED * 0.035 * real}})
+		sim.engine.setGlobal(Global.ROTOR_DRAG, DRAG)
+		sim.engine.setGlobal(Global.ROTOR_DRAG_SPEED, DRAG_SPEED)
+		const dial = new DetentDial({streamHz: 400})
+		await dial.connect(sim)
+		await dial.setProfile(makeProfile({driveSpeed: RPM33, driveTorque, flyCoupling: 0.1, viscous}))
+		const speed: number[] = []
+		const torque: number[] = []
+		const hand: number[] = []
+		dial.on('state', s => {
+			speed.push(s.velocity)
+			torque.push(s.torque)
+			hand.push(s.hand)
+		})
+		const clear = () => (speed.length = torque.length = hand.length = 0)
+		return {sim, dial, speed, torque, hand, clear}
+	}
 	for (const driveTorque of [0.02, 0.3]) {
-		it(`reaches the set speed with a clutch torque of ${driveTorque}`, async () => {
-			const sim = new SimulatorTransport({autoRun: false})
-			const dial = new DetentDial({streamHz: 400})
-			await dial.connect(sim)
-			await dial.setProfile(makeProfile({driveSpeed: 3.49, driveTorque}))
-			const seen: number[] = []
+		for (const real of [1, 1.2, 0.8]) {
+			it(`holds 33 rpm within 5% with a clutch torque of ${driveTorque}, real drag ${real} times the rotor globals`, async () => {
+				const {sim, speed, clear} = await platter(driveTorque, real)
+				sim.step(3000)
+				clear()
+				sim.step(2000)
+				expect(Math.abs(mean(speed) / RPM33 - 1)).toBeLessThan(0.05)
+				for (let i = 0; i + 40 <= speed.length; i += 40) expect(Math.abs(mean(speed.slice(i, i + 40)) / RPM33 - 1)).toBeLessThan(0.1)
+			})
+		}
+	}
+	it('with a clutch torque of 0.02 a light finger stops it, and it spins up again when let go', async () => {
+		const {sim, speed, clear} = await platter(0.02)
+		sim.step(3000)
+		sim.setFinger(0.03)
+		sim.step(1500)
+		clear()
+		sim.step(500)
+		expect(Math.abs(mean(speed))).toBeLessThan(0.1)
+		sim.setFinger(0)
+		sim.step(3000)
+		clear()
+		sim.step(500)
+		expect(Math.abs(mean(speed) / RPM33 - 1)).toBeLessThan(0.05)
+		// Held still by a hand and released: the same.
+		sim.grab()
+		sim.step(1500)
+		sim.release()
+		sim.step(3000)
+		clear()
+		sim.step(500)
+		expect(Math.abs(mean(speed) / RPM33 - 1)).toBeLessThan(0.05)
+	})
+	for (const driveTorque of [0.02, 0.05]) {
+		it(`scratching it backwards at 5 rad/s is light (clutch torque ${driveTorque})`, async () => {
+			// (no viscosity in the feel: the presets' 0.005 adds 0.0125 at this speed)
+			const {sim, torque, hand, clear} = await platter(driveTorque, 1, 0)
 			sim.step(2000)
-			dial.on('state', s => seen.push(s.velocity))
-			sim.step(2000)
-			const speed = seen.reduce((a, b) => a + b, 0) / seen.length
-			expect(speed / 3.49).toBeGreaterThan(0.85)
-			expect(speed / 3.49).toBeLessThan(1.15)
+			sim.grab()
+			const a0 = sim.rotorAngle
+			for (let i = 1; i <= 1500; i++) {
+				sim.drag(a0 - 0.005 * i)
+				sim.step(1)
+				if (i === 700) clear()
+			}
+			const drag = DRAG + DRAG_SPEED * 5
+			const clutch = driveTorque * 0.5 // after the torque limit
+			// What the hand has to push with: the motor's torque plus the rotor's real drag.
+			const needed = mean(torque) + drag
+			expect(needed).toBeGreaterThan(clutch)
+			// By the formula: clutch + trim 0.4 * drag(33 rpm) + the 15% of drag(5 rad/s) that
+			// is not cancelled = clutch + 0.507 * drag(5 rad/s).
+			expect(needed).toBeLessThan(clutch + 0.55 * drag)
+			// The hand estimate says the same.
+			expect(-mean(hand)).toBeLessThan(clutch + 0.55 * drag)
+			expect(-mean(hand)).toBeGreaterThan(clutch * 0.5)
 		})
 	}
 })
@@ -317,7 +388,8 @@ describe('the hand estimate', () => {
 		})
 	}
 	it('a finger braking the platter reads as that torque, and more for more', async () => {
-		const {sim, hand, brake} = await turntable()
+		// (the Finger feel: its clutch is firm enough not to stall under a firm finger)
+		const {sim, hand, brake} = await turntable('Finger')
 		const read = (finger: number) => {
 			sim.setFinger(finger)
 			sim.step(1500)
@@ -336,7 +408,7 @@ describe('the hand estimate', () => {
 		expect(Math.abs(off.hand)).toBeLessThan(0.003)
 	})
 	it('holding the platter still by hand reads the whole clutch torque', async () => {
-		const {sim, dial, hand, brake} = await turntable()
+		const {sim, dial, hand, brake} = await turntable('Finger')
 		sim.grab()
 		sim.step(1500)
 		hand.length = brake.length = 0

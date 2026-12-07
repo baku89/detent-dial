@@ -67,7 +67,13 @@ export class WebSerialTransport implements Transport {
 		return typeof navigator !== 'undefined' && 'serial' in navigator
 	}
 
+	/** USB ids of the open port (to prefer the same device next time), or null. */
+	get portInfo(): SerialPortInfo | null {
+		return this.port?.getInfo() ?? null
+	}
+
 	async open(): Promise<void> {
+		if (this.port) return // already open (opened ahead of DetentDial.connect)
 		if (!WebSerialTransport.supported) throw new Error('Web Serial is not available in this browser')
 		const port =
 			this.options.port ??

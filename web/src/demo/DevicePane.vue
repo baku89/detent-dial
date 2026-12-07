@@ -17,11 +17,14 @@ import {computed, onBeforeUnmount, ref} from 'vue'
 
 import {Calibrate, Global, SF} from '../lib'
 import {
+	autoConnect,
+	autoState,
 	calibrate,
 	globals,
 	hardwareName,
 	info,
 	ledColor,
+	setAutoConnect,
 	setGlobal,
 	setLedColor,
 	setStream,
@@ -51,6 +54,17 @@ const rotorFields = [
 ]
 const hasRotor = computed(() => (info.value?.globals.length ?? 0) > Global.ROTOR_DRAG_SPEED)
 const rates = [30, 60, 100, 200, 400]
+const autoText = computed(
+	() =>
+		({
+			off: 'off',
+			paused: 'off until you connect again',
+			waiting: 'waiting for knob',
+			connecting: 'connecting',
+			connected: 'connected',
+			released: 'port released for flashing',
+		})[autoState.value]
+)
 
 const firmware = computed(() => {
 	const i = info.value
@@ -103,6 +117,12 @@ onBeforeUnmount(() => {
 					<span id="motor-status">{{ calibrated ? 'Motor calibrated' : 'Motor not calibrated' }}</span>
 					<IconIndicator icon="mdi:scale-balance" inline :active="strainOk" />
 					<span>{{ strainOk ? 'Strain gauge ok' : 'No strain gauge' }}</span>
+				</div>
+			</Parameter>
+			<Parameter label="Auto-connect" icon="mdi:usb" hint="Connect by itself to a knob that was chosen before, and again after it drops. Disconnect stops it until you connect again.">
+				<div class="lamps">
+					<InputSwitch id="auto-connect" :model-value="autoConnect" @update:model-value="setAutoConnect($event)" />
+					<span id="auto-state">{{ autoText }}</span>
 				</div>
 			</Parameter>
 			<Parameter label="Control loop" icon="mdi:sync">

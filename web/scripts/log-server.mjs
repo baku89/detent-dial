@@ -8,6 +8,12 @@
 // POST /incident  JSON body -> logs/incident-YYYYMMDD-HHMMSS-<kind>.json
 //                 (the same incident id overwrites its file) + a line in logs/index.jsonl
 // GET  /health    -> {"ok": true}
+//
+// The page connects to the knob by itself, so it would hold the serial port
+// forever. To flash the firmware, ask it to let go:
+// POST /port/release?seconds=N  (default 60) -> the page closes the port at once
+// POST /port/resume             -> the page connects again
+// GET  /port                    -> {"release": boolean, "until": ISO time or null}
 
 import {appendFileSync, mkdirSync, writeFileSync} from 'node:fs'
 import {createServer} from 'node:http'
@@ -34,8 +40,29 @@ const stamp = d =>
 	`${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`
 const safe = s => String(s ?? '').replace(/[^A-Za-z0-9_-]/g, '')
 
+// Until when the page must keep its hands off the serial port (ms since epoch, 0 = not).
+let releasedUntil = 0
+const portState = () => {
+	const release = Date.now() < releasedUntil
+	return {release, until: release ? new Date(releasedUntil).toISOString() : null}
+}
+
 createServer((req, res) => {
 	if (req.method === 'OPTIONS') return reply(res, 204, {})
+	const url = new URL(req.url ?? '/', 'http://localhost')
+	if (url.pathname === '/port' && req.method === 'GET') return reply(res, 200, portState())
+	if (url.pathname === '/port/release' && req.method === 'POST') {
+		const seconds = Number(url.searchParams.get('seconds') ?? 60)
+		if (!(seconds > 0)) return reply(res, 400, {error: 'seconds must be a positive number'})
+		releasedUntil = Date.now() + Math.min(seconds, 24 * 3600) * 1000
+		console.log(`${new Date().toISOString()}  port released for ${seconds} s`)
+		return reply(res, 200, portState())
+	}
+	if (url.pathname === '/port/resume' && req.method === 'POST') {
+		releasedUntil = 0
+		console.log(`${new Date().toISOString()}  port resumed`)
+		return reply(res, 200, portState())
+	}
 	if (req.method === 'GET' && req.url === '/health') return reply(res, 200, {ok: true, dir: DIR})
 	if (req.method !== 'POST' || req.url !== '/incident') return reply(res, 404, {error: 'not found'})
 	const chunks = []

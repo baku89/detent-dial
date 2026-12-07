@@ -4,6 +4,7 @@
 import {computed, reactive, ref, shallowRef, watch} from 'vue'
 
 import {
+	AutoConnect,
 	Calibrate,
 	DetentDial,
 	Engine,
@@ -15,7 +16,9 @@ import {
 	SimulatorTransport,
 	WebSerialTransport,
 	toWire,
+	type AutoConnectState,
 	type Info,
+	type PortId,
 	type RGB,
 	type ShapeName,
 	type WireProfile,
@@ -36,7 +39,7 @@ import {
 	type Preset,
 } from './composer'
 import {Trace} from './draw'
-import {amend, freeze, initRecorder, recordEvent, recordState, resetSamples, type Context} from './recorder'
+import {amend, freeze, initRecorder, LOG_SERVER, recordEvent, recordState, resetSamples, serverUp, type Context} from './recorder'
 
 export const dial = new DetentDial({streamHz: 200})
 export const sim = shallowRef<SimulatorTransport | null>(null)
@@ -377,14 +380,126 @@ export async function useSimulator() {
 
 export const serialSupported = WebSerialTransport.supported
 
-/** Connect the real knob (must be called from a click: it opens the port chooser). */
+const PORT_KEY = 'detent-dial.port'
+const AUTO_KEY = 'detent-dial.autoconnect'
+/** USB ids of the knob used last time: auto-connect prefers that port. */
+function lastPort(): PortId | null {
+	try {
+		return JSON.parse(localStorage.getItem(PORT_KEY) ?? 'null')
+	} catch {
+		return null
+	}
+}
+
+/**
+ * Open a real knob on `t`. Quiet (auto-connect): the port is opened before the
+ * simulator is given up, so a port that is busy or gone changes nothing on screen.
+ */
+async function connectReal(t: WebSerialTransport, quiet: boolean): Promise<boolean> {
+	if (connecting.value) return false
+	connecting.value = true
+	try {
+		if (quiet) await t.open()
+		switching = true
+		// connect() closes the simulator, opens the port (chooser if needed), then waits
+		// for the ESP32 to boot (opening the port resets it; the motor needs about 2.5 s).
+		sim.value = null
+		if (!quiet) notify('Opening the port. The knob may restart and need a few seconds.')
+		await dial.connect(t)
+		const id = t.portInfo
+		if (id?.usbVendorId !== undefined)
+			localStorage.setItem(PORT_KEY, JSON.stringify({usbVendorId: id.usbVendorId, usbProductId: id.usbProductId}))
+		notify(`Connected: ${t.name}`, 'success')
+		await afterConnect()
+		return true
+	} catch (e) {
+		if (!quiet) notify(`Connection failed: ${(e as Error).message}`, 'error')
+		await t.close().catch(() => {})
+		if (switching) {
+			if (dial.connected) await dial.disconnect().catch(() => {})
+			await useSimulator()
+		}
+		return false
+	} finally {
+		switching = false
+		connecting.value = false
+	}
+}
+
+// ?baud=115200 overrides the serial speed (default 230400).
+const baudRate = () => {
+	const baud = Number(new URLSearchParams(location.search).get('baud'))
+	return baud > 0 ? baud : undefined
+}
+
+/** Auto-connect toggle (Device tab), kept across reloads. Default on. */
+export const autoConnect = ref(localStorage.getItem(AUTO_KEY) !== '0')
+export const autoState = ref<AutoConnectState>('off')
+/** Until when the log server asked to keep the port free (ms), 0 = not. */
+export const releasedUntil = ref(0)
+
+const auto = serialSupported
+	? new AutoConnect<SerialPort>({
+			serial: navigator.serial,
+			enabled: autoConnect.value,
+			preferred: lastPort,
+			open: async port => {
+				if (!(await connectReal(new WebSerialTransport({baudRate: baudRate(), port}), true))) throw new Error('failed')
+			},
+			close: async () => {
+				if (isReal.value) await dial.disconnect()
+			},
+			onState: s => (autoState.value = s),
+		})
+	: null
+
+export function setAutoConnect(on: boolean) {
+	autoConnect.value = on
+	localStorage.setItem(AUTO_KEY, on ? '1' : '0')
+	auto?.setEnabled(on)
+}
+
+/** Call once the simulator is up: connects to a knob that was granted before. */
+export function startAutoConnect() {
+	auto?.start()
+	window.setInterval(() => void pollPort(), 1000)
+}
+
+// The firmware developer flashes over the same serial port. The log server says
+// when to let go (POST /port/release) and when to come back (POST /port/resume).
+let polling = false
+async function pollPort() {
+	if (polling) return
+	// Not reachable: no polling beyond the recorder's own check every 10 s.
+	if (serverUp.value) {
+		polling = true
+		try {
+			const r = await (await fetch(`${LOG_SERVER}/port`)).json()
+			releasedUntil.value = r.release ? Date.parse(r.until) || Date.now() + 2000 : 0
+		} catch {
+			serverUp.value = false // an asked-for release still runs until its time
+		} finally {
+			polling = false
+		}
+	}
+	const release = Date.now() < releasedUntil.value
+	if (release !== (autoState.value === 'released')) {
+		if (release) notify('Port released for flashing.', 'warning')
+		await auto?.setReleased(release)
+	}
+}
+
+/** Disconnect by hand: frees the serial port and stops auto-connect until the next Connect. */
 export async function disconnectKnob() {
-	if (isReal.value) await dial.disconnect() // releases the serial port; the simulator takes over
+	if (!isReal.value) return
+	auto?.pause()
+	await dial.disconnect() // releases the serial port; the simulator takes over
 }
 
 /**
  * Connect the real knob, or disconnect it when it is connected. A port granted
  * earlier is reused without the chooser; `choose` forces the chooser.
+ * (Must be called from a click or a key: it may open the port chooser.)
  */
 export async function connectKnob(choose = false) {
 	if (isReal.value) return disconnectKnob()
@@ -393,27 +508,13 @@ export async function connectKnob(choose = false) {
 		notify('Web Serial is not available in this browser. Use Chrome or Edge on a desktop.', 'error')
 		return
 	}
-	// ?baud=115200 overrides the serial speed (default 230400).
-	const baud = Number(new URLSearchParams(location.search).get('baud'))
-	const t = new WebSerialTransport({baudRate: baud > 0 ? baud : undefined, reuseGranted: !choose})
-	switching = true
-	connecting.value = true
-	try {
-		// connect() closes the simulator, opens the port chooser, then waits for the
-		// ESP32 to boot (opening the port resets it; the motor needs about 2.5 s).
-		sim.value = null
-		notify('Opening the port. The knob may restart and need a few seconds.')
-		await dial.connect(t)
-		notify(`Connected: ${t.name}`, 'success')
-		await afterConnect()
-	} catch (e) {
-		notify(`Connection failed: ${(e as Error).message}`, 'error')
-		if (dial.connected) await dial.disconnect().catch(() => {})
-		await useSimulator()
-	} finally {
-		switching = false
-		connecting.value = false
+	if (Date.now() < releasedUntil.value) {
+		notify('The port is released for flashing. Resume it first: curl -X POST localhost:4180/port/resume', 'warning')
+		return
 	}
+	const id = lastPort()
+	const t = new WebSerialTransport({baudRate: baudRate(), reuseGranted: !choose, filters: !choose && id ? [id] : undefined})
+	if (await connectReal(t, false)) auto?.adopt()
 }
 
 dial.on('disconnect', d => {
@@ -428,8 +529,10 @@ dial.on('disconnect', d => {
 	connected.value = false
 	if (switching) return // closing one transport on the way to another
 	if (lost) {
+		const real = !sim.value
 		void sim.value?.close().catch(() => {})
 		notify(`The device dropped off${d.error ? ` (${d.error})` : ''}. An incident was saved (Incidents tab). Back on the simulator.`, 'error')
+		if (real) auto?.lost()
 	} else notify('Disconnected: the serial port is free. Back on the simulator.', 'warning')
 	void useSimulator()
 })

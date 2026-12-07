@@ -92,6 +92,26 @@ interface Transport {
   answers. `DetentDial.connect()` therefore asks for the device info every
   300 ms for up to 5 s (`bootPollMs`, `bootTimeoutMs`) and rejects if nothing
   answers; send profiles after it resolves. The state stream is at most 400 Hz.
+- `AutoConnect`: connects by itself to a port the user granted before
+  (`navigator.serial.getPorts()`, preferring the USB ids used last time), when
+  the knob is plugged in, and again after the link drops (retries after 1 s,
+  2 s, then every 5 s). It never shows the port chooser, so the first connection
+  still needs a click. You give it `open(port)` and `close()`, and tell it
+  `adopt()` (connected by hand), `pause()` (disconnected by hand: it stays away
+  until the next `adopt()`), `lost()` and `setReleased(true/false)`. The demo
+  uses it: toggle and state in the Device tab.
+- Flashing while the demo is open: the page would hold the serial port. With
+  the log server running (`npm run logs`), ask the page to let go and to come back:
+
+  ```sh
+  curl -X POST 'http://localhost:4180/port/release?seconds=60'   # default 60 s
+  curl -X POST http://localhost:4180/port/resume
+  curl http://localhost:4180/port                                # {"release":false,"until":null}
+  ```
+
+  The page polls `/port` once a second while the log server is reachable, and
+  closes the port within about a second. Without the log server: press D
+  (Disconnect), which also stops auto-connect until the next Connect.
 - `scripts/node-serial.ts`: `NodeSerialTransport` over the `serialport`
   package, used by `scripts/hw-check.ts`
   (`npx tsx scripts/hw-check.ts /dev/cu.usbserial-410 230400`, or `--sim`):
@@ -140,8 +160,10 @@ Protocol versions 3 and 4 (104-byte profile header) add to the profile:
   only sounds while turning
 - `dial.pulse(amp, ms, oneSided)`: an optional one-sided pulse
 - a drive for a turntable feel (`driveSpeed`, `driveTorque`; protocol 5): the
-  motor turns the knob through a slipping clutch. Pressing the knob brakes the
-  drive and the free-wheel
+  motor turns the knob through a slipping clutch. The rotor's own drag is
+  cancelled from the rotor globals, so the platter holds its speed even with a
+  clutch torque of 0.02, and a hand that stops or scratches it feels the clutch
+  torque and little else. Pressing the knob brakes the drive and the free-wheel
 - a power guard (global `BRAKE_DERATE`): torque that opposes the motion is cut
   as the speed rises, because braking a spinning motor spikes the supply current
 - rest hold (`SF.RESTING`): a knob nobody is turning reports a perfectly still

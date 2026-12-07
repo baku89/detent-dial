@@ -29,6 +29,7 @@ import Stage from './Stage.vue'
 import {
 	ackLamp,
 	calibrate,
+	autoState,
 	connected,
 	connecting,
 	connectKnob,
@@ -44,6 +45,7 @@ import {
 	serialSupported,
 	testClick,
 	transportName,
+	startAutoConnect,
 	useSimulator,
 } from './store'
 
@@ -52,7 +54,17 @@ const Tq = useTweeq()
 
 const wide = useMediaQuery('(min-width: 900px)')
 const status = computed(() =>
-	connecting.value ? 'Connecting…' : !connected.value ? 'Disconnected' : isReal.value ? transportName.value : 'Simulator'
+	connecting.value
+		? 'Connecting…'
+		: !connected.value
+			? 'Disconnected'
+			: isReal.value
+				? transportName.value
+				: autoState.value === 'released'
+					? 'Simulator (port released for flashing)'
+					: autoState.value === 'waiting'
+						? 'Simulator (waiting for knob)'
+						: 'Simulator'
 )
 const noticeIcon = computed(
 	() =>
@@ -129,7 +141,7 @@ Tq.actions.register([
 	},
 ])
 
-onMounted(() => void useSimulator())
+onMounted(() => void useSimulator().then(startAutoConnect))
 </script>
 
 <template>
@@ -165,7 +177,7 @@ onMounted(() => void useSimulator())
 						id="disconnect"
 						icon="mdi:link-off"
 						label="Disconnect"
-						tooltip="Frees the serial port, e.g. to flash the firmware (key D). Connect again with C."
+						tooltip="Frees the serial port and stops auto-connect until you connect again (key D, then C)"
 						@click="disconnectKnob"
 					/>
 					<InputGroup v-else>

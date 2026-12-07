@@ -32,7 +32,9 @@ static const float FLY_WALL_COOLDOWN = 0.4f;  // s after an end before the wheel
 static const float FLY_AHEAD = 0.5f;          // rad/s ahead of the wheel at which the friction cancelling is fully off
 static const float FLY_RELATCH = 1.2f;        // rad/s faster than the wheel before a spinning wheel takes the knob's speed
 static const float FLY_DRAG_SHARE = 0.9f;     // share of the rotor drag the free-wheel cancels outright (the rest is learned)
-static const float DRIVE_DRAG_MARGIN = 1.3f;  // the drive may use this much of the rotor drag on top of the clutch torque
+static const float DRIVE_DRAG_SHARE = 0.85f;  // share of the rotor drag cancelled outright while driven
+static const float DRIVE_TRIM = 0.4f;         // share of the rotor drag the speed loop may add on top of the clutch torque
+static const float DRIVE_V0 = 0.5f;           // rad/s around standstill over which the cancelling turns over
 static const float REST_DRAG_MARGIN = 1.0f;   // a resting knob counts as let go where the landscape pushes less than the drag
 // Rotor model for the hand estimate, in output torque units (after torque_limit). Measured
 // on the view_base motor: holding 3.5 rad/s takes 0.045, 18 rad/s about 0.1.
@@ -405,12 +407,18 @@ float Engine::update(float raw_angle, float velocity, float dt) {
     // Drive (turntable).
     if (h.drive_speed != 0 && h.drive_torque > 0 && wall == 0) {
         float k = h.fly_coupling > 0 ? h.fly_coupling : 0.05f;
-        // The clutch torque is what the hand feels on top of the motor's own friction, so
-        // a weak clutch still reaches the speed: it only spins up slower and yields easier.
-        float limit = (fminf(h.drive_torque, DRIVE_MAX_TORQUE) + DRIVE_DRAG_MARGIN * rotorDrag(fabsf(h.drive_speed))) * (1 - brake);
-        float err = clampf(h.drive_speed, -FLY_MAX_SPEED, FLY_MAX_SPEED) - feel_velocity_;
-        // The integral makes up for friction so the platter reaches its speed; held by a
-        // hand it winds up to the clutch limit and no further.
+        float target = clampf(h.drive_speed, -FLY_MAX_SPEED, FLY_MAX_SPEED);
+        float dir = target > 0 ? 1.0f : -1.0f;
+        // The rotor's own drag is cancelled in whichever way the knob is moving, also when
+        // a hand scratches it backwards, so the hand feels the clutch torque and little
+        // else. At a standstill the cancelling points towards the target, or a weak
+        // clutch could not break the platter loose again.
+        float s = clampf((feel_velocity_ * dir + DRIVE_V0) / DRIVE_V0, -1, 1) * dir;
+        torque += DRIVE_DRAG_SHARE * rotorDrag(fabsf(feel_velocity_)) * s * (1 - brake);
+        // The speed loop works inside the clutch torque plus a small trim for what the
+        // drag model misses: that is all a hand has to overcome to hold or reverse it.
+        float limit = (fminf(h.drive_torque, DRIVE_MAX_TORQUE) + DRIVE_TRIM * rotorDrag(fabsf(target))) * (1 - brake);
+        float err = target - feel_velocity_;
         drive_i_ = clampf(drive_i_ + DRIVE_KI * k * err * dt, -limit, limit);
         torque += clampf(k * err + drive_i_, -limit, limit);
     } else {

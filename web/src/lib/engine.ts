@@ -33,7 +33,9 @@ const FLY_FADE_IN = 1.5 // rad/s above the stop speed over which the friction ca
 const FLY_AHEAD = 0.5 // rad/s ahead of the wheel at which the friction cancelling is fully off
 const FLY_RELATCH = 1.2 // rad/s faster than the wheel before a spinning wheel takes the knob's speed
 const FLY_DRAG_SHARE = 0.9 // share of the rotor drag the free-wheel cancels outright (the rest is learned)
-const DRIVE_DRAG_MARGIN = 1.3 // the drive may use this much of the rotor drag on top of the clutch torque
+const DRIVE_DRAG_SHARE = 0.85 // share of the rotor drag cancelled outright while driven
+const DRIVE_TRIM = 0.4 // share of the rotor drag the speed loop may add on top of the clutch torque
+const DRIVE_V0 = 0.5 // rad/s around standstill over which the cancelling turns over
 const REST_DRAG_MARGIN = 1.0 // a resting knob counts as let go where the landscape pushes less than the drag
 const HAND_V0 = 0.3 // rad/s
 const HAND_TF = 0.03 // s
@@ -576,13 +578,18 @@ export class Engine {
 		// Drive (turntable).
 		if (h.driveSpeed !== 0 && h.driveTorque > 0 && wall === 0) {
 			const k = h.flyCoupling > 0 ? h.flyCoupling : 0.05
-			// The clutch torque is what the hand feels on top of the motor's own friction,
-			// so a weak clutch still reaches the speed: it only spins up slower and yields easier.
-			const limit =
-				(Math.min(h.driveTorque, DRIVE_MAX_TORQUE) + DRIVE_DRAG_MARGIN * this.rotorDrag(Math.abs(h.driveSpeed))) * (1 - brake)
-			const err = clamp(h.driveSpeed, -FLY_MAX_SPEED, FLY_MAX_SPEED) - fv
-			// The integral makes up for friction so the platter reaches its speed; held
-			// by a hand it winds up to the clutch limit and no further.
+			const target = clamp(h.driveSpeed, -FLY_MAX_SPEED, FLY_MAX_SPEED)
+			const dir = target > 0 ? 1 : -1
+			// The rotor's own drag is cancelled in whichever way the knob is moving, also
+			// when a hand scratches it backwards, so the hand feels the clutch torque and
+			// little else. At a standstill the cancelling points towards the target, or a
+			// weak clutch could not break the platter loose again.
+			const s = clamp((fv * dir + DRIVE_V0) / DRIVE_V0, -1, 1) * dir
+			torque += DRIVE_DRAG_SHARE * this.rotorDrag(Math.abs(fv)) * s * (1 - brake)
+			// The speed loop works inside the clutch torque plus a small trim for what the
+			// drag model misses: that is all a hand has to overcome to hold or reverse it.
+			const limit = (Math.min(h.driveTorque, DRIVE_MAX_TORQUE) + DRIVE_TRIM * this.rotorDrag(Math.abs(target))) * (1 - brake)
+			const err = target - fv
 			this.driveI = clamp(this.driveI + DRIVE_KI * k * err * dt, -limit, limit)
 			torque += clamp(k * err + this.driveI, -limit, limit)
 		} else {
