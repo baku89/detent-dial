@@ -615,3 +615,54 @@ describe('the center notch', () => {
 		})
 	}
 })
+
+// Potentiometer feels: heavy like damping grease, no clicks, under the stable
+// limit of 0.1 damping in all.
+describe('pot feels', () => {
+	for (const name of ['Pot', 'Hard walls', 'Volume', 'Pan pot', 'EQ gain']) {
+		it(`${name} is heavy to turn, has no clicks and stays where it is left`, async () => {
+			const p = presets.find(p => p.name === name)!
+			const profile = build(fromPreset(p), true, true).binding.profile
+			expect(profile.viscous).toBeGreaterThanOrEqual(0.07)
+			expect(profile.viscous).toBeLessThanOrEqual(0.09)
+			expect(profile.clickAmp ?? 0).toBe(0)
+			const w = toWire(profile)
+			// Viscosity plus the automatic damping of the steepest slope stays under 0.1, and so do the ends.
+			const slope = Math.max(...Array.from(w.table, (t, i) => (i ? Math.abs(t - w.table[i - 1]) : 0))) / 127
+			const step = (w.maxAngle - w.minAngle) / (w.table.length - 1)
+			const stiffness = w.table.length > 1 && w.maxAngle > w.minAngle ? Math.min(8, (w.strength * slope) / step) : 0
+			expect(profile.viscous! + stiffness * 0.003).toBeLessThan(0.1)
+			expect(profile.viscous! + profile.endDamping!).toBeLessThan(0.1)
+			const sim = new SimulatorTransport({autoRun: false})
+			const dial = new DetentDial({streamHz: 400})
+			await dial.connect(sim)
+			await dial.setProfile(profile)
+			sim.step(200)
+			sim.grab()
+			let a0 = sim.rotorAngle
+			for (let i = 1; i <= 1000; i++) {
+				sim.drag(a0 - (1.3 * i) / 1000)
+				sim.step(1)
+			}
+			sim.step(300)
+			a0 = sim.rotorAngle
+			const torque: number[] = []
+			dial.on('state', s => torque.push(s.torque))
+			// 2 rad/s over 1 rad, outside the notch.
+			for (let i = 1; i <= 500; i++) {
+				sim.drag(a0 + i / 500)
+				sim.step(1)
+				if (i === 200) torque.length = 0
+			}
+			const drag = -torque.reduce((a, b) => a + b, 0) / torque.length
+			expect(drag).toBeGreaterThan(0.065) // 0.075 * 2 rad/s * torque limit 0.5 (+ dry friction)
+			expect(drag).toBeLessThan(0.11)
+			sim.release()
+			sim.step(1500)
+			const left = sim.rotorAngle
+			expect(Math.abs(left - (a0 + 1))).toBeLessThan(0.05)
+			sim.step(1000)
+			expect(Math.abs(sim.rotorAngle - left)).toBeLessThan(0.001)
+		})
+	}
+})

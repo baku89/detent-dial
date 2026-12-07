@@ -40,7 +40,7 @@ export const spanCurves: Record<string, {label: string; start: number; energy: (
 	spring: {label: 'Wind-up spring (constant pull back)', start: 0, energy: p => p},
 	progressive: {label: 'Detents that grow denser and heavier', start: 0, energy: p => -Math.cos(2 * Math.PI * 10 * (0.35 * p + 0.65 * p * p)) * (0.35 + 0.65 * p)},
 	// Level everywhere, one narrow well at the center, no rim: free turning that drops into the middle.
-	// The well's stiffness is strength * pi / half width (rad): 0.26 over 12 degrees stays under the cap of 8.
+	// The well's stiffness is strength * pi / half width (rad): 0.3 over 14 degrees is 7.7, under the cap of 8.
 	centerNotch: {label: 'One notch in the middle', start: 0.5, energy: (p, notch) => well(p - 0.5, notch)},
 	repel: {label: 'Magnet that repels in the middle', start: 0.25, energy: p => Math.exp(-(((p - 0.5) / 0.09) ** 2))},
 }
@@ -486,12 +486,27 @@ export const categories: {id: CategoryId; label: string; icon: string}[] = [
 
 const fly = {flyEngage: 5, flyCoupling: 0.05, flyDecay: 0.13, viscous: 0}
 const freeEndless = {detentsPerRev: 0}
+/**
+ * A potentiometer: heavy, like the damping grease in a real pot, with a little
+ * dry friction so it stays where it is left, and no clicks. The knob is stable
+ * up to about 0.1 of damping in all, and the automatic damping of a notch (up
+ * to 0.024) and the wall damping add to the viscosity, hence 0.075 and a low
+ * end damping.
+ */
+export const pot = {viscous: 0.075, coulomb: 0.04, endDamping: 0.02}
+/**
+ * A pot with a center notch. No dry friction of its own here: the knob then stops
+ * a little beside the center, held by friction, and the rest hold only reads the
+ * exact center while the notch pulls less than the rotor's own drag.
+ */
+const potNotch = {...pot, coulomb: 0, strength: 0.3}
 
 // Everything here stays within what is safe at torque limit 50% and stable at
 // max stiffness 8 per rad (the engine caps steeper landscapes by itself).
 export const presets: Preset[] = [
 	// ---- Continuous values: no detents, no clicks. The readout follows the angle, not the index.
 	{name: 'Value', icon: 'mdi:ray-start-end', note: 'a plain continuous value: 0 to 100%, smooth, hard walls, nothing else', category: 'continuous', type: 'number', opts: {min: 0, max: 100, step: 0, places: 1, unit: '%', sweep: 270, ends: 'hard'}, feel: {viscous: 0.012}},
+	{name: 'Pot', icon: 'mdi:knob', note: 'the same value on a potentiometer: heavy like damping grease, stays where it is left, no clicks', category: 'continuous', type: 'number', opts: {min: 0, max: 100, step: 0, places: 1, unit: '%', sweep: 270, ends: 'hard'}, feel: pot},
 	{name: 'Endless', icon: 'mdi:infinity', note: 'continuous and unbounded: an endless smooth number that adds up as you turn, like a jog or scrub', category: 'continuous', type: 'endless', opts: {detentsPerRev: 0, readout: 'value', perTurn: 1}, feel: {viscous: 0.012}},
 	{name: 'Angle', icon: 'mdi:angle-acute', note: 'a continuous angle: 0 to 360 degrees, wraps around, smooth', category: 'continuous', type: 'endless', opts: {detentsPerRev: 0, readout: 'wrapped'}, feel: {viscous: 0.012}},
 	{name: 'Fine float', icon: 'mdi:decimal', note: '0 to 1 with three decimals over two full turns', category: 'continuous', type: 'number', opts: {min: 0, max: 1, step: 0, places: 3, sweep: 720, ends: 'hard'}, feel: {viscous: 0.02}},
@@ -566,10 +581,10 @@ export const presets: Preset[] = [
 	{name: 'Slip clutch', icon: 'mdi:cog-transfer-outline', note: 'wall gives way when forced', category: 'spring', type: 'integer', opts: {min: 0, max: 10, sweep: 200, ends: 'hard'}, shape: 'sine', feel: {clutchAngle: 12, warnRange: 40, warnGain: 1.5, strength: 0.4}},
 
 	// ---- Controls
-	{name: 'Hard walls', icon: 'mdi:wall', note: '0 to 100, smooth, solid ends', category: 'control', type: 'number', opts: {min: 0, max: 100, step: 0, sweep: 270, ends: 'hard'}, feel: {viscous: 0.012, endStiffness: 30, endImpact: 0.35}},
-	{name: 'Volume', icon: 'mdi:volume-high', note: 'volume with a center detent: turns free, with one narrow notch to drop into at half way', category: 'control', type: 'span', opts: {curve: 'centerNotch', sweep: 270, notchWidth: 12, readout: 'percent', ends: 'hard'}, feel: {strength: 0.26, viscous: 0.02}},
-	{name: 'Pan pot', icon: 'mdi:pan-horizontal', note: 'left to right, turns free, with one narrow notch to drop into at the center', category: 'control', type: 'span', opts: {curve: 'centerNotch', sweep: 180, notchWidth: 12, readout: 'bipolar', ends: 'hard'}, feel: {strength: 0.26, viscous: 0.015}},
-	{name: 'EQ gain', icon: 'mdi:equalizer', note: 'a gain knob, -12 to +12 dB, turns free with one notch at 0 dB', category: 'control', type: 'span', opts: {curve: 'centerNotch', sweep: 270, notchWidth: 12, readout: 'db', ends: 'hard'}, feel: {strength: 0.26, viscous: 0.02}},
+	{name: 'Hard walls', icon: 'mdi:wall', note: '0 to 100, heavy like a greased pot, solid ends', category: 'control', type: 'number', opts: {min: 0, max: 100, step: 0, sweep: 270, ends: 'hard'}, feel: {...pot, endStiffness: 30, endImpact: 0.35}},
+	{name: 'Volume', icon: 'mdi:volume-high', note: 'a volume pot: heavy and smooth, with one notch to drop into at half way', category: 'control', type: 'span', opts: {curve: 'centerNotch', sweep: 270, notchWidth: 14, readout: 'percent', ends: 'hard'}, feel: potNotch},
+	{name: 'Pan pot', icon: 'mdi:pan-horizontal', note: 'a pan pot: heavy and smooth, left to right, with one notch to drop into at the center', category: 'control', type: 'span', opts: {curve: 'centerNotch', sweep: 180, notchWidth: 14, readout: 'bipolar', ends: 'hard'}, feel: potNotch},
+	{name: 'EQ gain', icon: 'mdi:equalizer', note: 'a gain pot, -12 to +12 dB: heavy and smooth, with one notch at 0 dB', category: 'control', type: 'span', opts: {curve: 'centerNotch', sweep: 270, notchWidth: 14, readout: 'db', ends: 'hard'}, feel: potNotch},
 	{name: 'Magnetic', icon: 'mdi:magnet', note: 'magnetic snaps: smooth, pulls at quarters', category: 'control', type: 'magnetic'},
 	{name: 'Focus ring', icon: 'mdi:camera-iris', note: 'long, damped, silky, hard stops', category: 'control', type: 'number', opts: {min: 0, max: 100, step: 0, sweep: 200, ends: 'hard'}, feel: {viscous: 0.06, coulomb: 0.03, inertia: 0.0004}},
 	{name: 'Aperture', icon: 'mdi:camera-outline', note: 'an aperture ring: third-stop clicks, f/1.4 to f/22', category: 'control', type: 'enum', opts: {labels: 'f/1.4, f/1.6, f/1.8, f/2, f/2.2, f/2.5, f/2.8, f/3.2, f/3.5, f/4, f/4.5, f/5, f/5.6, f/6.3, f/7.1, f/8, f/9, f/10, f/11, f/13, f/14, f/16, f/18, f/20, f/22', pitch: 7}, shape: 'sine', feel: {strength: 0.5, clickAmp: 0.15, clickMs: 3, viscous: 0.01}},
