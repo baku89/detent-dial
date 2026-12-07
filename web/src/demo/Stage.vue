@@ -5,9 +5,9 @@ import {onBeforeUnmount, onMounted, ref, useTemplateRef, watch} from 'vue'
 
 import {brakingForce, Global, SF} from '../lib'
 import CanvasView from './CanvasView.vue'
-import {drawDial, drawLandscape, drawRecord, drawScroll, refreshColors} from './draw'
+import {drawDial, drawLandscape, drawRecord, drawScroll, drawToy, refreshColors} from './draw'
 import {Scratch} from './scratch'
-import {built, composer, dial, globals, isReal, leds, limitNote, plot, recenter, sim, trace, wire} from './store'
+import {built, composer, dial, globals, isReal, leds, limitNote, plot, recenter, setToyMuted, sim, toy, toyMuted, trace, wire} from './store'
 
 const DEG = 180 / Math.PI
 const value = ref('0')
@@ -40,7 +40,11 @@ function paintDial(canvas: HTMLCanvasElement) {
 	const force = s && driven ? brakingForce(s, FINGER_FULL, w.driveSpeed) : 0
 	finger += (force - finger) * 0.12
 	if (colorTick % 4 === 0) fingerShown.value = driven ? finger * 100 : null
-	if (s && w && s.profileId === w.profileId) {
+	if (toy.value) {
+		// A feel driven by the page says itself what it shows.
+		value.value = toy.value.text
+		detail.value = toy.value.detail
+	} else if (s && w && s.profileId === w.profileId) {
 		value.value = composer.finger ? `${Math.round(finger * 100)}%` : built.value.format(s)
 		const bits = [`${(s.angle * DEG).toFixed(1)}°`]
 		if (w.period > 0) bits.push(`#${s.index}`)
@@ -52,6 +56,7 @@ function paintDial(canvas: HTMLCanvasElement) {
 }
 const paintLandscape = (c: HTMLCanvasElement) => drawLandscape(c, plot, wire.value, dial.state)
 const paintTrace = (c: HTMLCanvasElement) => trace.draw(c, globals[Global.TORQUE_LIMIT])
+const paintToy = (c: HTMLCanvasElement) => drawToy(c, toy.value?.picture, toy.value?.level ?? 0)
 const paintScroll = (c: HTMLCanvasElement) => drawScroll(c, wire.value, dial.state)
 
 // Turntable feels: a record that turns with the knob and an optional scratch sound.
@@ -184,6 +189,12 @@ onBeforeUnmount(() => {
 			<span v-else class="hint">Turn and press the real knob.</span>
 		</div>
 		<CanvasView v-if="composer.view === 'scroll'" id="scroll" class="plot" :draw="paintScroll" v-tooltip="'This list scrolls with the knob: flick it and watch it coast'" />
+		<CanvasView v-if="toy?.picture" id="toy" class="plot" :draw="paintToy" />
+		<ParameterGrid v-if="toy">
+			<Parameter label="Sound" icon="mdi:volume-high" hint="Ticks, notes and noises that go with this feel">
+				<InputSwitch id="toy-sound" :model-value="!toyMuted" @update:model-value="setToyMuted(!$event)" />
+			</Parameter>
+		</ParameterGrid>
 		<template v-if="composer.view === 'record'">
 			<CanvasView id="record" class="plot" :draw="paintRecord" v-tooltip="'Turns with the knob. Hold the knob to stop the record, move it to scratch'" />
 			<ParameterGrid>

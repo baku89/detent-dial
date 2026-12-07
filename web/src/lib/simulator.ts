@@ -12,6 +12,7 @@ import {
 	SF,
 	buildFrame,
 	decodeProfile,
+	decodeTriggers,
 	encodeInfo,
 	encodeState,
 } from './protocol'
@@ -315,6 +316,7 @@ export class SimulatorTransport implements Transport {
 				flags: e.flags | SF.CALIBRATED | SF.STRAIN_OK | (this.pressed ? SF.PRESSED : 0) | (e.resting ? SF.RESTING : 0),
 				pressCount: this.pressCount,
 				profileId: e.profile.profileId,
+				triggers: e.triggers,
 				hand: e.hand,
 			})
 		)
@@ -367,6 +369,12 @@ export class SimulatorTransport implements Transport {
 				break
 			case Msg.PULSE:
 				if (payload.length >= 8) this.engine.pulse(v.getFloat32(0, true), v.getFloat32(4, true), !(payload.length >= 9 && payload[8] === 1))
+				break
+			case Msg.SET_FORCE:
+				if (payload.length >= 4) this.engine.setForce(v.getFloat32(0, true), payload.length >= 8 ? v.getFloat32(4, true) : 100)
+				break
+			case Msg.SET_TRIGGERS:
+				this.engine.setTriggers(decodeTriggers(payload))
 				break
 			case Msg.SET_LEDS: {
 				if (payload.length < 1) return

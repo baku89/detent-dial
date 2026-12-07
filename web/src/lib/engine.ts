@@ -3,7 +3,7 @@
 // plotting. Keep the two in sync.
 // Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 
-import {Global, MAX_TABLE, PF, SF, type WireProfile} from './protocol'
+import {Global, MAX_HOST_FORCE, MAX_TABLE, MAX_TRIGGERS, PF, SF, TF, type Trigger, type WireProfile} from './protocol'
 
 const INDEX_HYSTERESIS = 0.05 // fraction of a period
 const ACCEL_TF = 0.015 // s
@@ -13,6 +13,8 @@ const IDLE_VELOCITY = 0.05 // rad/s
 const IDLE_DELAY = 0.5 // s
 const IDLE_MAX_SHIFT = 0.087 // rad (5 deg)
 const IDLE_RATE = 0.5 // 1/s
+const FORCE_TF = 0.005 // s, easing of the host force
+const TRIGGER_HYST = 0.004 // rad
 const IMPACT_MS = 6.0
 const BUZZ_FULL_SPEED = 5.0 // rad/s where a PF.BUZZ_MOVING texture reaches full strength
 const BRAKE_MIN_TORQUE = 0.05 // ratio always available for braking
@@ -35,11 +37,18 @@ const FLY_RELATCH = 1.2 // rad/s faster than the wheel before a spinning wheel t
 const FLY_DRAG_SHARE = 0.9 // share of the rotor drag the free-wheel cancels outright (the rest is learned)
 const DRIVE_DRAG_SHARE = 0.85 // share of the rotor drag cancelled outright while driven
 const DRIVE_TRIM = 0.4 // share of the rotor drag the speed loop may add on top of the clutch torque
+const DRIVE_END_DECEL = 10.0 // rad/s^2, slowing down of the drive ahead of an end
+const DRIVE_END_MARGIN = 0.01 // rad past the end the drive aims for, so it comes to lean on it
+const DRIVE_END_GAIN = 8.0 // 1/s
+const IMPACT_DRIVEN_MARGIN = 1.0 // rad/s over the drive speed above which a hit counts as the hand's
 const DRIVE_V0 = 0.5 // rad/s around standstill over which the cancelling turns over
+const END_LATCH_TIME = 0.6 // s after leaving the end during which motion counts as rebound
+const END_LATCH_RANGE = 0.17 // rad (10 deg) from an end within which a knob that touched it still reads the end (a hard end with a knock throws the knob back 5 to 8 deg)
 const REST_DRAG_MARGIN = 1.0 // a resting knob counts as let go where the landscape pushes less than the drag
 const HAND_V0 = 0.3 // rad/s
 const HAND_TF = 0.03 // s
 const DAMP_DEADBAND = 0.25 // rad/s, just above the velocity noise at rest
+const IMPACT_COASTING = 0.25 // share of the knock left when a free wheel coasts into the end
 const IMPACT_MIN_SPEED = 0.4 // rad/s, slower arrivals get no knock
 const IMPACT_BASE = 0.5 // share of end_impact at a gentle arrival
 const IMPACT_PER_SPEED = 0.12 // more per rad/s: full end_impact at about 4 rad/s
@@ -138,6 +147,16 @@ export class Engine {
 	private wall = 0 // -1 at min, +1 at max, 0 free
 	private entrySpeed = 0
 	private wallArmed = true
+	private force = 0
+	private forceTarget = 0
+	private forceTime = 0
+	private triggerList: Trigger[] = []
+	private triggerK: number[] = []
+	private triggerByte = 0
+	private triggerInit = false
+	private endLatch = 0
+	private endRested = false
+	private endLatchT = 0
 	private wallCooldown = 0
 	private hand_ = 0
 	private lastOut = 0
@@ -266,6 +285,7 @@ export class Engine {
 		this.driveI = 0
 		this.resting_ = false
 		this.restTime = this.restOffset = 0
+		this.endLatch = 0
 		this.wallArmed = true
 		this.guardScale_ = 1
 		this.guardCount = 0
@@ -289,6 +309,25 @@ export class Engine {
 	/** Normalized press (1 = calibrated press), fed every tick: pressing brakes a spinning wheel. */
 	setPress(press: number) {
 		this.press = press
+	}
+
+	/** Host force: a torque (ratio) added to the feel until `holdMs` passes without a new one. */
+	setForce(torque: number, holdMs = 100) {
+		if (!(torque === torque)) return
+		this.forceTarget = clamp(torque, -MAX_HOST_FORCE, MAX_HOST_FORCE)
+		this.forceTime = clamp(holdMs > 0 ? holdMs : 100.0, 1, 2000) * 0.001
+	}
+
+	/** Angle triggers: pulses fired on crossing an angle (frame of rawAngle). */
+	setTriggers(list: readonly Trigger[]) {
+		this.triggerList = list.slice(0, MAX_TRIGGERS)
+		this.triggerK = this.triggerList.map(() => 0)
+		this.triggerInit = true
+	}
+
+	/** State.triggers: low 4 bits count of fired triggers, high 4 bits the last one's position. */
+	get triggers(): number {
+		return this.triggerByte
 	}
 
 	pulse(amp: number, ms: number, biphasic = true) {
@@ -447,11 +486,13 @@ export class Engine {
 					// knob has to come back inside the range before it is armed again, so
 					// a knob resting on the edge does not tick with sensor noise.
 					if (h.endImpact > 0 && this.wallArmed && this.entrySpeed > IMPACT_MIN_SPEED) {
-						this.pulse(
-							-wall * clamp(h.endImpact * (IMPACT_BASE + IMPACT_PER_SPEED * this.entrySpeed), 0, 1),
-							IMPACT_MS,
-							false
-						)
+						const amp =
+							h.endImpact * (IMPACT_BASE + IMPACT_PER_SPEED * this.entrySpeed) * (this.flyW !== 0 ? IMPACT_COASTING : 1.0)
+						// A drive that brings the knob to this end gets none: the knock would
+						// throw it back out, the drive would bring it in again, for ever.
+						const driven =
+							h.driveSpeed * wall > 0 && h.driveTorque > 0 && this.entrySpeed < Math.abs(h.driveSpeed) + IMPACT_DRIVEN_MARGIN
+						if (!driven) this.pulse(-wall * clamp(amp, 0, 1), IMPACT_MS, false)
 						this.wallArmed = false
 					}
 					if (this.entrySpeed <= WALL_SLOW_ENTRY) this.entrySpeed = 0
@@ -578,13 +619,26 @@ export class Engine {
 		// Drive (turntable).
 		if (h.driveSpeed !== 0 && h.driveTorque > 0 && wall === 0) {
 			const k = h.flyCoupling > 0 ? h.flyCoupling : 0.05
-			const target = clamp(h.driveSpeed, -FLY_MAX_SPEED, FLY_MAX_SPEED)
+			let target = clamp(h.driveSpeed, -FLY_MAX_SPEED, FLY_MAX_SPEED)
 			const dir = target > 0 ? 1 : -1
+			// Driven towards an end, it slows down and arrives standing: a drive that
+			// kept pushing would fight the wall and tremble on its edge.
+			if (bounded) {
+				const dist = dir > 0 ? h.maxAngle - theta : theta - h.minAngle
+				// Close to the end the speed falls in proportion to the distance (a square
+				// root there is infinitely steep, and the loop hunts around it).
+				const d = Math.max(dist + DRIVE_END_MARGIN, 0)
+				const vmax = Math.min(Math.sqrt(2 * DRIVE_END_DECEL * d), DRIVE_END_GAIN * d)
+				if (Math.abs(target) > vmax) {
+					target = dir * vmax
+					if (vmax === 0) this.driveI = 0
+				}
+			}
 			// The rotor's own drag is cancelled in whichever way the knob is moving, also
 			// when a hand scratches it backwards, so the hand feels the clutch torque and
 			// little else. At a standstill the cancelling points towards the target, or a
 			// weak clutch could not break the platter loose again.
-			const s = clamp((fv * dir + DRIVE_V0) / DRIVE_V0, -1, 1) * dir
+			const s = clamp((fv * dir + DRIVE_V0) / DRIVE_V0, -1, 1) * dir * clamp(Math.abs(target) / DRIVE_V0, 0, 1)
 			torque += DRIVE_DRAG_SHARE * this.rotorDrag(Math.abs(fv)) * s * (1 - brake)
 			// The speed loop works inside the clutch torque plus a small trim for what the
 			// drag model misses: that is all a hand has to overcome to hold or reverse it.
@@ -613,6 +667,37 @@ export class Engine {
 			torque += amp * Math.sin(6.2831853 * this.buzzPhase)
 		}
 
+		// Host force: what the host adds on top of the feel. It has to be renewed, so a
+		// host that hangs or a cable that is pulled does not leave the knob pushing.
+		this.forceTime -= dt
+		if (this.forceTime <= 0) this.forceTarget = 0
+		this.force += (this.forceTarget - this.force) * Math.min(1.0, dt / FORCE_TF)
+		torque += this.force
+
+		// Angle triggers: pulses the host has placed on the dial. Each keeps the cell
+		// it is in with a little hysteresis, so resting on a trigger does not chatter.
+		for (let i = 0; i < this.triggerList.length; i++) {
+			const t = this.triggerList[i]
+			const period = (t.period ?? 0) > 0 ? t.period! : 1e6
+			const x = theta - t.angle
+			if (this.triggerInit) {
+				this.triggerK[i] = Math.floor(x / period)
+				continue
+			}
+			const up = Math.floor((x - TRIGGER_HYST) / period)
+			const down = Math.floor((x + TRIGGER_HYST) / period)
+			const dir = up > this.triggerK[i] ? 1 : down < this.triggerK[i] ? -1 : 0
+			if (dir === 0) continue
+			this.triggerK[i] = dir > 0 ? up : down
+			const flags = t.flags ?? 0
+			if ((dir > 0 && flags & TF.CCW_ONLY) || (dir < 0 && flags & TF.CW_ONLY)) continue
+			let amp = clamp(t.amplitude, -1, 1)
+			if (flags & TF.AGAINST) amp = -dir * Math.abs(amp)
+			this.pulse(amp, t.durationMs, !(flags & TF.ONE_SIDED))
+			this.triggerByte = ((i << 4) | ((this.triggerByte + 1) & 0x0f)) & 0xff
+		}
+		this.triggerInit = false
+
 		// Transient pulse.
 		for (const p of this.pulses) {
 			if (p.t >= p.total) continue
@@ -627,6 +712,31 @@ export class Engine {
 		// Reported value: a knob nobody is turning reads perfectly still, and on a
 		// detent it reads the exact detent angle. The torque above keeps using the
 		// live angle.
+		// End latch: a knob that reached an end and bounced back a little (or was left a
+		// little short by friction) still reads the end. The latch lets go when the knob
+		// is turned away from the end, not by the rebound itself.
+		if (bounded && wall !== 0) {
+			this.endLatch = wall
+			this.endRested = false
+			this.endLatchT = 0
+		} else if (this.endLatch !== 0) {
+			const end = this.endLatch > 0 ? h.maxAngle : h.minAngle
+			let range = END_LATCH_RANGE
+			if (h.period > 0 && h.table.length >= 2 && h.strength > 0 && !(h.flags & PF.TABLE_SPAN)) range = Math.min(range, 0.4 * h.period)
+			if (this.resting_) this.endRested = true
+			this.endLatchT += dt
+			// Let go when the knob is clearly away from the end, when it is still moving
+			// well after the rebound would have died, or when it had come to rest and is
+			// turned again. The last two are a hand; the rebound itself does none of them.
+			const stillMoving = this.endLatchT > END_LATCH_TIME && !this.resting_ && Math.abs(this.feelVelocity) > REST_VELOCITY
+			if (!bounded || Math.abs(end - tv) > range || stillMoving || (this.endRested && !this.resting_)) {
+				this.endLatch = 0
+				this.restOffset = this.valueAngle - tv // fades out, no jump
+				this.resting_ = false
+				this.restTime = 0
+			}
+		}
+		const endAngle = this.endLatch > 0 ? h.maxAngle : h.minAngle
 		this.restTime = Math.abs(this.feelVelocity) < REST_VELOCITY ? this.restTime + dt : 0
 		if (!this.resting_ && this.restTime > REST_DELAY) {
 			this.resting_ = true
@@ -635,7 +745,10 @@ export class Engine {
 			this.restTarget = tv
 			this.restEase = REST_EASE
 			this.restBand = REST_BAND
-			if (h.table.length >= 2 && h.strength > 0 && wall === 0) {
+			if (this.endLatch !== 0 && wall === 0) {
+				this.restTarget = endAngle
+				this.restBand = REST_BAND_MAX
+			} else if (h.table.length >= 2 && h.strength > 0 && wall === 0) {
 				// Where the landscape says the knob should be: the bottom of the valley
 				// it is in. Friction leaves the real knob a little short of it, and
 				// pushing harder to close the gap would only make it ring, so the
@@ -649,7 +762,7 @@ export class Engine {
 				) {
 					x = this.index_ * h.period
 					ok = true
-				} else if (Math.abs(land) < REST_DRAG_MARGIN * this.rotorDrag(0)) {
+				} else if (Math.abs(land) < REST_DRAG_MARGIN * this.rotorDrag(0) + h.coulomb) {
 					// Only where the landscape pushes less than the motor's own friction:
 					// there the knob may have been let go. A stronger push means a hand
 					// is holding it.
@@ -683,10 +796,13 @@ export class Engine {
 			this.restValue += (this.restTarget - this.restValue) * Math.min(1.0, dt / this.restEase)
 			if (Math.abs(this.restTarget - this.restValue) < 1e-5) this.restValue = this.restTarget
 			this.valueAngle = this.restValue
+		} else if (this.endLatch !== 0) {
+			this.valueAngle = endAngle // during the rebound
 		} else {
 			this.restOffset -= this.restOffset * Math.min(1.0, dt / REST_BLEND)
 			this.valueAngle = tv + this.restOffset
 		}
+		if (bounded) this.valueAngle = clamp(this.valueAngle, h.minAngle, h.maxAngle)
 		if (Math.abs(this.idleEwma) > IDLE_VELOCITY || Math.abs(velocity) > 1.0) this.idleTime = 0
 		else this.idleTime += dt
 		// At rest, let the friction bristle relax too so no torque is held for nothing.

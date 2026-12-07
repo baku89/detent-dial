@@ -11,8 +11,10 @@
 
 namespace dd {
 
-static const uint8_t PROTOCOL_VERSION = 6;  // 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
+static const uint8_t PROTOCOL_VERSION = 7;  // 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
 static const size_t MAX_TABLE = 256;
+static const size_t MAX_TRIGGERS = 16;
+static const float MAX_HOST_FORCE = 0.4f;
 static const size_t MAX_FRAME = 400;  // decoded bytes: type + payload + crc
 
 // Device -> host
@@ -32,6 +34,10 @@ enum : uint8_t {
     MSG_CALIBRATE = 0x16,   // u8 what: 0 = motor, 1 = strain tare, 2 = strain "pressed" level, 3 = motor diagnosis,
                             // 4 = measure rotor inertia and drag (knob spins by itself), 5 = store the rotor globals as set
     MSG_SET_GLOBAL = 0x17,  // u8 nonce, u8 id, f32 value
+    MSG_SET_FORCE = 0x19,   // f32 torque (ratio, +-MAX_HOST_FORCE), optional f32 hold_ms (default 100, max 2000).
+                            // Added to the feel until hold_ms passes without a new message, then it eases back to 0
+    MSG_SET_TRIGGERS = 0x1A,// u8 count (0 clears, max MAX_TRIGGERS), then count * Trigger: pulses the device fires
+                            // itself when the knob crosses an angle, so they land on the spot at any speed
     MSG_SET_LABEL = 0x18,   // u8 kind (0 = feel name, 1 = value text), then ASCII text (max 31). For boards with a display
 };
 
@@ -40,6 +46,13 @@ enum : uint8_t {  // Profile.flags
     PF_END_SOFT = 1 << 1,    // overscroll style ends (two-sided damping)
     PF_TABLE_SPAN = 1 << 2,  // table maps [min_angle, max_angle] instead of one period
     PF_BUZZ_MOVING = 1 << 3, // the buzz only sounds while the knob turns (a texture)
+};
+
+enum : uint8_t {  // Trigger.flags
+    TF_ONE_SIDED = 1 << 0,   // one push instead of a push and pull
+    TF_CW_ONLY = 1 << 1,     // fires only when crossed in the positive direction
+    TF_CCW_ONLY = 1 << 2,
+    TF_AGAINST = 1 << 3,     // the first push opposes the motion (a bump), whatever the sign of amplitude
 };
 
 enum : uint8_t {  // State.flags
@@ -111,6 +124,15 @@ struct ProfileHeader {      // MSG_SET_PROFILE payload, followed by int8 table[t
     float drive_speed;      // rad/s, signed. 0 = off
     float drive_torque;     // ratio. the most the clutch transmits (how hard it pulls)
 };
+struct Trigger {            // MSG_SET_TRIGGERS item
+    float angle;            // rad, raw angle (same frame as State.raw_angle)
+    float period;           // rad. > 0: repeats every period from angle; 0: this one angle
+    float amplitude;        // ratio
+    float duration_ms;
+    uint8_t flags;          // TF_*
+    uint8_t reserved;
+};
+static_assert(sizeof(Trigger) == 18, "Trigger layout");
 struct State {              // MSG_STATE payload
     uint32_t millis;
     float angle;            // value angle: backlash applied, clamped to the range
@@ -122,7 +144,7 @@ struct State {              // MSG_STATE payload
     uint8_t flags;
     uint8_t press_count;    // increments on every press
     uint8_t profile_id;
-    uint8_t reserved;
+    uint8_t triggers;       // low 4 bits: count of triggers fired (wraps); high 4 bits: list position of the last one
     float hand;             // estimated torque the hand applies (ratio, signed like torque). See Engine::hand()
 };
 static_assert(sizeof(State) == 36, "State layout");

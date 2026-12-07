@@ -280,6 +280,40 @@ export function drawRecord(canvas: HTMLCanvasElement, s: State | null, finger = 
 
 const ROW = 30
 /** Pixels of list travel per radian of knob travel. */
+/** The picture of a page-driven feel: a flame of that size, or a bar that full. */
+export function drawToy(canvas: HTMLCanvasElement, picture: 'flame' | 'bar' | undefined, level: number) {
+	const {ctx, w, h} = fit(canvas, picture === 'flame' ? 0.3 : 0.06)
+	ctx.clearRect(0, 0, w, h)
+	const v = Math.min(1, Math.max(0, level))
+	if (picture === 'bar') {
+		const y = h / 2 - 3
+		ctx.fillStyle = C.line
+		ctx.fillRect(8, y, w - 16, 6)
+		ctx.fillStyle = C.accent
+		ctx.fillRect(8, y, (w - 16) * v, 6)
+		return
+	}
+	// A burner seen from the side: a ring of small flames that grow with the level.
+	const base = h - 14
+	ctx.fillStyle = C.knobEdge
+	ctx.fillRect(w / 2 - 70, base, 140, 5)
+	if (v <= 0) return
+	const flicker = (i: number) => 0.9 + 0.1 * Math.sin(performance.now() / 70 + i * 1.7)
+	for (let i = 0; i < 9; i++) {
+		const x = w / 2 - 60 + i * 15
+		const height = (h - 26) * (0.25 + 0.75 * v) * flicker(i)
+		const half = 5 + 3 * v
+		for (const [scale, color] of [[1, 'rgba(70,140,255,0.85)'], [0.5, 'rgba(190,225,255,0.9)']] as const) {
+			ctx.fillStyle = color
+			ctx.beginPath()
+			ctx.moveTo(x - half * scale, base)
+			ctx.quadraticCurveTo(x - half * scale, base - height * scale * 0.5, x, base - height * scale)
+			ctx.quadraticCurveTo(x + half * scale, base - height * scale * 0.5, x + half * scale, base)
+			ctx.fill()
+		}
+	}
+}
+
 const SCROLL_PX_PER_RAD = 150
 
 /** A list that scrolls with the knob, to see inertial scrolling as well as feel it. */

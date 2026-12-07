@@ -2,7 +2,8 @@
 // detent shape + feel sliders -> a binding (profile and value mapping).
 // Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 
-import {makeProfile, params, shapes, well, type Binding, type Profile, type ShapeName, type State} from '../lib'
+import type {ToyId} from './toys'
+import {makeProfile, params, shapeEnergy, shapeValues, well, type Binding, type Profile, type ShapeName, type ShapeValues, type State} from '../lib'
 
 export type ParamType =
 	| 'number'
@@ -215,7 +216,7 @@ export const feelFields = [
 export type FeelKey = (typeof feelFields)[number]['key']
 export type Feel = Record<FeelKey, number>
 
-export type HostPattern = 'metronome' | 'heartbeat' | 'morse'
+export type HostPattern = 'metronome' | 'heartbeat' | 'morse' | ToyId
 
 export const EDITOR_SAMPLES = 64
 
@@ -223,6 +224,8 @@ export interface Composer {
 	type: ParamType
 	opts: Opts
 	shape: ShapeName | 'custom'
+	/** Coefficients of the shape (grain of `rough`, width of `notch`), by key. */
+	shapeOpts: ShapeValues
 	/** One period of energy, EDITOR_SAMPLES values in -1..1, detent at index 0. */
 	samples: number[]
 	feel: Feel
@@ -236,8 +239,9 @@ export interface Composer {
 
 const DEG = Math.PI / 180
 
-export function shapeSamples(name: ShapeName): number[] {
-	const raw = Array.from({length: EDITOR_SAMPLES}, (_, i) => shapes[name](i / EDITOR_SAMPLES))
+export function shapeSamples(name: ShapeName, values: ShapeValues = {}): number[] {
+	const energy = shapeEnergy(name, values)
+	const raw = Array.from({length: EDITOR_SAMPLES}, (_, i) => energy(i / EDITOR_SAMPLES))
 	const lo = Math.min(...raw)
 	const hi = Math.max(...raw)
 	if (hi - lo < 1e-9) return raw.map(() => 0)
@@ -464,6 +468,8 @@ export interface Preset {
 	type: ParamType
 	opts?: Opts
 	shape?: ShapeName
+	/** Coefficients of the shape, e.g. {grain: 16} for `rough`. */
+	shapeOpts?: ShapeValues
 	feel?: Partial<Feel>
 	view?: 'scroll' | 'record'
 	host?: HostPattern
@@ -494,12 +500,8 @@ const freeEndless = {detentsPerRev: 0}
  * end damping.
  */
 export const pot = {viscous: 0.075, coulomb: 0.04, endDamping: 0.02}
-/**
- * A pot with a center notch. No dry friction of its own here: the knob then stops
- * a little beside the center, held by friction, and the rest hold only reads the
- * exact center while the notch pulls less than the rotor's own drag.
- */
-const potNotch = {...pot, coulomb: 0, strength: 0.3}
+/** A pot with a center notch (the rest hold counts the feel's dry friction, so the center still snaps). */
+const potNotch = {...pot, strength: 0.3}
 
 // Everything here stays within what is safe at torque limit 50% and stable at
 // max stiffness 8 per rad (the engine caps steeper landscapes by itself).
@@ -516,6 +518,7 @@ export const presets: Preset[] = [
 	{name: 'Coarse', icon: 'mdi:sine-wave', note: 'coarse detents: 12 per turn, firm', category: 'detents', type: 'endless', opts: {detentsPerRev: 12}, shape: 'sine', feel: {strength: 0.8, viscous: 0.006}},
 	{name: 'Fine clicks', icon: 'mdi:dots-horizontal', note: '72 per turn, ticks', category: 'detents', type: 'endless', opts: {detentsPerRev: 72}, shape: 'sine', feel: {strength: 0.6, clickAmp: 0.35, clickMs: 3, viscous: 0.004}},
 	{name: 'Notches', icon: 'mdi:square-wave', note: 'free travel, narrow wells', category: 'detents', type: 'endless', opts: {detentsPerRev: 10}, shape: 'notch', feel: {strength: 0.8, viscous: 0.008}},
+	{name: 'Hooke', icon: 'mdi:chart-line-variant', note: "Hooke's law: the pull grows in proportion to the distance from the detent, then snaps over the top", category: 'detents', type: 'endless', opts: {detentsPerRev: 12}, shape: 'hooke', feel: {strength: 0.8, viscous: 0.008}},
 	{name: 'Ratchet', icon: 'mdi:sawtooth-wave', note: 'easy one way, steep back', category: 'detents', type: 'endless', opts: {detentsPerRev: 16}, shape: 'ratchet', feel: {strength: 0.9, viscous: 0.004}},
 	{name: 'Two-scale', icon: 'mdi:ruler', note: 'big detents with three sub-ticks between', category: 'detents', type: 'endless', opts: {detentsPerRev: 8}, shape: 'twoScale', feel: {strength: 0.8, viscous: 0.006}},
 	{name: 'Cam', icon: 'mdi:chart-bell-curve-cumulative', note: 'slow climb, then it drops off the edge', category: 'detents', type: 'endless', opts: {detentsPerRev: 8}, shape: 'cam', feel: {strength: 0.8, viscous: 0.006}},
@@ -557,8 +560,8 @@ export const presets: Preset[] = [
 	{name: 'Purr', icon: 'mdi:cat', note: 'a low rumble that grows as you turn', category: 'texture', type: 'endless', opts: freeEndless, feel: {buzzAmp: 0.12, buzzHz: 35, buzzMoving: 1, viscous: 0.01}},
 	{name: 'Engine idle', icon: 'mdi:engine-outline', note: 'a steady low throb, even at rest', category: 'texture', type: 'endless', opts: freeEndless, feel: {buzzAmp: 0.06, buzzHz: 28, viscous: 0.01}},
 	{name: 'Corduroy', icon: 'mdi:texture', note: 'a fine buzz under the fingers while turning', category: 'texture', type: 'endless', opts: freeEndless, feel: {buzzAmp: 0.1, buzzHz: 140, buzzMoving: 1, viscous: 0.008}},
-	{name: 'Sandpaper', icon: 'mdi:grain', note: 'fine irregular grain', category: 'texture', type: 'endless', opts: {detentsPerRev: 8}, shape: 'sandpaper', feel: {strength: 0.35, coulomb: 0.04, viscous: 0.004}},
-	{name: 'Gravel', icon: 'mdi:dots-grid', note: 'coarse irregular bumps', category: 'texture', type: 'endless', opts: {detentsPerRev: 4}, shape: 'gravel', feel: {strength: 0.6, viscous: 0.006}},
+	{name: 'Sandpaper', icon: 'mdi:grain', note: 'fine irregular grain', category: 'texture', type: 'endless', opts: {detentsPerRev: 8}, shape: 'rough', shapeOpts: {grain: 16, seed: 5}, feel: {strength: 0.35, coulomb: 0.04, viscous: 0.004}},
+	{name: 'Gravel', icon: 'mdi:dots-grid', note: 'coarse irregular bumps', category: 'texture', type: 'endless', opts: {detentsPerRev: 4}, shape: 'rough', shapeOpts: {grain: 7, seed: 11}, feel: {strength: 0.6, viscous: 0.006}},
 
 	// ---- Switches
 	{name: 'Toggle', icon: 'mdi:toggle-switch-outline', note: 'a toggle switch: two positions, snap', category: 'switch', type: 'boolean', shape: 'crest'},
@@ -582,8 +585,6 @@ export const presets: Preset[] = [
 
 	// ---- Controls
 	{name: 'Hard walls', icon: 'mdi:wall', note: '0 to 100, heavy like a greased pot, solid ends', category: 'control', type: 'number', opts: {min: 0, max: 100, step: 0, sweep: 270, ends: 'hard'}, feel: {...pot, endStiffness: 30, endImpact: 0.35}},
-	{name: 'Volume', icon: 'mdi:volume-high', note: 'a volume pot: heavy and smooth, with one notch to drop into at half way', category: 'control', type: 'span', opts: {curve: 'centerNotch', sweep: 270, notchWidth: 14, readout: 'percent', ends: 'hard'}, feel: potNotch},
-	{name: 'Pan pot', icon: 'mdi:pan-horizontal', note: 'a pan pot: heavy and smooth, left to right, with one notch to drop into at the center', category: 'control', type: 'span', opts: {curve: 'centerNotch', sweep: 180, notchWidth: 14, readout: 'bipolar', ends: 'hard'}, feel: potNotch},
 	{name: 'EQ gain', icon: 'mdi:equalizer', note: 'a gain pot, -12 to +12 dB: heavy and smooth, with one notch at 0 dB', category: 'control', type: 'span', opts: {curve: 'centerNotch', sweep: 270, notchWidth: 14, readout: 'db', ends: 'hard'}, feel: potNotch},
 	{name: 'Magnetic', icon: 'mdi:magnet', note: 'magnetic snaps: smooth, pulls at quarters', category: 'control', type: 'magnetic'},
 	{name: 'Focus ring', icon: 'mdi:camera-iris', note: 'long, damped, silky, hard stops', category: 'control', type: 'number', opts: {min: 0, max: 100, step: 0, sweep: 200, ends: 'hard'}, feel: {viscous: 0.06, coulomb: 0.03, inertia: 0.0004}},
@@ -593,6 +594,16 @@ export const presets: Preset[] = [
 	{name: 'Metronome', icon: 'mdi:metronome', note: '120 bpm ticks sent by the page, accent on one', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'metronome'},
 	{name: 'Heartbeat', icon: 'mdi:heart-pulse', note: 'lub-dub, sent by the page', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'heartbeat'},
 	{name: 'Morse', icon: 'mdi:dots-horizontal', note: 'SOS in short and long pulses', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'morse'},
+	// Real things that turn: the page watches the knob and answers with profiles, pulses and sounds (toys.ts).
+	{name: 'Phone', icon: 'mdi:phone-dial', note: 'a rotary phone: wind it clockwise to a digit and let go; it returns ticking and dials', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'phone'},
+	{name: 'Safe', icon: 'mdi:safe-square-outline', note: 'a safe lock: right to 10, left to 30, right to 20, then it opens. Press to lock', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'safe'},
+	{name: 'Music box', icon: 'mdi:music-box-outline', note: 'a crank: turning clockwise plucks a tune note by note; a ratchet blocks the way back', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'musicbox'},
+	{name: 'Reel', icon: 'mdi:fish', note: 'a fishing reel: reel in clockwise; now and then the fish runs and pulls line out', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'reel'},
+	{name: 'Wind-up', icon: 'mdi:cog-clockwise', note: 'wind the spring up, heavier turn by turn, then press to let it run down', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'windup'},
+	{name: 'Fortune', icon: 'mdi:tire', note: 'a wheel of fortune: flick it, the pegs click, it slows down and stops on a prize', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'fortune'},
+	{name: 'Radio', icon: 'mdi:radio', note: 'a heavy tuning knob: static, and stations that come in clear in their notch', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'radio'},
+	{name: 'Clock', icon: 'mdi:clock-outline', note: 'a second hand that the page ticks on once a second: hold it to stop, turn it to set the time', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'clock'},
+	{name: 'Stove', icon: 'mdi:fire', note: 'a gas stove knob: press and turn to spark it, hold until it lights, then high to low flame', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'stove'},
 ]
 
 /** Composer state for a preset: type defaults, then the binding's own feel, then overrides. */
@@ -602,7 +613,8 @@ export function fromPreset(p: Preset): Composer {
 		type: p.type,
 		opts: {...typeDefaults[p.type], ...p.opts},
 		shape,
-		samples: shapeSamples(shape),
+		shapeOpts: shapeValues(shape, p.shapeOpts),
+		samples: shapeSamples(shape, p.shapeOpts),
 		feel: {} as Feel,
 		view: p.view ?? null,
 		host: p.host ?? null,

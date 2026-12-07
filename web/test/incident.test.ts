@@ -13,6 +13,7 @@ const state = (millis: number, velocity: number, torque: number, flags = 0): Sta
 	flags,
 	pressCount: 0,
 	profileId: 0,
+	triggers: 0,
 	hand: 0,
 })
 

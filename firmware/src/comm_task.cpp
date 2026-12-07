@@ -140,6 +140,21 @@ void CommTask::handleFrame(uint8_t type, const uint8_t* p, size_t len) {
             motor_task_.pulse(amp, ms, !(len >= 9 && p[8] == 1));
             break;
         }
+        case MSG_SET_FORCE: {
+            if (len < 4) break;
+            float torque, ms = 100;
+            memcpy(&torque, p, 4);
+            if (len >= 8) memcpy(&ms, p + 4, 4);
+            motor_task_.setForce(torque, ms);
+            break;
+        }
+        case MSG_SET_TRIGGERS: {
+            if (len < 1 || p[0] > MAX_TRIGGERS || len < 1 + (size_t)p[0] * sizeof(Trigger)) break;
+            Trigger list[MAX_TRIGGERS];
+            memcpy(list, p + 1, p[0] * sizeof(Trigger));
+            motor_task_.setTriggers(list, p[0]);
+            break;
+        }
         case MSG_SET_LEDS: {
             if (len < 1) break;
             uint8_t count = p[0];
@@ -266,6 +281,7 @@ void CommTask::sendState() {
     s.flags = m.flags | (pressed_ ? SF_PRESSED : 0) | (strain_found_ && strain_delta_ != 0 ? SF_STRAIN_OK : 0);
     s.press_count = press_count_;
     s.profile_id = m.profile_id;
+    s.triggers = m.triggers;
     send(MSG_STATE, &s, sizeof(s));
 }
 

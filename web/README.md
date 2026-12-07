@@ -37,7 +37,7 @@ await dial.setProfile(
 	makeProfile({
 		period: (2 * Math.PI) / 24,
 		strength: 0.6,          // peak torque ratio of the landscape
-		energy: shapes.sine,    // or any (phase) => number, or an array of samples
+		energy: shapes.sine,    // shapeEnergy('rough', {grain: 12}), any (phase) => number, or an array of samples
 		viscous: 0.005,
 		clickAmp: 0.2,
 	})
@@ -163,9 +163,25 @@ Protocol versions 3 and 4 (104-byte profile header) add to the profile:
   motor turns the knob through a slipping clutch. The rotor's own drag is
   cancelled from the rotor globals, so the platter holds its speed even with a
   clutch torque of 0.02, and a hand that stops or scratches it feels the clutch
-  torque and little else. Pressing the knob brakes the drive and the free-wheel
+  torque and little else. Towards an end of a bounded
+  range the drive slows down and comes to lean on the stop without a knock, so
+  a dial that returns by itself rests there. Pressing the knob brakes the drive and the free-wheel
 - a power guard (global `BRAKE_DERATE`): torque that opposes the motion is cut
   as the speed rises, because braking a spinning motor spikes the supply current
+- host force (protocol 7): `dial.setForce(torque, holdMs?)` adds a torque (ratio,
+  at most `MAX_HOST_FORCE` 0.4) to the feel, eased over 5 ms. It goes back to 0
+  unless it is sent again within `holdMs` (default 100, at most 2000), so stream
+  it for as long as it should pull. For pulls that change slowly.
+- angle triggers (protocol 7): `dial.setTriggers([{angle, period?, amplitude,
+  durationMs, flags?}, ...])` places up to 16 pulses on the dial (frame of
+  `State.rawAngle`; `period` repeats it; `TF.ONE_SIDED`, `TF.CW_ONLY`,
+  `TF.CCW_ONLY`, `TF.AGAINST`). The knob fires them itself on crossing, so they
+  land on the spot at any speed, and every fire comes back as a `'trigger'`
+  event (`{index, state}`; counted in `State.triggers`, so none is lost between
+  two states). An empty list clears them. They stay when the profile changes.
+- end latch: a bounded knob that touched an end and bounced back a little
+  still reports exactly that end (within 0.17 rad, or 0.4 of a detent), until a
+  hand turns it away; the reported angle never leaves the range
 - rest hold (`SF.RESTING`): a knob nobody is turning reports a perfectly still
   angle (exactly `index * period` on a detent) and velocity 0. Bindings take
   discrete values from the index and write them with the step's decimals (0.3,
@@ -205,7 +221,13 @@ scrolling, motor driven, textures, switches, springs and landscapes, controls,
 driven by the page). Names are short so they fit their buttons; the tooltip
 has the longer description. The scrolling
 feels show a list that moves with the knob; the "driven by the page" feels send
-pulses on a timer. `test/presets.test.ts` runs every feel in the simulator
+pulses on a timer, or are small state machines in `src/demo/toys.ts` that watch
+the knob and answer with profiles, angle triggers, the host force, pulses and
+sounds (Phone, Safe, Music box, Reel, Wind-up, Fortune, Radio, Clock, Stove;
+`test/toys.test.ts` runs each against the simulator). Detent shapes can take
+coefficients (`shapeParams`, `shapeEnergy(name, values)`): the grain of `rough`
+(gravel to sandpaper), the width of `notch`, the tip-over of `hooke`; the
+composer shows them as sliders under the shape. `test/presets.test.ts` runs every feel in the simulator
 (sensor noise on): it must come to rest after a slow turn and after a flick,
 must not trip the oscillation guard and must stay within the torque limit.
 

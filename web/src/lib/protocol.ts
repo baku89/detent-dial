@@ -10,7 +10,10 @@
  * (flyEngage replaces the flywheel inertia of version 3). 3: flywheel, speed
  * fade and buzz, 104 bytes. 1: 80 bytes, none of these.
  */
-export const PROTOCOL_VERSION = 6 // 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
+export const PROTOCOL_VERSION = 7 // 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
+export const MAX_TRIGGERS = 16
+/** Largest torque (ratio) Msg.SET_FORCE adds. */
+export const MAX_HOST_FORCE = 0.4
 export const MAX_TABLE = 256
 export const MAX_FRAME = 400
 export const MAX_STREAM_HZ = 400
@@ -28,7 +31,36 @@ export const Msg = {
 	CALIBRATE: 0x16,
 	SET_GLOBAL: 0x17,
 	SET_LABEL: 0x18,
+	/** f32 torque (ratio), optional f32 hold_ms: a torque added to the feel until it times out. */
+	SET_FORCE: 0x19,
+	/** u8 count, then count * Trigger (18 bytes): pulses the device fires itself on crossing an angle. */
+	SET_TRIGGERS: 0x1a,
 } as const
+
+/** Trigger.flags */
+export const TF = {
+	/** One push instead of a push and pull. */
+	ONE_SIDED: 1,
+	/** Fires only when crossed in the positive direction. */
+	CW_ONLY: 2,
+	CCW_ONLY: 4,
+	/** The first push opposes the motion (a bump), whatever the sign of the amplitude. */
+	AGAINST: 8,
+} as const
+
+/** A pulse the device fires by itself when the knob crosses an angle (protocol 7). */
+export interface Trigger {
+	/** rad, in the frame of State.rawAngle */
+	angle: number
+	/** rad. > 0: repeats every period from `angle`; 0 or omitted: this one angle. */
+	period?: number
+	/** ratio */
+	amplitude: number
+	durationMs: number
+	/** TF.* */
+	flags?: number
+}
+export const TRIGGER_SIZE = 18
 
 /** Kinds of text for a board with a display (Msg.SET_LABEL). */
 export const Label = {NAME: 0, VALUE: 1} as const
@@ -169,6 +201,12 @@ export interface State {
 	flags: number
 	pressCount: number
 	profileId: number
+	/**
+	 * Angle triggers (protocol 7): low 4 bits count the triggers fired (wraps), high
+	 * 4 bits are the list position of the last one. `DetentDial` turns it into
+	 * 'trigger' events.
+	 */
+	triggers: number
 	/**
 	 * Estimated torque the hand applies, signed like `torque`, in output units
 	 * (after the torque limit). A finger braking a knob that turns in + reads
@@ -413,6 +451,7 @@ export function encodeState(s: State): Uint8Array {
 	v.setUint8(28, s.flags)
 	v.setUint8(29, s.pressCount & 0xff)
 	v.setUint8(30, s.profileId & 0xff)
+	v.setUint8(31, s.triggers & 0xff)
 	v.setFloat32(32, s.hand, true)
 	return buf
 }
@@ -431,6 +470,7 @@ export function decodeState(payload: Uint8Array): State | null {
 		flags: v.getUint8(28),
 		pressCount: v.getUint8(29),
 		profileId: v.getUint8(30),
+		triggers: v.getUint8(31),
 		hand: payload.length >= STATE_SIZE ? v.getFloat32(32, true) : 0,
 	}
 }
@@ -489,6 +529,54 @@ export function frameSetStream(rateHz: number): Uint8Array {
 	const b = new Uint8Array(2)
 	new DataView(b.buffer).setUint16(0, Math.max(0, Math.min(MAX_STREAM_HZ, Math.round(rateHz))), true)
 	return buildFrame(Msg.SET_STREAM, b)
+}
+
+/** A torque added to the feel; it eases back to 0 unless renewed within `holdMs` (default 100, at most 2000). */
+export function frameSetForce(torque: number, holdMs?: number): Uint8Array {
+	const b = new Uint8Array(holdMs === undefined ? 4 : 8)
+	const v = new DataView(b.buffer)
+	v.setFloat32(0, torque, true)
+	if (holdMs !== undefined) v.setFloat32(4, holdMs, true)
+	return buildFrame(Msg.SET_FORCE, b)
+}
+
+export function encodeTriggers(list: readonly Trigger[]): Uint8Array {
+	const n = Math.min(list.length, MAX_TRIGGERS)
+	const b = new Uint8Array(1 + n * TRIGGER_SIZE)
+	const v = new DataView(b.buffer)
+	b[0] = n
+	for (let i = 0; i < n; i++) {
+		const o = 1 + i * TRIGGER_SIZE
+		v.setFloat32(o, list[i].angle, true)
+		v.setFloat32(o + 4, list[i].period ?? 0, true)
+		v.setFloat32(o + 8, list[i].amplitude, true)
+		v.setFloat32(o + 12, list[i].durationMs, true)
+		b[o + 16] = (list[i].flags ?? 0) & 0xff
+	}
+	return b
+}
+
+export function decodeTriggers(payload: Uint8Array): Trigger[] {
+	if (payload.length < 1) return []
+	const v = new DataView(payload.buffer, payload.byteOffset, payload.byteLength)
+	const n = Math.min(payload[0], MAX_TRIGGERS, Math.floor((payload.length - 1) / TRIGGER_SIZE))
+	const out: Trigger[] = []
+	for (let i = 0; i < n; i++) {
+		const o = 1 + i * TRIGGER_SIZE
+		out.push({
+			angle: v.getFloat32(o, true),
+			period: v.getFloat32(o + 4, true),
+			amplitude: v.getFloat32(o + 8, true),
+			durationMs: v.getFloat32(o + 12, true),
+			flags: payload[o + 16],
+		})
+	}
+	return out
+}
+
+/** Replace the device's angle triggers (an empty list clears them). At most MAX_TRIGGERS. */
+export function frameSetTriggers(list: readonly Trigger[]): Uint8Array {
+	return buildFrame(Msg.SET_TRIGGERS, encodeTriggers(list))
 }
 
 /** `oneSided`: amplitude throughout instead of +amp then -amp (protocol 3; older firmware ignores it). */

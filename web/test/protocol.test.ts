@@ -209,12 +209,13 @@ describe('structs', () => {
 			flags: 0x19,
 			pressCount: 200,
 			profileId: 4,
+			triggers: 0x3a,
 			hand: -0.0625,
 		}
 		const b = encodeState(s)
 		expect(b.length).toBe(36)
 		expect([...b.subarray(0, 4)]).toEqual([0x40, 0xe2, 0x01, 0x00])
-		expect([...b.subarray(24, 31)]).toEqual([0xfd, 0xff, 0xff, 0xff, 0x19, 200, 4])
+		expect([...b.subarray(24, 32)]).toEqual([0xfd, 0xff, 0xff, 0xff, 0x19, 200, 4, 0x3a])
 		expect(decodeState(b)).toEqual(s)
 		// Protocol 5 and older send 32 bytes: no hand estimate.
 		expect(decodeState(b.subarray(0, 32))).toEqual({...s, hand: 0})
@@ -249,5 +250,35 @@ describe('structs', () => {
 		// Older firmware sends fewer globals: they are parsed by length.
 		expect(decodeInfo(b.subarray(0, 36))!.globals).toHaveLength(7)
 		expect(decodeInfo(b.subarray(0, 40))!.globals).toHaveLength(8) // protocol 5: no rotor model
+	})
+})
+
+describe('protocol 7: host force and angle triggers', () => {
+	it('frames', async () => {
+		const {FrameReader, frameSetForce, frameSetTriggers, decodeTriggers, Msg, TF, PROTOCOL_VERSION} = await import('../src/lib/protocol')
+		expect(PROTOCOL_VERSION).toBe(7)
+		const read = (frame: Uint8Array) => new FrameReader().push(frame)[0]
+		const f = read(frameSetForce(-0.25))
+		expect(f.type).toBe(0x19)
+		expect(f.type).toBe(Msg.SET_FORCE)
+		expect(f.payload.length).toBe(4)
+		expect(new DataView(f.payload.buffer, f.payload.byteOffset).getFloat32(0, true)).toBe(-0.25)
+		const g = read(frameSetForce(0.5, 250))
+		expect(g.payload.length).toBe(8)
+		expect(new DataView(g.payload.buffer, g.payload.byteOffset).getFloat32(4, true)).toBe(250)
+		const list = [
+			{angle: 0.5, period: 0.25, amplitude: 0.5, durationMs: 4, flags: TF.AGAINST | TF.CW_ONLY},
+			{angle: -2, amplitude: -0.25, durationMs: 8},
+		]
+		const t = read(frameSetTriggers(list))
+		expect(t.type).toBe(0x1a)
+		expect(t.payload.length).toBe(1 + 2 * 18)
+		expect(t.payload[0]).toBe(2)
+		expect(t.payload[17]).toBe(10) // flags of the first
+		expect(t.payload[18]).toBe(0) // reserved
+		expect(decodeTriggers(t.payload)).toEqual([list[0], {...list[1], period: 0, flags: 0}])
+		// At most 16, and an empty list clears.
+		expect(read(frameSetTriggers(Array.from({length: 20}, () => list[1]))).payload[0]).toBe(16)
+		expect([...read(frameSetTriggers([])).payload]).toEqual([0])
 	})
 })

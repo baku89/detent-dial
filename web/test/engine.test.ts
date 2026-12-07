@@ -1,8 +1,8 @@
 import {describe, expect, it} from 'vitest'
 import {Engine} from '../src/lib/engine'
 import {makeProfile, toWire, energyToTorque, torqueToEnergy} from '../src/lib/profile'
-import {Global, PF, SF} from '../src/lib/protocol'
-import {shapes} from '../src/lib/shapes'
+import {Global, PF, SF, TF} from '../src/lib/protocol'
+import {shapeEnergy, shapes} from '../src/lib/shapes'
 
 const DT = 0.001
 
@@ -159,6 +159,16 @@ describe('engine', () => {
 		const low = engine(wall, 0.5)
 		low.update(0.51, -2, DT)
 		expect(low.update(0.499, -2, DT)).toBeCloseTo(0.1 * (0.5 + 0.12 * 2), 4)
+		// A free wheel coasting into the end: a quarter of the knock (IMPACT_COASTING 0.25).
+		// (measured against the same run without a knock: the wheel's own torques cancel out)
+		const coasting = (endImpact: number) => {
+			const e = engine({...wall, endImpact, flyEngage: 6, flyCoupling: 0.05, flyDecay: 0.4})
+			for (let i = 0; i < 200; i++) e.update(0.9, 8, DT)
+			expect(e.flywheelSpeed).toBeGreaterThan(0)
+			e.update(0.99, 5, DT)
+			return e.update(1.001, 5, DT)
+		}
+		expect(coasting(0.1) - coasting(0)).toBeCloseTo(-0.25 * 0.1 * (0.5 + 0.12 * 5), 4)
 	})
 
 	it('a knob sitting on the edge with noise is not knocked again until it has come back inside', () => {
@@ -186,12 +196,17 @@ describe('engine', () => {
 		e.update(1.5, 0, DT) // way past: the origin slips by 0.4
 		expect(e.rawAngle).toBeCloseTo(1.1)
 		expect(e.angle).toBe(1)
-		// Coming back 0.1 leaves the wall immediately: no dead band.
+		// Coming back 0.1 leaves the wall immediately: no dead band in the torque.
 		e.update(1.4, 0, DT)
 		expect(e.rawAngle).toBeCloseTo(1.0)
 		e.update(1.3, 0, DT)
-		expect(e.angle).toBeCloseTo(0.9)
+		expect(e.rawAngle).toBeCloseTo(0.9)
 		expect(e.flags & SF.AT_MAX).toBe(0)
+		// The reported angle still reads the end this close to it (end latch), and
+		// follows once the knob is further away than 0.1 rad.
+		expect(e.angle).toBe(1)
+		for (let i = 0; i < 4000; i++) e.update(1.2, 0, DT)
+		expect(e.angle).toBeCloseTo(0.8, 4)
 	})
 
 	it('index changes with hysteresis', () => {
@@ -550,5 +565,112 @@ describe('engine', () => {
 		let t = 0
 		for (let i = 0; i < 6000; i++) t = e.update(0.02, 0, DT)
 		expect(Math.abs(t)).toBeLessThan(first * 0.2)
+	})
+})
+
+describe('protocol 7 in the engine', () => {
+	it('host force: added to the feel, limited to 0.4, eased in, gone when it is not renewed', () => {
+		const e = engine({})
+		e.setForce(0.2, 50)
+		expect(e.update(0, 0, DT)).toBeCloseTo(0.2 * (DT / 0.005), 4) // FORCE_TF 5 ms
+		let t = 0
+		for (let i = 0; i < 30; i++) t = e.update(0, 0, DT) // 30 ms
+		expect(t).toBeCloseTo(0.2, 2)
+		for (let i = 0; i < 80; i++) t = e.update(0, 0, DT) // past 50 ms: timed out and eased back
+		expect(Math.abs(t)).toBeLessThan(0.002)
+		e.setForce(-3)
+		for (let i = 0; i < 60; i++) t = e.update(0, 0, DT)
+		expect(t).toBeCloseTo(-0.4, 3)
+		for (let i = 0; i < 400; i++) t = e.update(0, 0, DT) // default hold 100 ms
+		expect(Math.abs(t)).toBeLessThan(0.002)
+		e.setForce(NaN)
+		expect(e.update(0, 0, DT)).toBeCloseTo(0, 3)
+	})
+	it('angle triggers: fire on crossing, once, with direction flags and a count in the state byte', () => {
+		const e = engine({})
+		e.setTriggers([
+			{angle: 0.1, period: 0.5, amplitude: 0.3, durationMs: 4},
+			{angle: 0.3, amplitude: 0.2, durationMs: 4, flags: TF.CW_ONLY | TF.ONE_SIDED},
+			{angle: 0.35, amplitude: 0.25, durationMs: 4, flags: TF.AGAINST | TF.ONE_SIDED},
+		])
+		const settle = () => {
+			for (let i = 0; i < 40; i++) e.update(e.rawAngle, 0, DT)
+		}
+		expect(e.update(0, 0, DT)).toBe(0) // the first update only notes where the knob is
+		expect(e.triggers).toBe(0)
+		// Up over 0.1: the periodic one fires (push, then pull).
+		expect(e.update(0.11, 1, DT)).toBeCloseTo(0.3, 4)
+		expect(e.triggers).toBe(0x01)
+		e.update(0.11, 1, DT)
+		expect(e.update(0.11, 1, DT)).toBeCloseTo(-0.3, 4) // 4 ms: two steps each way
+		settle()
+		// Resting on it with jitter inside the hysteresis (0.004 rad): nothing.
+		for (const a of [0.103, 0.098, 0.102, 0.097]) expect(e.update(a, 0, DT)).toBe(0)
+		expect(e.triggers).toBe(0x01)
+		// Back down over it: fires again.
+		expect(e.update(0.09, -1, DT)).toBeCloseTo(0.3, 4)
+		expect(e.triggers).toBe(0x02)
+		settle()
+		// Up over 0.3 (clockwise only, one-sided) and 0.35 (against the motion) in one step: both.
+		e.update(0.2, 1, DT)
+		settle()
+		expect(e.update(0.36, 1, DT)).toBeCloseTo(0.2 - 0.25, 4)
+		expect(e.triggers).toBe(0x25) // the last one was number 2; five fires so far
+		settle()
+		// Down over both: only the one without CW_ONLY, and it pushes the other way now.
+		expect(e.update(0.25, -1, DT)).toBeCloseTo(0.25, 4)
+		expect(e.triggers).toBe(0x26)
+		settle()
+		// The periodic one repeats every 0.5 rad.
+		e.update(0.55, 1, DT)
+		settle()
+		expect(e.update(0.61, 1, DT)).toBeCloseTo(0.3, 4)
+		// The count wraps at 16; clearing stops them.
+		e.setTriggers([])
+		settle()
+		expect(e.update(1.2, 1, DT)).toBe(0)
+	})
+})
+
+describe('the hooke shape', () => {
+	it('torque is linear in the distance from the detent, outside the tip-over', () => {
+		for (const tip of [0.1, 0.2]) {
+			const w = toWire(makeProfile({period: 0.5, strength: 1, energy: shapeEnergy('hooke', {tip}), tableLength: 256}))
+			const n = w.table.length
+			const peak = Math.max(...Array.from(w.table, Math.abs))
+			const a = 0.5 - tip / 2
+			let worst = 0
+			for (let i = 0; i < n; i++) {
+				const d = i < n / 2 ? i / n : i / n - 1 // signed distance from the detent, in periods
+				if (Math.abs(d) > a - 1.5 / n) continue
+				worst = Math.max(worst, Math.abs(w.table[i] / peak + d / a)) // torque = -d / a of the peak
+			}
+			expect(worst).toBeLessThan(0.02)
+			// Past the peak it falls to zero at the midpoint.
+			expect(Math.abs(w.table[n / 2])).toBeLessThanOrEqual(2)
+		}
+	})
+	it('at tip 0.5 it is the crest shape', () => {
+		const a = toWire(makeProfile({period: 0.5, strength: 1, energy: shapeEnergy('hooke', {tip: 0.5})}))
+		const b = toWire(makeProfile({period: 0.5, strength: 1, energy: shapes.crest}))
+		expect(Math.max(...Array.from(a.table, (v, i) => Math.abs(v - b.table[i])))).toBeLessThanOrEqual(1)
+	})
+	it('under the stiffness cap it takes more strength than crest: only its restoring slope counts', () => {
+		// Usable strength = cap / steepest restoring slope. Crest peaks a quarter period
+		// out (slope 4 / period), hooke at (1 - tip) / 2 of it (slope 2 / (1 - tip) / period).
+		const usable = (detents: number, energy: (p: number) => number) => {
+			const e = new Engine() // device defaults: stiffness cap 8, torque limit 0.5
+			e.setProfile(toWire(makeProfile({period: (2 * Math.PI) / detents, strength: 1, energy, initialAngle: 0})), 0)
+			return e.effectiveGain(0)
+		}
+		const got = [24, 12].map(n => [usable(n, shapes.crest), usable(n, shapeEnergy('hooke')), usable(n, shapeEnergy('hooke', {tip: 0}))])
+		// Measured: crest 0.46 and hooke 0.83 at 24 per turn, 0.92 and 1 at 12 (the same with tip 0).
+		// 24 per turn: crest is capped at about half strength, hooke at nearly all of it.
+		expect(got[0][0]).toBeGreaterThan(0.4)
+		expect(got[0][0]).toBeLessThan(0.56)
+		expect(got[0][1]).toBeGreaterThan(1.7 * got[0][0])
+		// 12 per turn: crest just touches the cap, hooke is not capped.
+		expect(got[1][0]).toBeGreaterThan(0.85)
+		expect(got[1][1]).toBeCloseTo(1, 2)
 	})
 })

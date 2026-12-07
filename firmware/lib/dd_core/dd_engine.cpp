@@ -16,6 +16,12 @@ static const float REST_BAND = 0.006f;       // rad (0.34 deg): encoder jitter s
 static const float REST_BAND_MAX = 0.03f;    // rad
 static const float REST_SNAP = 0.25f;        // share of the period around a detent that reads as the detent
 static const float REST_BLEND = 0.1f;        // s
+static const float IMPACT_DRIVEN_MARGIN = 1.0f;  // rad/s over the drive speed above which a hit counts as the hand's
+static const float IMPACT_COASTING = 0.25f;   // share of the knock left when a free wheel coasts into the end
+static const float FORCE_TF = 0.005f;         // s, easing of the host force
+static const float TRIGGER_HYST = 0.004f;     // rad
+static const float END_LATCH_TIME = 0.6f;     // s after leaving the end during which motion counts as rebound
+static const float END_LATCH_RANGE = 0.17f;   // rad (10 deg) from an end within which a knob that touched it still reads the end (a hard end with a knock throws the knob back 5 to 8 deg)
 static const float REST_EASE = 0.06f;        // s, how fast the held value eases to the valley bottom
 static const float REST_SNAP_MAX = 1.5f;     // rad, furthest valley bottom that a resting knob is taken to have reached
 static const float REST_EASE_PER_RAD = 0.3f; // s/rad
@@ -33,6 +39,9 @@ static const float FLY_AHEAD = 0.5f;          // rad/s ahead of the wheel at whi
 static const float FLY_RELATCH = 1.2f;        // rad/s faster than the wheel before a spinning wheel takes the knob's speed
 static const float FLY_DRAG_SHARE = 0.9f;     // share of the rotor drag the free-wheel cancels outright (the rest is learned)
 static const float DRIVE_DRAG_SHARE = 0.85f;  // share of the rotor drag cancelled outright while driven
+static const float DRIVE_END_DECEL = 10.0f;   // rad/s^2, slowing down of the drive ahead of an end
+static const float DRIVE_END_MARGIN = 0.01f;  // rad past the end the drive aims for, so it comes to lean on it
+static const float DRIVE_END_GAIN = 8.0f;     // 1/s
 static const float DRIVE_TRIM = 0.4f;         // share of the rotor drag the speed loop may add on top of the clutch torque
 static const float DRIVE_V0 = 0.5f;           // rad/s around standstill over which the cancelling turns over
 static const float REST_DRAG_MARGIN = 1.0f;   // a resting knob counts as let go where the landscape pushes less than the drag
@@ -130,6 +139,7 @@ bool Engine::setProfile(const Profile& p, float raw_angle) {
     theta_ = theta_e_ = value_angle_ = theta;
     resting_ = false;
     rest_time_ = rest_offset_ = 0;
+    end_latch_ = 0;
     index_ = h.period > 0 ? (int32_t)lroundf(theta / h.period) : 0;
     wall_ = 0;
     wall_armed_ = true;
@@ -155,6 +165,18 @@ bool Engine::setProfile(const Profile& p, float raw_angle) {
         }
     }
     return true;
+}
+
+void Engine::setForce(float torque, float hold_ms) {
+    if (!(torque == torque)) return;
+    force_target_ = clampf(torque, -MAX_HOST_FORCE, MAX_HOST_FORCE);
+    force_time_ = clampf(hold_ms > 0 ? hold_ms : 100.0f, 1, 2000) * 0.001f;
+}
+
+void Engine::setTriggers(const Trigger* list, size_t count) {
+    trigger_count_ = (uint8_t)(count > MAX_TRIGGERS ? MAX_TRIGGERS : count);
+    for (uint8_t i = 0; i < trigger_count_; i++) triggers_[i] = list[i];
+    trigger_init_ = true;
 }
 
 void Engine::pulse(float amp, float ms, bool biphasic) {
@@ -294,7 +316,13 @@ float Engine::update(float raw_angle, float velocity, float dt) {
                 // come back inside the range before it is armed again, so a knob resting on
                 // the edge does not tick with sensor noise.
                 if (h.end_impact > 0 && wall_armed_ && entry_speed_ > IMPACT_MIN_SPEED) {
-                    pulse(-wall * clampf(h.end_impact * (IMPACT_BASE + IMPACT_PER_SPEED * entry_speed_), 0, 1), IMPACT_MS, false);
+                    // A free wheel that eased into the end has no hand on it: the full
+                    // knock would throw the bare rotor back by several degrees.
+                    float amp = h.end_impact * (IMPACT_BASE + IMPACT_PER_SPEED * entry_speed_) * (fly_w_ != 0 ? IMPACT_COASTING : 1.0f);
+                    // A drive that brings the knob to this end gets none: the knock would
+                    // throw it back out, the drive would bring it in again, for ever.
+                    bool driven = h.drive_speed * wall > 0 && h.drive_torque > 0 && entry_speed_ < fabsf(h.drive_speed) + IMPACT_DRIVEN_MARGIN;
+                    if (!driven) pulse(-wall * clampf(amp, 0, 1), IMPACT_MS, false);
                     wall_armed_ = false;
                 }
                 if (entry_speed_ <= WALL_SLOW_ENTRY) entry_speed_ = 0;
@@ -409,11 +437,24 @@ float Engine::update(float raw_angle, float velocity, float dt) {
         float k = h.fly_coupling > 0 ? h.fly_coupling : 0.05f;
         float target = clampf(h.drive_speed, -FLY_MAX_SPEED, FLY_MAX_SPEED);
         float dir = target > 0 ? 1.0f : -1.0f;
+        // Driven towards an end, it slows down and arrives standing: a drive that kept
+        // pushing would fight the wall and tremble on its edge.
+        if (bounded) {
+            float dist = dir > 0 ? h.max_angle - theta : theta - h.min_angle;
+            // Close to the end the speed falls in proportion to the distance (a square
+            // root there is infinitely steep, and the loop hunts around it).
+            float d = fmaxf(dist + DRIVE_END_MARGIN, 0);
+            float vmax = fminf(sqrtf(2 * DRIVE_END_DECEL * d), DRIVE_END_GAIN * d);
+            if (fabsf(target) > vmax) {
+                target = dir * vmax;
+                if (vmax == 0) drive_i_ = 0;
+            }
+        }
         // The rotor's own drag is cancelled in whichever way the knob is moving, also when
         // a hand scratches it backwards, so the hand feels the clutch torque and little
         // else. At a standstill the cancelling points towards the target, or a weak
         // clutch could not break the platter loose again.
-        float s = clampf((feel_velocity_ * dir + DRIVE_V0) / DRIVE_V0, -1, 1) * dir;
+        float s = clampf((feel_velocity_ * dir + DRIVE_V0) / DRIVE_V0, -1, 1) * dir * clampf(fabsf(target) / DRIVE_V0, 0, 1);
         torque += DRIVE_DRAG_SHARE * rotorDrag(fabsf(feel_velocity_)) * s * (1 - brake);
         // The speed loop works inside the clutch torque plus a small trim for what the
         // drag model misses: that is all a hand has to overcome to hold or reverse it.
@@ -442,6 +483,35 @@ float Engine::update(float raw_angle, float velocity, float dt) {
         torque += amp * sinf(6.2831853f * buzz_phase_);
     }
 
+    // Host force: what the host adds on top of the feel. It has to be renewed, so a host
+    // that hangs or a cable that is pulled does not leave the knob pushing.
+    force_time_ -= dt;
+    if (force_time_ <= 0) force_target_ = 0;
+    force_ += (force_target_ - force_) * fminf(1.0f, dt / FORCE_TF);
+    torque += force_;
+
+    // Angle triggers: pulses the host has placed on the dial. Each keeps the cell it is
+    // in with a little hysteresis, so resting on a trigger does not chatter.
+    for (uint8_t i = 0; i < trigger_count_; i++) {
+        const Trigger& t = triggers_[i];
+        float period = t.period > 0 ? t.period : 1e6f;
+        float x = theta - t.angle;
+        if (trigger_init_) {
+            trigger_k_[i] = (int32_t)floorf(x / period);
+            continue;
+        }
+        int32_t up = (int32_t)floorf((x - TRIGGER_HYST) / period), down = (int32_t)floorf((x + TRIGGER_HYST) / period);
+        int dir = up > trigger_k_[i] ? 1 : (down < trigger_k_[i] ? -1 : 0);
+        if (dir == 0) continue;
+        trigger_k_[i] = dir > 0 ? up : down;
+        if ((dir > 0 && (t.flags & TF_CCW_ONLY)) || (dir < 0 && (t.flags & TF_CW_ONLY))) continue;
+        float amp = clampf(t.amplitude, -1, 1);
+        if (t.flags & TF_AGAINST) amp = -dir * fabsf(amp);
+        pulse(amp, t.duration_ms, !(t.flags & TF_ONE_SIDED));
+        trigger_byte_ = (uint8_t)((i << 4) | ((trigger_byte_ + 1) & 0x0F));
+    }
+    trigger_init_ = false;
+
     // Transient pulse.
     for (Pulse& p : pulses_) {
         if (p.t >= p.total) continue;
@@ -455,6 +525,31 @@ float Engine::update(float raw_angle, float velocity, float dt) {
     idle_ewma_ += (velocity - idle_ewma_) * fminf(1.0f, dt * 1.0f);
     // Reported value: a knob nobody is turning reads perfectly still, and on a detent it
     // reads the exact detent angle. The torque above keeps using the live angle.
+    // End latch: a knob that reached an end and bounced back a little (or was left a
+    // little short by friction) still reads the end. The latch lets go when the knob is
+    // turned away from the end, not by the rebound itself.
+    if (bounded && wall != 0) {
+        end_latch_ = wall;
+        end_rested_ = false;
+        end_latch_t_ = 0;
+    } else if (end_latch_ != 0) {
+        float end = end_latch_ > 0 ? h.max_angle : h.min_angle;
+        float range = END_LATCH_RANGE;
+        if (h.period > 0 && h.table_len >= 2 && h.strength > 0 && !(h.flags & PF_TABLE_SPAN)) range = fminf(range, 0.4f * h.period);
+        if (resting_) end_rested_ = true;
+        end_latch_t_ += dt;
+        // Let go when the knob is clearly away from the end, when it is still moving well
+        // after the rebound would have died, or when it had come to rest and is turned
+        // again. The last two are a hand; the rebound itself does none of them.
+        bool still_moving = end_latch_t_ > END_LATCH_TIME && !resting_ && fabsf(feel_velocity_) > REST_VELOCITY;
+        if (!bounded || fabsf(end - tv) > range || still_moving || (end_rested_ && !resting_)) {
+            end_latch_ = 0;
+            rest_offset_ = value_angle_ - tv;  // fades out, no jump
+            resting_ = false;
+            rest_time_ = 0;
+        }
+    }
+    const float end_angle = end_latch_ > 0 ? h.max_angle : h.min_angle;
     rest_time_ = fabsf(feel_velocity_) < REST_VELOCITY ? rest_time_ + dt : 0;
     if (!resting_ && rest_time_ > REST_DELAY) {
         resting_ = true;
@@ -463,7 +558,10 @@ float Engine::update(float raw_angle, float velocity, float dt) {
         rest_target_ = tv;
         rest_ease_ = REST_EASE;
         rest_band_ = REST_BAND;
-        if (h.table_len >= 2 && h.strength > 0 && wall == 0) {
+        if (end_latch_ != 0 && wall == 0) {
+            rest_target_ = end_angle;
+            rest_band_ = REST_BAND_MAX;
+        } else if (h.table_len >= 2 && h.strength > 0 && wall == 0) {
             // Where the landscape says the knob should be: the bottom of the valley it is
             // in. Friction leaves the real knob a little short of it, and pushing harder
             // to close the gap would only make it ring, so the value is taken as arrived.
@@ -472,7 +570,7 @@ float Engine::update(float raw_angle, float velocity, float dt) {
             if (h.period > 0 && !(h.flags & PF_TABLE_SPAN) && fabsf(tv - index_ * h.period) < REST_SNAP * h.period) {
                 x = index_ * h.period;
                 ok = true;
-            } else if (fabsf(land) < REST_DRAG_MARGIN * rotorDrag(0)) {
+            } else if (fabsf(land) < REST_DRAG_MARGIN * rotorDrag(0) + h.coulomb) {
                 // Only where the landscape pushes less than the motor's own friction: there
                 // the knob may have been let go. A stronger push means a hand is holding it.
                 for (int i = 0; i < 4; i++) {  // Newton steps down to zero torque
@@ -500,10 +598,13 @@ float Engine::update(float raw_angle, float velocity, float dt) {
         rest_value_ += (rest_target_ - rest_value_) * fminf(1.0f, dt / rest_ease_);
         if (fabsf(rest_target_ - rest_value_) < 1e-5f) rest_value_ = rest_target_;
         value_angle_ = rest_value_;
+    } else if (end_latch_ != 0) {
+        value_angle_ = end_angle;  // during the rebound
     } else {
         rest_offset_ -= rest_offset_ * fminf(1.0f, dt / REST_BLEND);
         value_angle_ = tv + rest_offset_;
     }
+    if (bounded) value_angle_ = clampf(value_angle_, h.min_angle, h.max_angle);
     if (fabsf(idle_ewma_) > IDLE_VELOCITY || fabsf(velocity) > 1.0f) idle_time_ = 0;
     else idle_time_ += dt;
     // At rest, let the friction bristle relax too so no torque is held for nothing.

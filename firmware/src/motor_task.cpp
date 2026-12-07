@@ -115,6 +115,13 @@ void MotorTask::run() {
                 case CommandType::PULSE:
                     engine_.pulse(command.a, command.b, command.id != 0);
                     break;
+                case CommandType::FORCE:
+                    engine_.setForce(command.a, command.b);
+                    break;
+                case CommandType::TRIGGERS:
+                    engine_.setTriggers(command.triggers, command.id);
+                    delete[] command.triggers;
+                    break;
                 case CommandType::GLOBAL:
                     engine_.setGlobal(command.id, command.a);
                     publishRotor();
@@ -191,6 +198,7 @@ void MotorTask::run() {
                 engine_.profile().h.min_angle,
                 engine_.profile().h.max_angle,
                 engine_.hand(),
+                engine_.triggers(),
             };
             xQueueOverwrite(snapshot_queue_, &s);
             last_publish = ms;
@@ -214,6 +222,19 @@ void MotorTask::setProfile(const dd::Profile& profile) {
 void MotorTask::pulse(float amp, float ms, bool biphasic) {
     Command command = {CommandType::PULSE, (uint8_t)biphasic, amp, ms, nullptr};
     xQueueSend(queue_, &command, 0);
+}
+
+void MotorTask::setForce(float torque, float hold_ms) {
+    Command command = {CommandType::FORCE, 0, torque, hold_ms, nullptr};
+    xQueueSend(queue_, &command, 0);
+}
+
+void MotorTask::setTriggers(const dd::Trigger* list, size_t count) {
+    if (count > dd::MAX_TRIGGERS) count = dd::MAX_TRIGGERS;
+    dd::Trigger* copy = new dd::Trigger[count ? count : 1];
+    memcpy(copy, list, count * sizeof(dd::Trigger));
+    Command command = {CommandType::TRIGGERS, (uint8_t)count, 0, 0, nullptr, copy};
+    if (xQueueSend(queue_, &command, pdMS_TO_TICKS(50)) != pdTRUE) delete[] copy;
 }
 
 void MotorTask::setGlobal(uint8_t id, float value) {

@@ -142,8 +142,63 @@ int main() {
         e.setProfile(p, 0);
         for (int i = 0; i < 100; i++) e.update(i * 0.01f, 1, dt);  // forced 1 rad past
         CHECK(fabsf(e.rawAngle() - 1.2f) < 1e-4f, "clutch caps penetration: %g", e.rawAngle());
-        e.update(0.99f - 0.21f, -1, dt);
-        CHECK(e.angle() < 1.0f, "leaving the wall moves the value at once: %g", e.angle());
+        // Turned away by a hand: after the rebound time the value follows again.
+        float th = 0.99f - 0.21f;
+        for (int i = 0; i < 600; i++) { th -= 1.0f * dt; e.update(th, -1, dt); }
+        CHECK(e.angle() < 0.9f, "leaving the wall the value follows: %g", e.angle());
+        // A small rebound that comes to rest still reads the end.
+        Engine e2;
+        e2.setProfile(p, 0);
+        for (int i = 0; i < 100; i++) e2.update(i * 0.0105f, 1, dt);   // into the wall
+        float back = 0.97f + 0.2f;  // clutch slipped by about 0.2: rest 0.03 inside the end
+        for (int i = 0; i < 1500; i++) e2.update(back, 0, dt);
+        CHECK(fabsf(e2.angle() - 1.0f) < 1e-5f, "a knob resting just inside the end it touched reads the end: %g (raw %g)", e2.angle(), e2.rawAngle());
+    }
+    // --- host force and angle triggers
+    {
+        Engine e;
+        Profile p = sine(0.1f, 0);
+        p.h.strength = 0;
+        e.setProfile(p, 0);
+        e.setForce(0.2f, 50);
+        float out = 0;
+        for (int i = 0; i < 40; i++) out = e.update(0, 0, dt);
+        CHECK(fabsf(out - 0.2f * 0.5f) < 0.02f, "host force is added: %g", out);
+        for (int i = 0; i < 200; i++) out = e.update(0, 0, dt);
+        CHECK(fabsf(out) < 0.005f, "host force times out: %g", out);
+        e.setForce(5, 50);
+        for (int i = 0; i < 40; i++) out = e.update(0, 0, dt);
+        CHECK(out < MAX_HOST_FORCE * 0.5f + 0.01f, "host force is limited: %g", out);
+        e.setForce(0, 50);
+        for (int i = 0; i < 100; i++) e.update(0, 0, dt);
+
+        Trigger tr[2] = {{0.5f, 0, 0.3f, 4, TF_AGAINST | TF_ONE_SIDED, 0}, {0, 0.2f, 0.2f, 4, TF_CW_ONLY, 0}};
+        e.setTriggers(tr, 2);
+        e.update(0.05f, 0, dt);
+        int fired = 0;
+        uint8_t last = e.triggers();
+        float th = 0.05f, peak = 0;
+        for (int i = 0; i < 1000; i++) {  // 0.05 -> 1.05 at 1 rad/s: crosses 0.2..1.0 (5) and 0.5 (1)
+            th += 1.0f * dt;
+            float o = e.update(th, 1, dt);
+            if (fabsf(th - 0.5f) < 0.006f) peak = fminf(peak, o);
+            if (e.triggers() != last) { fired++; last = e.triggers(); }
+        }
+        CHECK(fired == 6, "triggers fire once per crossing: %d", fired);
+        CHECK(peak < -0.1f, "the bump at 0.5 opposes the motion: %g", peak);
+        fired = 0;
+        for (int i = 0; i < 1000; i++) {  // back: only the single one fires
+            th -= 1.0f * dt;
+            e.update(th, -1, dt);
+            if (e.triggers() != last) { fired++; last = e.triggers(); }
+        }
+        CHECK(fired == 1, "direction filter: %d", fired);
+        fired = 0;
+        for (int i = 0; i < 2000; i++) {  // resting on a trigger with sensor noise
+            e.update(0.2f + ((i * 7919) % 13 - 6) * 0.0004f, 0, dt);
+            if (e.triggers() != last) { fired++; last = e.triggers(); }
+        }
+        CHECK(fired <= 1, "no chatter at rest on a trigger: %d", fired);
     }
     // --- backlash
     {

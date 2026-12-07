@@ -14,6 +14,8 @@ import {
 	frameSetLabel,
 	frameGetInfo,
 	framePulse,
+	frameSetForce,
+	frameSetTriggers,
 	frameSetGlobal,
 	frameSetLeds,
 	frameSetProfile,
@@ -21,6 +23,7 @@ import {
 	type Info,
 	type RGB,
 	type State,
+	type Trigger,
 	type WireProfile,
 } from './protocol'
 import type {Transport} from './transport'
@@ -36,6 +39,12 @@ export interface DialEvents {
 	press: State
 	/** State.index changed. */
 	index: State
+	/**
+	 * An angle trigger fired (see setTriggers). One event per fire, also when
+	 * several fired between two states; `index` is the list position of the last
+	 * one that fired by then.
+	 */
+	trigger: {index: number; state: State}
 }
 
 type Listener<T> = (payload: T) => void
@@ -175,6 +184,7 @@ export class DetentDial {
 					this.emit('state', s)
 					if (prev && prev.pressCount !== s.pressCount) this.emit('press', s)
 					if (prev && prev.index !== s.index && prev.profileId === s.profileId) this.emit('index', s)
+					if (prev) for (let n = (s.triggers - prev.triggers) & 0x0f; n > 0; n--) this.emit('trigger', {index: s.triggers >> 4, state: s})
 					break
 				}
 				case Msg.ACK: {
@@ -263,6 +273,24 @@ export class DetentDial {
 	/** A torque pulse: +amp then -amp over `durationMs`, or one-sided (amp throughout). */
 	async pulse(amplitude: number, durationMs = 6, oneSided = false): Promise<void> {
 		await this.send(framePulse(amplitude, durationMs, oneSided))
+	}
+
+	/**
+	 * A torque (ratio, at most MAX_HOST_FORCE either way) added to the feel: for
+	 * pulls that change slowly. It eases back to 0 unless it is sent again within
+	 * `holdMs` (default 100, at most 2000), so stream it while it should last.
+	 */
+	async setForce(torque: number, holdMs?: number): Promise<void> {
+		await this.send(frameSetForce(torque, holdMs))
+	}
+
+	/**
+	 * Pulses the device fires by itself when the knob crosses an angle (frame of
+	 * State.rawAngle; at most MAX_TRIGGERS; an empty list clears them). They land
+	 * on the spot at any speed, and each fire comes back as a 'trigger' event.
+	 */
+	async setTriggers(list: readonly Trigger[]): Promise<void> {
+		await this.send(frameSetTriggers(list))
 	}
 
 	async setLeds(colors: RGB[]): Promise<void> {

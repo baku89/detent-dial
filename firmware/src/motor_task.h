@@ -21,6 +21,7 @@ struct MotorSnapshot {
     uint8_t profile_flags;
     float period, min_angle, max_angle;
     float hand;
+    uint8_t triggers;
 };
 
 struct MotorAck {
@@ -36,6 +37,8 @@ class MotorTask : public Task<MotorTask> {
 
     void setProfile(const dd::Profile& profile);  // acked through takeAck()
     void pulse(float amp, float ms, bool biphasic);
+    void setForce(float torque, float hold_ms);
+    void setTriggers(const dd::Trigger* list, size_t count);
     void setGlobal(uint8_t id, float value);
     void runCalibration();
     void runDiagnosis();
@@ -52,12 +55,13 @@ class MotorTask : public Task<MotorTask> {
     void run();
 
    private:
-    enum class CommandType : uint8_t { PROFILE, PULSE, GLOBAL, CALIBRATE, DIAGNOSE, ROTOR, ROTOR_SAVE };
+    enum class CommandType : uint8_t { PROFILE, PULSE, FORCE, TRIGGERS, GLOBAL, CALIBRATE, DIAGNOSE, ROTOR, ROTOR_SAVE };
     struct Command {
         CommandType type;
         uint8_t id;
         float a, b;
         dd::Profile* profile;  // heap copy, freed by the motor task
+        dd::Trigger* triggers; // heap copy of id items, freed by the motor task
     };
 
     Configuration& configuration_;

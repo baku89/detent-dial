@@ -26,6 +26,9 @@ class Engine {
 
     // Biphasic: +amp for the first half, -amp for the second. Monophasic: amp throughout.
     void pulse(float amp, float ms, bool biphasic = true);
+    void setForce(float torque, float hold_ms);
+    void setTriggers(const Trigger* list, size_t count);
+    uint8_t triggers() const { return trigger_byte_; }
     void setPress(float press) { press_ = press; }
 
     // One control tick. Returns the torque ratio (-1..1), already scaled by G_TORQUE_LIMIT.
@@ -57,6 +60,9 @@ class Engine {
     bool wall_armed_ = true;
     float hand_ = 0, last_out_ = 0;
     float wall_cooldown_ = 0;
+    int end_latch_ = 0;
+    bool end_rested_ = false;
+    float end_latch_t_ = 0;
     int32_t index_ = 0;
     uint8_t flags_ = 0;
     float max_table_slope_ = 0;
@@ -70,6 +76,12 @@ class Engine {
         float amp = 0, total = 0, t = 0;
         bool biphasic = true;
     } pulses_[PULSES];
+
+    float force_ = 0, force_target_ = 0, force_time_ = 0;
+    Trigger triggers_[MAX_TRIGGERS];
+    int32_t trigger_k_[MAX_TRIGGERS];
+    uint8_t trigger_count_ = 0, trigger_byte_ = 0;
+    bool trigger_init_ = false;
 
     float last_velocity_ = 0, accel_ = 0, feel_velocity_ = 0;
     float friction_anchor_ = 0;

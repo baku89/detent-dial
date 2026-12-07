@@ -1,9 +1,10 @@
 import {describe, expect, it} from 'vitest'
-import {build, fromPreset, presets} from '../src/demo/composer'
+import {build, fromPreset, presets, shapeSamples} from '../src/demo/composer'
 import {DetentDial} from '../src/lib/dial'
 import {Engine} from '../src/lib/engine'
 import {makeProfile, toWire} from '../src/lib/profile'
 import {brakingForce, Global, SF} from '../src/lib/protocol'
+import {shapeValues} from '../src/lib/shapes'
 import {SimulatorTransport} from '../src/lib/simulator'
 
 // Every demo preset must be accepted by the engine and come to rest after
@@ -471,7 +472,8 @@ describe('a free-wheel running into its end', () => {
 		const sim = new SimulatorTransport({autoRun: false, rotor: {torqueDelay}})
 		const dial = new DetentDial({streamHz: 400})
 		await dial.connect(sim)
-		await dial.setProfile(build(c, true, true).binding.profile)
+		const built = build(c, true, true)
+		await dial.setProfile(built.binding.profile)
 		const w = dial.wireProfile!
 		sim.step(50)
 		// Walk to 2 rad before the upper end, then flick into it.
@@ -515,7 +517,7 @@ describe('a free-wheel running into its end', () => {
 			}
 			if (dial.state!.flags & SF.RUNAWAY) guard = true
 		}
-		return {sim, dial, released, arrival, hitAt, over, backAt, reversals, guard, rest: sim.rotorAngle - edge, w}
+		return {sim, dial, built, released, arrival, hitAt, over, backAt, reversals, guard, rest: sim.rotorAngle - edge, edge, w}
 	}
 	const DEG = Math.PI / 180
 	const cases = [
@@ -544,16 +546,104 @@ describe('a free-wheel running into its end', () => {
 				expect(r.guard).toBe(false)
 				expect(r.sim.engine.flywheelSpeed).toBe(0)
 				expect(Math.abs(r.sim.rotorSpeed)).toBeLessThan(0.01)
-				expect(r.dial.state!.angle).toBeLessThanOrEqual(r.w.maxAngle)
-				expect(r.dial.state!.angle).toBeGreaterThan(r.w.maxAngle - (delay ? 6 : 1) * DEG)
+				// Thrown back a little or not, it reads exactly the end (end latch).
+				expect(r.dial.state!.angle).toBe(Math.fround(r.w.maxAngle)) // float32 on the wire
+				expect(r.dial.state!.flags & SF.RESTING).toBeTruthy()
+				expect(r.built.binding.toValue(r.dial.state!)).toBe(r.built.binding.toValue({...r.dial.state!, angle: r.w.maxAngle}))
+				expect(r.built.format(r.dial.state!)).toBe(r.built.format({...r.dial.state!, angle: r.w.maxAngle}))
 			})
 		}
 	}
 })
 
+describe('the end latch', () => {
+	it('a hand turning back from the end sees the value follow within 0.5 s, without a step', async () => {
+		for (const speed of [0.2, 1, 4]) {
+			const sim = new SimulatorTransport({autoRun: false})
+			const dial = new DetentDial({streamHz: 400})
+			await dial.connect(sim)
+			await dial.setProfile(build(fromPreset(presets.find(p => p.name === 'List')!), true, true).binding.profile)
+			const w = dial.wireProfile!
+			sim.step(50)
+			sim.grab()
+			let a0 = sim.rotorAngle
+			// Into the end (a little past it), wait, then turn back 0.6 rad at a steady speed.
+			const past = a0 + (w.maxAngle - dial.state!.angle) + 0.03
+			for (let i = 1; i <= 2000; i++) {
+				sim.drag(a0 + ((past - a0) * i) / 2000)
+				sim.step(1)
+			}
+			sim.step(500)
+			expect(dial.state!.angle).toBe(Math.fround(w.maxAngle))
+			a0 = sim.rotorAngle
+			const edge = a0 + (w.maxAngle - dial.state!.rawAngle)
+			let last = dial.state!.angle
+			let step = 0
+			let follows = -1
+			const perState = (speed * 2.5) / 1000 // what the hand itself moves per state (400 Hz)
+			dial.on('state', s => {
+				step = Math.max(step, Math.abs(s.angle - last))
+				last = s.angle
+			})
+			const n = Math.round((0.6 / speed) * 1000)
+			for (let i = 1; i <= n + 600; i++) {
+				sim.drag(a0 - 0.6 * Math.min(1, i / n))
+				sim.step(1)
+				const behind = dial.state!.angle - (w.maxAngle - (edge - sim.rotorAngle))
+				// From when the knob is 0.17 rad off the end, the value is with it.
+				if (follows < 0 && edge - sim.rotorAngle > 0.02 && Math.abs(behind) < 0.01) follows = i
+			}
+			expect(follows).toBeGreaterThan(0)
+			// A slow hand is let go at 0.17 rad from the end; a faster one earlier.
+			expect(follows).toBeLessThan(Math.min(0.17 / speed, 0.6) * 1000 + 500)
+			// (the 0.17 rad it was held back fades in over 0.1 s: up to about 7 mrad per state on top of the hand)
+			expect(step).toBeLessThan(perState + 0.009)
+			expect(Math.abs(dial.state!.angle - (w.maxAngle - (edge - sim.rotorAngle)))).toBeLessThan(0.02)
+		}
+	})
+	it('a detented bounded feel resting one detent before the end still reads that detent', async () => {
+		const period = (10 * Math.PI) / 180
+		const sim = new SimulatorTransport({autoRun: false})
+		const dial = new DetentDial({streamHz: 400})
+		await dial.connect(sim)
+		await dial.setProfile(makeProfile({period, strength: 0.4, energy: p => -Math.cos(2 * Math.PI * p), bounded: true, minAngle: 0, maxAngle: 10 * period, initialAngle: 8 * period, endStiffness: 20, endDamping: 0.1}))
+		sim.step(200)
+		// Up to the end (touching the wall), then back by one detent and let go.
+		sim.grab()
+		let a0 = sim.rotorAngle
+		for (let i = 1; i <= 800; i++) {
+			sim.drag(a0 + ((2 * period + 0.03) * i) / 800)
+			sim.step(1)
+		}
+		sim.step(300)
+		expect(dial.state!.angle).toBe(Math.fround(10 * period))
+		expect(dial.state!.index).toBe(10)
+		a0 = sim.rotorAngle
+		for (let i = 1; i <= 300; i++) {
+			sim.drag(a0 - ((period + 0.03) * i) / 300)
+			sim.step(1)
+		}
+		sim.release()
+		sim.step(1500)
+		expect(dial.state!.index).toBe(9)
+		expect(dial.state!.flags & SF.RESTING).toBeTruthy()
+		expect(dial.state!.angle).toBeCloseTo(9 * period, 6)
+		// And let go right at the end it reads the end.
+		sim.grab()
+		a0 = sim.rotorAngle
+		for (let i = 1; i <= 300; i++) {
+			sim.drag(a0 + ((period + 0.02) * i) / 300)
+			sim.step(1)
+		}
+		sim.release()
+		sim.step(1500)
+		expect(dial.state!.angle).toBe(Math.fround(10 * period))
+	})
+})
+
 // Center-detent feels: level everywhere, one narrow notch in the middle.
 describe('the center notch', () => {
-	for (const name of ['Pan pot', 'Volume', 'EQ gain']) {
+	for (const name of ['EQ gain']) {
 		const p = presets.find(p => p.name === name)!
 		it(`${name}: the landscape is flat with one well at the center and no rim`, () => {
 			const w = toWire(build(fromPreset(p), true, true).binding.profile)
@@ -597,18 +687,18 @@ describe('the center notch', () => {
 				sim.step(2500)
 				return {s: dial.state!, text: b.format(dial.state!), value: b.binding.toValue(dial.state!) as number, held, w: dial.wireProfile!}
 			}
-			const center = name === 'Pan pot' ? 'C' : name === 'EQ gain' ? '0.0 dB' : '50%'
+			const center = '0.0 dB'
 			for (const off of [3, -4]) {
 				const r = await run(off)
 				expect(r.s.flags & SF.RESTING).toBeTruthy()
 				expect(Math.abs(r.s.angle - r.w.maxAngle / 2)).toBeLessThan(1e-5)
 				expect(r.value).toBe(0.5)
 				expect(r.text).toBe(center)
-				expect(Math.abs(r.held)).toBeGreaterThan(0.02) // the notch pulled while it was held off center
+				expect(Math.abs(r.held)).toBeGreaterThan(0.05) // the notch pulled while it was held off center
 			}
 			for (const off of [25, -40]) {
 				const r = await run(off)
-				expect(Math.abs(r.held)).toBeLessThan(0.02) // free: nothing pushes out here
+				expect(Math.abs(r.held)).toBeLessThan(0.03) // level: only the pot's dry friction (0.02) holds here
 				expect((r.s.angle - r.w.maxAngle / 2) * (180 / Math.PI)).toBeCloseTo(off, 0)
 				expect(r.text).not.toBe(center)
 			}
@@ -619,7 +709,7 @@ describe('the center notch', () => {
 // Potentiometer feels: heavy like damping grease, no clicks, under the stable
 // limit of 0.1 damping in all.
 describe('pot feels', () => {
-	for (const name of ['Pot', 'Hard walls', 'Volume', 'Pan pot', 'EQ gain']) {
+	for (const name of ['Pot', 'Hard walls', 'EQ gain']) {
 		it(`${name} is heavy to turn, has no clicks and stays where it is left`, async () => {
 			const p = presets.find(p => p.name === name)!
 			const profile = build(fromPreset(p), true, true).binding.profile
@@ -665,4 +755,50 @@ describe('pot feels', () => {
 			expect(Math.abs(sim.rotorAngle - left)).toBeLessThan(0.001)
 		})
 	}
+})
+
+// Gravel and Sandpaper are one shape, `rough`, with different coefficients.
+describe('the rough shape', () => {
+	// The wire tables of the two presets when they were separate shapes (gravel: 7 bumps, seed 11; sandpaper: 16 bumps, seed 5).
+	const before: Record<string, number[]> = {
+		Gravel: [-6, -12, -23, -32, -36, -37, -33, -25, -14, -6, -6, -12, -17, -20, -21, -19, -15, -9, -7, -24, -53, -77, -92, -96, -89, -71, -45, -13, 25, 65, 98, 120, 127, 120, 98, 65, 26, -4, -21, -34, -42, -45, -43, -36, -25, -11, 13, 44, 74, 94, 104, 101, 87, 62, 30, 3, -12, -22, -28, -32, -31, -27, -20, -11],
+		Sandpaper: [22, 52, 73, 52, 3, -41, -58, -41, -14, -8, -11, -8, 19, 71, 100, 71, 18, -10, -14, -10, -1, 6, 8, 6, -3, -15, -22, -15, -31, -90, -127, -90, -6, 68, 96, 68, 26, 21, 29, 21, 4, -6, -8, -6, 1, 7, 11, 7, -11, -44, -62, -44, -15, -8, -12, -8, -11, -28, -40, -28, -1, 25, 35, 25],
+	}
+	const table = (c: ReturnType<typeof fromPreset>) => Array.from(toWire(build(c, true, true).binding.profile).table)
+	for (const name of ['Gravel', 'Sandpaper']) {
+		it(`${name} is the rough shape and gives the table it gave before`, () => {
+			const p = presets.find(p => p.name === name)!
+			expect(p.shape).toBe('rough')
+			const now = table(fromPreset(p))
+			expect(now.length).toBe(before[name].length)
+			const diff = Math.max(...now.map((v, i) => Math.abs(v - before[name][i])))
+			expect(diff).toBe(0) // of 127
+		})
+	}
+	it('the grain sweeps from gravel to sandpaper without a jump, and the pattern is deterministic', () => {
+		const c = fromPreset(presets.find(p => p.name === 'Gravel')!)
+		const at = (grain: number, seed = 11) => shapeSamples('rough', {grain, seed})
+		let last = at(3)
+		let biggest = 0
+		for (let g = 3.02; g <= 16.001; g += 0.02) {
+			const s = at(g)
+			biggest = Math.max(biggest, ...s.map((v, i) => Math.abs(v - last[i])))
+			last = s
+		}
+		expect(biggest).toBeLessThan(0.15) // of a range of 2, per 0.02 of grain
+		expect(at(7)).toEqual(at(7))
+		expect(at(7, 5)).not.toEqual(at(7, 11))
+		// More grain: more bumps (zero crossings of the torque) per period, and a steeper table for the same strength.
+		const crossings = (s: number[]) => s.filter((v, i) => (v - s[(i + s.length - 1) % s.length]) * (s[(i + 1) % s.length] - v) < 0).length
+		expect(crossings(at(14))).toBeGreaterThan(crossings(at(4)))
+		// Out of range values are clamped to the shape's parameter range.
+		expect(shapeValues('rough', {grain: 99}).grain).toBe(16)
+		expect(shapeValues('rough')).toEqual({grain: 7, seed: 11})
+		expect(shapeValues('notch')).toEqual({width: 0.11})
+		expect(shapeValues('sine')).toEqual({})
+		expect(c.shapeOpts).toEqual({grain: 7, seed: 11})
+		// The notch width works the same way: the default is the old notch.
+		expect(shapeSamples('notch')).toEqual(shapeSamples('notch', {width: 0.11}))
+		expect(shapeSamples('notch', {width: 0.2})).not.toEqual(shapeSamples('notch'))
+	})
 })

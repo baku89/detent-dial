@@ -15,10 +15,12 @@ import {
 	SIMULATOR_HARDWARE,
 	SimulatorTransport,
 	WebSerialTransport,
+	shapeValues,
 	toWire,
 	type AutoConnectState,
 	type Info,
 	type PortId,
+	type Profile,
 	type RGB,
 	type ShapeName,
 	type WireProfile,
@@ -39,6 +41,8 @@ import {
 	type Preset,
 } from './composer'
 import {Trace} from './draw'
+import {isToy, toys, type Toy, type ToyIO} from './toys'
+import {ToyAudio} from './toySound'
 import {amend, freeze, initRecorder, LOG_SERVER, recordEvent, recordState, resetSamples, serverUp, type Context} from './recorder'
 
 export const dial = new DetentDial({streamHz: 200})
@@ -128,6 +132,7 @@ async function send(initial: boolean) {
 		wire.value = w
 		plot.setProfile({...w, initialAngle: 0}, 0)
 		updateLimitNote()
+		if (initial) startToy()
 	} catch (e) {
 		recordEvent('profile-error', {feel: feelName.value, error: (e as Error).message})
 		notify(`Profile not applied: ${(e as Error).message}`, 'error')
@@ -139,6 +144,67 @@ async function send(initial: boolean) {
 			void send(again)
 		}
 	}
+}
+
+// Feels driven by the page (toys.ts): the page watches the state and answers with
+// profiles, pulses and sounds. The composer's profile is only what the toy starts from.
+export const toy = shallowRef<Toy | null>(null)
+export const toyAudio = new ToyAudio()
+const MUTE_KEY = 'detent-dial.mute'
+/** Sounds of the page-driven feels off (kept across reloads). */
+export const toyMuted = ref(localStorage.getItem(MUTE_KEY) === '1')
+toyAudio.setMuted(toyMuted.value)
+export function setToyMuted(on: boolean) {
+	toyMuted.value = on
+	localStorage.setItem(MUTE_KEY, on ? '1' : '0')
+	toyAudio.setMuted(on)
+	if (!on) toyAudio.start() // from the click: browsers need a gesture
+}
+// Profiles and triggers go out in the order the toy gave them: the triggers are
+// placed in the frame of the profile before them. Force and pulses go at once.
+let toyChain: Promise<unknown> = Promise.resolve()
+const toyIO: ToyIO = {
+	setProfile(p: Profile) {
+		toyChain = toyChain.then(async () => {
+			try {
+				const w = toWire({...p, profileId: (profileId = (profileId + 1) & 0xff)})
+				if (dial.connected) await dial.setProfile(w)
+				recordEvent('profile', {feel: feelName.value, by: 'page', profile: wireJson(w)})
+				wire.value = w
+				plot.setProfile({...w, initialAngle: 0}, 0)
+				updateLimitNote()
+			} catch (e) {
+				recordEvent('profile-error', {feel: feelName.value, error: (e as Error).message})
+			}
+		})
+	},
+	setTriggers(list) {
+		toyChain = toyChain.then(() => (connected.value ? dial.setTriggers(list).catch(() => {}) : undefined))
+	},
+	pulse(amp, ms, oneSided) {
+		if (connected.value) dial.pulse(amp, ms, oneSided).catch(() => {})
+	},
+	setForce(torque, holdMs) {
+		if (connected.value) dial.setForce(torque, holdMs).catch(() => {})
+	},
+	sound: s => toyAudio.play(s),
+	now: () => performance.now(),
+	random: Math.random,
+	timeOfDay() {
+		const d = new Date()
+		return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds()
+	},
+}
+function startToy() {
+	toyAudio.quiet()
+	const id = composer.host
+	// Triggers and the force outlive a profile: take them off the knob for an ordinary feel.
+	if (toy.value && !isToy(id)) {
+		toyIO.setTriggers([])
+		toyIO.setForce(0)
+	}
+	toy.value = isToy(id) ? toys[id](toyIO) : null
+	toy.value?.start()
 }
 
 function updateLimitNote() {
@@ -168,6 +234,7 @@ export function nudge(delta: number) {
 export function selectPreset(p: Preset) {
 	Object.assign(composer, fromPreset(p))
 	activePreset.value = p.name
+	if (isToy(p.host)) toyAudio.start() // from the click or key: browsers need a gesture
 	apply(true)
 }
 
@@ -225,7 +292,7 @@ function morse(code: string): {period: number; beats: Beat[]} {
 	}
 	return {period: t + 6 * MORSE_UNIT, beats}
 }
-const hostPatterns: Record<HostPattern, {period: number; beats: Beat[]}> = {
+const hostPatterns: Partial<Record<HostPattern, {period: number; beats: Beat[]}>> = {
 	metronome: {period: 2000, beats: [[0, 0.5, 8], [500, 0.25, 5], [1000, 0.25, 5], [1500, 0.25, 5]]},
 	heartbeat: {period: 1000, beats: [[0, 0.45, 40], [190, 0.3, 30]]},
 	morse: morse('... --- ...'),
@@ -235,8 +302,8 @@ watch(
 	() => composer.host,
 	host => {
 		clearInterval(hostTimer)
-		if (!host) return
-		const {period, beats} = hostPatterns[host]
+		if (!host || isToy(host)) return
+		const {period, beats} = hostPatterns[host]!
 		const start = performance.now()
 		let last = -1
 		hostTimer = window.setInterval(() => {
@@ -258,7 +325,17 @@ watch(
 export function setShape(name: ShapeName) {
 	if (name === composer.shape) return
 	composer.shape = name
+	composer.shapeOpts = shapeValues(name)
 	composer.samples = shapeSamples(name)
+	activePreset.value = null
+	apply(false)
+}
+
+/** A coefficient of the current shape (e.g. the grain of `rough`). */
+export function setShapeOpt(key: string, value: number) {
+	if (composer.shape === 'custom' || composer.shapeOpts[key] === value) return
+	composer.shapeOpts = shapeValues(composer.shape, {...composer.shapeOpts, [key]: value})
+	composer.samples = shapeSamples(composer.shape, composer.shapeOpts)
 	activePreset.value = null
 	apply(false)
 }
@@ -593,6 +670,7 @@ function finishBootLog() {
 	}, 3000)
 }
 void initRecorder()
+dial.on('trigger', t => toy.value?.trigger?.(t.index, t.state))
 dial.on('info', takeInfo)
 // Board with a display: it draws the dial itself and gets the feel name and the
 // value readout from here. The value is resent a few times a second even when
@@ -616,8 +694,9 @@ watch([hasDisplay, feelName], sendName)
 dial.on('state', s => {
 	trace.push(s.torque, s.hand)
 	recordState(s)
+	toy.value?.state(s)
 	if (hasDisplay.value) {
-		const text = built.value.format(s)
+		const text = toy.value ? toy.value.text : built.value.format(s)
 		const now = performance.now()
 		const since = now - sentValueAt
 		if ((text !== sentValue && since >= 50) || since >= 300) {

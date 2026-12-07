@@ -13,7 +13,7 @@ import {
 } from 'tweeq'
 import {computed, ref} from 'vue'
 
-import {Global, PF, shapes, type ShapeName} from '../lib'
+import {Global, PF, shapeParams, shapes, type ShapeName} from '../lib'
 import CanvasView from './CanvasView.vue'
 import {
 	EDITOR_SAMPLES,
@@ -34,6 +34,7 @@ import {
 	setFeel,
 	setOpt,
 	setShape,
+	setShapeOpt,
 	setType,
 	shapeEdited,
 	shown,
@@ -49,11 +50,11 @@ const shapeIcons: Record<string, string> = {
 	notch: 'mdi:square-wave',
 	plateau: 'mdi:stairs',
 	crest: 'mdi:triangle-wave',
+	hooke: 'mdi:chart-line-variant',
 	ratchet: 'mdi:sawtooth-wave',
 	twoScale: 'mdi:ruler',
 	cam: 'mdi:chart-bell-curve-cumulative',
-	gravel: 'mdi:dots-grid',
-	sandpaper: 'mdi:grain',
+	rough: 'mdi:grain',
 }
 const shapeLabels: Record<string, string> = {twoScale: 'Coarse and fine'}
 const shapeLabel = (n: string) => shapeLabels[n] ?? n[0].toUpperCase() + n.slice(1)
@@ -171,6 +172,24 @@ function onUp() {
 					:icons="shapeNames.map(n => shapeIcons[n])"
 					align="left"
 					@update:model-value="setShape($event as ShapeName)"
+				/>
+			</Parameter>
+			<Parameter
+				v-for="sp in composer.shape === 'custom' ? [] : (shapeParams[composer.shape] ?? [])"
+				:key="composer.shape + sp.key"
+				:label="sp.label"
+				:hint="sp.hint"
+			>
+				<InputNumber
+					:data-shape-opt="sp.key"
+					:model-value="composer.shapeOpts[sp.key] ?? sp.default"
+					:min="sp.min"
+					:max="sp.max"
+					:step="sp.step"
+					:precision="sp.step >= 1 ? 0 : sp.step >= 0.1 ? 1 : 3"
+					clamp-min
+					clamp-max
+					@update:model-value="setShapeOpt(sp.key, $event)"
 				/>
 			</Parameter>
 			<li class="wide">

@@ -27,7 +27,7 @@ def run(d, kick=0.0, kick_ms=30, secs=1.5, hz=200, table='sine', n=64, push=0, *
     while time.time() < end:
         for t, p in d.poll():
             if t == dd.MSG['STATE']:
-                rows.append(struct.unpack('<I5fiBBBxf', p))
+                rows.append(struct.unpack('<I5fiBBBBf', p))
     d.send(dd.MSG['SET_STREAM'], struct.pack('<H', 0))
     return ack, rows
 
