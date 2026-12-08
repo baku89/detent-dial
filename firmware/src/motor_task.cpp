@@ -1,6 +1,6 @@
 // Detent Dial motor task: SimpleFOC torque control driven by dd::Engine.
 // Derived from SmartKnob motor_task.cpp (Copyright 2022 Scott Bezek, Apache 2.0);
-// calibrate() is upstream code. Modifications Copyright 2026 Baku Hashimoto, GPL-3.0-or-later.
+// calibrate() is upstream code. Modifications Copyright 2026 Baku Hashimoto, MIT.
 #include "motor_task.h"
 
 #include "rotor_store.h"

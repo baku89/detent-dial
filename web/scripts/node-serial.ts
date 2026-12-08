@@ -1,6 +1,6 @@
 // Node transport over the `serialport` package, for scripts and tests against
 // the real knob. Same Transport interface as WebSerialTransport.
-// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. MIT.
 
 import {SerialPort} from 'serialport'
 

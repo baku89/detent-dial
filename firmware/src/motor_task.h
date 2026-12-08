@@ -1,6 +1,6 @@
 // Detent Dial motor task: SimpleFOC torque control driven by dd::Engine.
 // Derived from SmartKnob motor_task.h (Copyright 2022 Scott Bezek, Apache 2.0).
-// Modifications Copyright 2026 Baku Hashimoto, GPL-3.0-or-later.
+// Modifications Copyright 2026 Baku Hashimoto, MIT.
 #pragma once
 
 #include <Arduino.h>

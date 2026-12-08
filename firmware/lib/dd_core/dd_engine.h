@@ -1,7 +1,7 @@
 // Detent Dial haptic engine: turns (angle, velocity) into a torque command.
 // Portable C++ (no Arduino dependency) so it can be unit-tested on the host.
 // web/src/engine.ts is a line-by-line port used by the browser simulator.
-// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. MIT.
 #pragma once
 #include "dd_protocol.h"
 

@@ -33,7 +33,7 @@ The original SmartKnob is under the Apache License 2.0 (software, electronics, d
 
 The parts added in Detent Dial (Copyright 2026 Baku Hashimoto):
 
-- Firmware and browser code: GPL-3.0-or-later
+- Firmware and browser code: MIT (GPL-3.0-or-later until 2026-12-08)
 - Circuit board: CERN-OHL-S-2.0
 - Mechanical parts and documentation: CC BY-SA 4.0
 

@@ -1,6 +1,6 @@
 # Detent Dial firmware
 
-Based on the firmware of SmartKnob (Copyright 2022 Scott Bezek, Apache 2.0, https://github.com/scottbez1/smartknob). `src/upstream/` holds copies of the original files, still under Apache 2.0. Everything else (Copyright 2026 Baku Hashimoto) is GPL-3.0-or-later.
+Based on the firmware of SmartKnob (Copyright 2022 Scott Bezek, Apache 2.0, https://github.com/scottbez1/smartknob). `src/upstream/` holds copies of the original files, still under Apache 2.0. Everything else (Copyright 2026 Baku Hashimoto) is MIT.
 
 ## Layout
 

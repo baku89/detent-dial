@@ -1,5 +1,5 @@
 // Detent Dial firmware entry point. Based on SmartKnob (Copyright 2022 Scott Bezek, Apache 2.0).
-// Modifications Copyright 2026 Baku Hashimoto, GPL-3.0-or-later.
+// Modifications Copyright 2026 Baku Hashimoto, MIT.
 #include <Arduino.h>
 
 #include "comm_task.h"

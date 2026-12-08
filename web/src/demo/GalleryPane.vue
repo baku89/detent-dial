@@ -1,5 +1,5 @@
 <!-- The gallery of feels, grouped by category. -->
-<!-- Copyright 2026 Baku Hashimoto. GPL-3.0-or-later. -->
+<!-- Copyright 2026 Baku Hashimoto. MIT. -->
 <script setup lang="ts">
 import {Icon, InputButton} from 'tweeq'
 

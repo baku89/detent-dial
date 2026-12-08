@@ -1,6 +1,6 @@
 // In-browser knob: the haptic engine plus a rotor model, speaking the same
 // binary protocol as the firmware so the library code path is identical.
-// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. MIT.
 
 import {defaultGlobals, Engine} from './engine'
 import {

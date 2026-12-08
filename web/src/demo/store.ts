@@ -1,5 +1,5 @@
 // Demo state: the device connection, the composer and what is on the knob now.
-// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. MIT.
 
 import {computed, reactive, ref, shallowRef, watch} from 'vue'
 

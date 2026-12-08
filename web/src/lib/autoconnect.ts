@@ -1,5 +1,5 @@
 // Connects to an already granted serial port by itself, and again after it drops.
-// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. MIT.
 
 /** USB ids of a port, as SerialPort.getInfo() gives them. */
 export interface PortId {

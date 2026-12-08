@@ -1,6 +1,6 @@
 // Composer: the demo's single source of truth. Parameter type + options +
 // detent shape + feel sliders -> a binding (profile and value mapping).
-// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. MIT.
 
 import type {ToyId} from './toys'
 import {autoMarkOffset, makeProfile, params, shapeEnergy, shapeValues, well, type Binding, type Profile, type ShapeName, type ShapeValues, type State} from '../lib'

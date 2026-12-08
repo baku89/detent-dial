@@ -1,5 +1,5 @@
 // The feel last set by a host (profile and globals), kept on FFat so the knob comes
-// back with it after a power cycle. Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
+// back with it after a power cycle. Copyright 2026 Baku Hashimoto. MIT.
 #pragma once
 #include <FFat.h>
 

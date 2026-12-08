@@ -255,7 +255,7 @@ onMounted(() => void useSimulator().then(startAutoConnect))
 			<footer>
 				Based on
 				<a href="https://github.com/scottbez1/smartknob" target="_blank" rel="noopener">SmartKnob</a>
-				by Scott Bezek (Apache 2.0 / CC BY 4.0), modified. Detent Dial by baku89, GPL-3.0-or-later. UI:
+				by Scott Bezek (Apache 2.0 / CC BY 4.0), modified. Detent Dial by baku89, MIT. UI:
 				<a href="https://github.com/baku89/tweeq" target="_blank" rel="noopener">Tweeq</a>.
 			</footer>
 		</div>

@@ -1,6 +1,6 @@
 // Parameter bindings: describe what the knob controls, get a profile and the
 // mapping between State and a value.
-// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. MIT.
 
 import {makeProfile, type EnergyInput, type Profile} from './profile'
 import type {State} from './protocol'

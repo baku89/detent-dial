@@ -1,5 +1,5 @@
 // DetentDial: the device object. Framing, acks and events over any Transport.
-// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. MIT.
 
 import {toWire, type Profile} from './profile'
 import {

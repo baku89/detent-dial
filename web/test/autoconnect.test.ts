@@ -1,5 +1,5 @@
 // Auto-connect state machine, with a fake serial object (no real port).
-// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. MIT.
 
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 

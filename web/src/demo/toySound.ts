@@ -1,5 +1,5 @@
 // Sounds for the page-driven feels: a few synthesized blips, no assets.
-// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. MIT.
 
 import type {ToySound} from './toys'
 

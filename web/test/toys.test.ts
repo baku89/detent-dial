@@ -1,6 +1,6 @@
 // The page-driven feels (src/demo/toys.ts) against the simulator: each one does
 // its thing, never trips the oscillation guard, and comes to rest.
-// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. MIT.
 
 import {describe, expect, it} from 'vitest'
 

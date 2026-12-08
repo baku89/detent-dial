@@ -3,7 +3,7 @@
 // Anything tied to an angle is a trigger (the knob fires it on the spot), slowly
 // varying pulls are the host force, and only what is tied to time is a pulse. No DOM and no timers
 // here: time comes in through `now()`, so they run in a test with the simulator.
-// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. MIT.
 
 import {makeProfile, SF, shapes, TF, well, type Profile, type State, type Trigger} from '../lib'
 

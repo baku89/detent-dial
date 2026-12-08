@@ -1,5 +1,5 @@
 // Detent Dial wire protocol. Mirrors firmware/lib/dd_core/dd_protocol.h.
-// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. MIT.
 //
 // Framing: COBS([type u8][payload ...][crc16-ccitt LE]) followed by 0x00.
 // Little-endian, float32. Angles in radians (positive = clockwise seen from

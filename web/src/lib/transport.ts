@@ -1,5 +1,5 @@
 // Transports carry raw protocol bytes between the library and a device.
-// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. MIT.
 
 /**
  * A byte pipe. The library does all framing, so a transport only moves bytes

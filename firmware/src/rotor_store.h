@@ -1,5 +1,5 @@
 // Rotor model (inertia and drag) kept in its own small file on FFat, next to the
-// upstream configuration. Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
+// upstream configuration. Copyright 2026 Baku Hashimoto. MIT.
 #pragma once
 #include <FFat.h>
 

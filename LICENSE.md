@@ -16,15 +16,21 @@ are derived from SmartKnob say so in place.
 
 ## Detent Dial
 
-Copyright 2026 Baku Hashimoto. The modifications and additions are
-released under copyleft licenses:
+Copyright 2026 Baku Hashimoto. The modifications and additions are released under
+these licenses:
 
 | Part | Folder | License |
 |---|---|---|
-| Firmware, browser library and demo, scripts | `firmware/`, `web/`, scripts under `easyeda/` | GNU General Public License v3.0 or later (`LICENSES/GPL-3.0-or-later.txt`) |
+| Firmware, browser library and demo, scripts | `firmware/`, `web/`, scripts under `easyeda/` | MIT License (`LICENSES/MIT.txt`) |
 | Circuit board (schematic, layout, fabrication files) | `easyeda/`, `fab/` | CERN Open Hardware Licence Version 2, Strongly Reciprocal (`LICENSES/CERN-OHL-S-2.0.txt`) |
 | Mechanical parts | `cad/` | Creative Commons Attribution-ShareAlike 4.0 International (`LICENSES/CC-BY-SA-4.0.txt`) |
 | Documentation | `docs/`, README files | Creative Commons Attribution-ShareAlike 4.0 International |
+
+Until 2026-12-08 the software was released under the GNU General Public License
+v3.0 or later. From then on it is under the MIT License, so that it can be used in
+MIT projects such as [bndr](https://github.com/baku89/bndr-js) and
+[Glisp](https://github.com/baku89/glisp). Copies obtained before that keep the
+license they came with.
 
 ## Additional permission for SmartKnob
 

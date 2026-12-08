@@ -3,7 +3,7 @@
 Browser library and demo for the Detent Dial haptic knob. Based on
 [SmartKnob](https://github.com/scottbez1/smartknob) by Scott Bezek
 (Copyright 2022 Scott Bezek, Apache 2.0 / CC BY 4.0), modified.
-This code: Copyright 2026 Baku Hashimoto, GPL-3.0-or-later.
+This code: Copyright 2026 Baku Hashimoto, MIT.
 
 ```
 npm install

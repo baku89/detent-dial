@@ -1,4 +1,4 @@
-// Detent Dial wire protocol. Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
+// Detent Dial wire protocol. Copyright 2026 Baku Hashimoto. MIT.
 //
 // Framing (serial): COBS([type u8][payload ...][crc16-ccitt LE]) followed by 0x00.
 // All multi-byte fields are little-endian. Floats are IEEE754 binary32.

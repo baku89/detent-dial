@@ -1,7 +1,7 @@
 // Detent Dial haptic engine. Line-by-line port of
 // firmware/lib/dd_core/dd_engine.cpp, used by the browser simulator and for
 // plotting. Keep the two in sync.
-// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. MIT.
 
 import {Global, MAX_HOST_FORCE, MAX_TABLE, MAX_TRIGGERS, PF, SF, TF, type Trigger, type WireProfile} from './protocol'
 

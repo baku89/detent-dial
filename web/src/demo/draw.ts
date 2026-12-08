@@ -1,5 +1,5 @@
 // Canvas drawing for the demo: dial, energy landscape, torque trace, shape editor.
-// Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
+// Copyright 2026 Baku Hashimoto. MIT.
 
 import {colorHex, Engine, Global, PF, SF, type RGB, type State, type WireProfile} from '../lib'
 
