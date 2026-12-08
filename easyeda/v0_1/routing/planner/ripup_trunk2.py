@@ -1,6 +1,6 @@
 import json, math
 b = json.load(open('rb11.json'))['board']
-pre = json.load(open('/Users/baku/Dropbox/Works/2026/28_hapticknob/easyeda/routing/beam_prewire.json'))
+pre = json.load(open('/Users/baku/Dropbox/Works/2026/28_detentdial/easyeda/v0_1/routing/beam_prewire.json'))
 MIL = .0254
 preseg = [((i[3]*MIL, i[4]*MIL), (i[5]*MIL, i[6]*MIL)) for i in pre if i[0] == 'L']
 RIP = set("SOA SOB SOC INHA INHB INHC INL_EN IMOT_SENSE USB_DP USB_DN CC1 CC2 BOOT".split())
@@ -16,7 +16,7 @@ for t in b['copper']['fixed']['tracks'] + b['copper']['editable'].get('tracks', 
 for v in b['copper']['fixed']['vias'] + b['copper']['editable'].get('vias', []):
     if v.get('net') in RIP: vi.append(v['id'])
 print(len(tr), len(vi))
-json.dump({'lines': tr, 'arcs': tr, 'vias': vi}, open('/Users/baku/Dropbox/Works/2026/28_hapticknob/easyeda/routing/ripup_trunk2.json', 'w'))
+json.dump({'lines': tr, 'arcs': tr, 'vias': vi}, open('/Users/baku/Dropbox/Works/2026/28_detentdial/easyeda/v0_1/routing/ripup_trunk2.json', 'w'))
 # simulate: write rb11r.json without them
 for g in ('fixed', 'editable'):
     c = b['copper'][g]

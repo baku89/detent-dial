@@ -50,7 +50,7 @@ Values read from the Edge.Cuts and hole coordinates in `smartknob/electronics/vi
 
 - 66mm square, corner R3.5 (concentric with the screw holes in the four corners), no diagonal cuts. The dimensions of the island, slits, beams and motor wire slot are the same as in the original design
 - However, the slits and beams are rotated by -45° so that the beams point to the four corners. The slot and the M1.6 holes keep their original orientation (the slot is on the right. As on the original board, this is to place the motor connector near the slot). This is to place USB-C at the center of the bottom edge (the strain resistors beyond the beams reach 27.5mm from the center, so USB-C cannot be placed on the extension of a beam)
-- Generation script: `easyeda/layout/outline_geom.py` (coordinates in `outline.json`)
+- Generation script: `easyeda/v0_1/layout/outline_geom.py` (coordinates in `outline.json`)
 - Screw holes in the four corners: M3, (±29.5, ±29.5), hole φ3.2, pad φ6.0. No parts are placed within a radius of 3.5mm, for the screw head and nut
 - M1.6 (motor mount fixing): (-10.25, 0), (5.13, ±8.88). The center of the wiring slot is (8.75, 0). Both are the same as in the original design
 - The original round hole (for the display wiring) is removed

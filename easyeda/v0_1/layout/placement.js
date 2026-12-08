@@ -1,4 +1,4 @@
-// Haptic knob main board placement (66 mm square, flexure rotated -45 deg so beams point to the corners).
+// Detent Dial main board placement (66 mm square, flexure rotated -45 deg so beams point to the corners).
 // Native EasyEDA frame is y-up. DSL offsets are y-down. SY converts native y to DSL fixed y (verified by preview).
 const SY = -1;
 const MECH_PREVIEW = false;

@@ -7,7 +7,7 @@ from geom import prim_pts
 MIL = 0.0254
 KEEP = {'VSYS', 'VMOT', 'VMOT_RAW', 'MOT_A', 'MOT_B', 'MOT_C', '3V3'}
 DROP_3V3 = []   # filled by caller: list of point pairs for 3V3 pieces to be removed
-pre = json.load(open('/Users/baku/Dropbox/Works/2026/28_hapticknob/easyeda/routing/beam_prewire.json'))
+pre = json.load(open('/Users/baku/Dropbox/Works/2026/28_detentdial/easyeda/v0_1/routing/beam_prewire.json'))
 preseg = [((i[3]*MIL, i[4]*MIL), (i[5]*MIL, i[6]*MIL)) for i in pre if i[0] == 'L']
 previa = [(i[2]*MIL, i[3]*MIL) for i in pre if i[0] == 'V']
 def same(pts, segs):

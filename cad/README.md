@@ -7,14 +7,14 @@ The original design is SmartKnob (Scott Bezek, github.com/scottbez1/smartknob, m
 ## Coordinates
 
 - The center of the board is the origin, the top surface of the board is z=0, and up is +z. +y is north (up when seen from the front), and USB-C is on the south edge
-- The plane coordinates are the same as `easyeda/layout/outline.json` (mm, y up)
+- The plane coordinates are the same as `easyeda/v0_1/layout/outline.json` (mm, y up)
 
 ## Components
 
 | Name | Contents |
 |---|---|
 | PCB | A 1.2mm thick plate made from the outline, slits and slot in `outline.json`. M3 holes φ3.2, M1.6 holes φ1.7 |
-| PCB_Parts (placeholder boxes) | The parts placed as boxes (81 of them). Positions and sizes are the footprint outlines in `easyeda/layout/placements.py`, and heights are the estimates in the table below. Only U8 (MT6835) and C26 are on the front side |
+| PCB_Parts (placeholder boxes) | The parts placed as boxes (81 of them). Positions and sizes are the footprint outlines in `easyeda/v0_1/layout/placements.py`, and heights are the estimates in the table below. Only U8 (MT6835) and C26 are on the front side |
 | Motor ROB-20441 (EM3215) | Stator, rotor, magnet and 3 lead wires. Dimensions and sources are in `motor-ROB-20441.md` |
 | MountBase (draft) | Based on the dimensions of the original design (the MountBase in `SmartKnob View` in Fusion). It tapers from an outer diameter of 30 at the bottom (`mb_od`, same as the original. Exactly the island radius of 15) to an outer diameter of 32 at the top (`mb_top_d`, same as the outer diameter of the motor and the slits). Height 4.4 (see "MountBase and the M1.6 screws" below). The magnet clearance bore of inner diameter 12.5 (`mb_id`, same as the original) goes all the way through to the bottom. The floor above the encoder that the original had was dropped, because the magnet is too close to the chip for it to fit. U8 and C26 fit inside this bore (within radius 6.25). The window for the motor wires is the same 8×4 as the original (x 9 to 13, y±4, leaving a 2mm wall on the outside), on the +x side. Three M1.6 clearance holes of φ1.8. The shaft for the display, the wiring groove and the light barrier (the φ43 flange) that the original had are not included. Printed with the top end down. Printed in clear material, with a pocket in the bottom face at (0, 9.0) to clear the LED lens (3.8×4.2, which is the 3.2×3.6 light hole in the board plus 0.3 on each side, depth 0.8 = lens 0.5 + 0.3, `led_lens_pocket`, 2026-12-07. Moved because the LED moved 2.2 toward the center from (0, 11.2). The wall between it and the magnet clearance bore is 0.65) |
 | TopPlate_Acrylic_2mm | 72mm square, corner R6.5, thickness 2. A φ34 hole in the center, φ3.4 in the four corners |

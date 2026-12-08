@@ -16,7 +16,7 @@ node_modules/
 /smartknob/
 
 # EasyEDA automatic backups
-/easyeda/*_backup/
+/easyeda/*/*_backup/
 
 # Firmware build output and the flash dump of one particular unit
 /firmware/.pio/
