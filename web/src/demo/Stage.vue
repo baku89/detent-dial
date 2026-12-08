@@ -32,8 +32,7 @@ function paintDial(canvas: HTMLCanvasElement) {
 		leds: sim.value ? sim.value.leds : leds.value,
 		grabbed: !!sim.value?.isGrabbed,
 		marks: toy.value?.marks,
-		// A toy draws its own marks with 0 up: only the rotation set by hand applies.
-		markOffset: toy.value ? (composer.markOffset * Math.PI) / 180 : built.value.binding.profile.markOffset,
+		markOffset: (composer.markOffset * Math.PI) / 180,
 		color: parseColor(composer.color),
 	})
 	if (s && colorTick % 4 === 0)

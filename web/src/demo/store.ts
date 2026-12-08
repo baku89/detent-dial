@@ -27,6 +27,7 @@ import {
 	type WireProfile,
 } from '../lib'
 import {
+	autoOffsetDeg,
 	build,
 	feelOf,
 	fromPreset,
@@ -260,8 +261,10 @@ export function setType(type: ParamType) {
 	composer.view = null
 	composer.host = null
 	composer.finger = null
+	const follow = composer.markOffset === autoOffsetDeg(composer)
 	composer.opts = {...typeDefaults[type]}
 	composer.feel = feelOf(build(composer, false, true).binding.profile)
+	if (follow) composer.markOffset = autoOffsetDeg(composer)
 	activePreset.value = null
 	apply(true)
 }
@@ -269,7 +272,10 @@ export function setType(type: ParamType) {
 export function setOpt(key: string, value: number | string | boolean) {
 	const cur = composer.opts[key]
 	if (cur === value || (typeof cur === 'number' && typeof value === 'number' && same(cur, value))) return
+	// The scale keeps following the range (a wider sweep stays centered), unless it was turned by hand.
+	const follow = composer.markOffset === autoOffsetDeg(composer)
 	composer.opts[key] = value
+	if (follow) composer.markOffset = autoOffsetDeg(composer)
 	activePreset.value = null
 	apply(false)
 }

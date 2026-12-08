@@ -222,7 +222,7 @@ function onUp() {
 			<Parameter label="Body color" icon="mdi:circle-half-full" hint="The knob on the page and its LEDs. It goes with the profile, so the knob keeps it after power off">
 				<InputColor id="body-color" :model-value="composer.color" @update:model-value="setLedColor($event)" />
 			</Parameter>
-			<Parameter label="Scale rotation" icon="mdi:rotate-right" hint="Turns the drawn scale clockwise, on top of where the page puts it (a range is centered at the top)">
+			<Parameter label="Scale rotation" icon="mdi:rotate-right" hint="Where the scale sits: the angle 0 of the profile is drawn this far clockwise from the top. It follows the range (centered at the top) until you turn it">
 				<InputNumber
 					id="mark-offset"
 					:model-value="composer.markOffset"
@@ -231,7 +231,6 @@ function onUp() {
 					:step="1"
 					:precision="0"
 					suffix="°"
-					:default="0"
 					:bar="false"
 					@update:model-value="setMarkOffset($event)"
 				/>

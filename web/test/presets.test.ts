@@ -802,3 +802,14 @@ describe('the rough shape', () => {
 		expect(shapeSamples('notch', {width: 0.2})).not.toEqual(shapeSamples('notch'))
 	})
 })
+
+describe('scale rotation of the presets', () => {
+	it('every preset says where its scale sits, and the page draws just that', () => {
+		for (const p of presets) {
+			expect(p.markOffset, p.name).toBeTypeOf('number')
+			const c = fromPreset(p)
+			expect(c.markOffset, p.name).toBe(p.markOffset)
+			expect(build(c, true, true).binding.profile.markOffset, p.name).toBeCloseTo((p.markOffset! * Math.PI) / 180, 12)
+		}
+	})
+})
