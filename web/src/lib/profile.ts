@@ -1,7 +1,7 @@
 // User-facing profile and its conversion to the wire format.
 // Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 
-import {MAX_TABLE, PF, type WireProfile} from './protocol'
+import {MAX_TABLE, PF, type RGB, type WireProfile} from './protocol'
 
 /** Energy over one period (or over the whole range with `tableSpan`), phase 0..1. */
 export type EnergyInput = ((phase: number) => number) | ArrayLike<number>
@@ -78,6 +78,18 @@ export interface Profile {
 	driveTorque: number
 	/** Echoed in every State. */
 	profileId: number
+	/**
+	 * Body color: the knob's LEDs take it when the profile is set (and keep it after
+	 * power off, with the rest of the feel). An `[r, g, b]` triple (0..255) or a CSS
+	 * hex string (`#rgb`, `#rrggbb`). null leaves the LEDs as they are. Needs protocol 8.
+	 */
+	color: RGB | string | null
+	/**
+	 * Where a host draws the scale (detent marks, range): a profile angle θ is drawn
+	 * at θ + markOffset, clockwise from the top (rad). Not sent to the knob. NaN lets
+	 * the host choose (the demo centers a bounded range at the top, else 0 is up).
+	 */
+	markOffset: number
 
 	/** Energy landscape E(phase). Minima are detents; put one at phase 0. */
 	energy?: EnergyInput
@@ -121,6 +133,37 @@ export const defaultProfile: Profile = {
 	driveSpeed: 0,
 	driveTorque: 0,
 	profileId: 0,
+	color: null,
+	markOffset: NaN,
+}
+
+/** An `[r, g, b]` triple from a color given as a triple or a CSS hex string; null if it is neither. */
+export function parseColor(c: RGB | string | null | undefined): RGB | null {
+	if (Array.isArray(c)) return c.map(v => Math.max(0, Math.min(255, Math.round(v) || 0))) as RGB
+	if (typeof c !== 'string') return null
+	let h = c.trim().replace(/^#/, '')
+	if (/^[0-9a-f]{3}$/i.test(h)) h = h.replace(/./g, ch => ch + ch)
+	if (!/^[0-9a-f]{6}/i.test(h)) return null
+	return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]
+}
+
+/**
+ * Where to draw the scale when a profile leaves it to the host (markOffset NaN): a
+ * bounded range that fits in a turn is centered at the top, otherwise 0 is up.
+ */
+export function autoMarkOffset(p: Pick<Profile, 'bounded' | 'minAngle' | 'maxAngle'>): number {
+	const sweep = p.maxAngle - p.minAngle
+	return p.bounded && sweep <= Math.PI * 1.9 ? -(p.minAngle + p.maxAngle) / 2 : 0
+}
+
+/** The rotation to draw a profile's scale with: its markOffset, or autoMarkOffset. */
+export function markOffsetOf(p: Pick<Profile, 'bounded' | 'minAngle' | 'maxAngle' | 'markOffset'>): number {
+	return Number.isFinite(p.markOffset) ? p.markOffset : autoMarkOffset(p)
+}
+
+/** CSS hex string of a color, e.g. `#203040`. */
+export function colorHex(c: RGB): string {
+	return '#' + c.map(v => v.toString(16).padStart(2, '0')).join('')
 }
 
 export function makeProfile(p: Partial<Profile> = {}): Profile {
@@ -191,6 +234,8 @@ export function toWire(p: Profile): WireProfile {
 	if (p.softEnds) flags |= PF.END_SOFT
 	if (span) flags |= PF.TABLE_SPAN
 	if (p.buzzMoving) flags |= PF.BUZZ_MOVING
+	const color = parseColor(p.color)
+	if (color) flags |= PF.COLOR
 
 	let strength = p.strength
 	let table = new Int8Array(0)
@@ -250,6 +295,7 @@ export function toWire(p: Profile): WireProfile {
 		buzzHz: p.buzzHz,
 		driveSpeed: p.driveSpeed,
 		driveTorque: p.driveTorque,
+		color: color ?? [0, 0, 0],
 		table,
 	}
 }

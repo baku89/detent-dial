@@ -3,7 +3,7 @@
 // Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 
 import type {ToyId} from './toys'
-import {makeProfile, params, shapeEnergy, shapeValues, well, type Binding, type Profile, type ShapeName, type ShapeValues, type State} from '../lib'
+import {autoMarkOffset, makeProfile, params, shapeEnergy, shapeValues, well, type Binding, type Profile, type ShapeName, type ShapeValues, type State} from '../lib'
 
 export type ParamType =
 	| 'number'
@@ -235,7 +235,14 @@ export interface Composer {
 	view: 'scroll' | 'record' | null
 	/** What the braking force of a finger on a motor driven knob controls on the page. */
 	finger: 'muffle' | null
+	/** Body color, CSS hex: the knob on the page and the LEDs of the knob. */
+	color: string
+	/** Rotation of the drawn scale, degrees clockwise, on top of where the page puts it by default. */
+	markOffset: number
 }
+
+export const DEFAULT_COLOR = '#203040'
+
 
 const DEG = Math.PI / 180
 
@@ -451,6 +458,8 @@ export function build(c: Composer, withFeel: boolean, initial: boolean): Built {
 			break
 		}
 	}
+	binding.profile.color = c.color
+	binding.profile.markOffset = autoMarkOffset(binding.profile) + c.markOffset * DEG
 	return {binding, format, usesShape}
 }
 
@@ -474,6 +483,10 @@ export interface Preset {
 	view?: 'scroll' | 'record'
 	host?: HostPattern
 	finger?: 'muffle'
+	/** Body color, CSS hex. Default DEFAULT_COLOR. */
+	color?: string
+	/** Degrees, see Composer.markOffset. */
+	markOffset?: number
 }
 
 export type CategoryId = 'continuous' | 'detents' | 'smooth' | 'scroll' | 'drive' | 'texture' | 'switch' | 'spring' | 'control' | 'host'
@@ -619,6 +632,8 @@ export function fromPreset(p: Preset): Composer {
 		view: p.view ?? null,
 		host: p.host ?? null,
 		finger: p.finger ?? null,
+		color: p.color ?? DEFAULT_COLOR,
+		markOffset: p.markOffset ?? 0,
 	}
 	c.feel = {...feelOf(build(c, false, true).binding.profile), ...p.feel}
 	return c

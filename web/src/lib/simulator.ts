@@ -8,6 +8,7 @@ import {
 	Global,
 	MAX_STREAM_HZ,
 	Msg,
+	PF,
 	PROTOCOL_VERSION,
 	SF,
 	buildFrame,
@@ -357,6 +358,7 @@ export class SimulatorTransport implements Transport {
 				const d = decodeProfile(payload)
 				if (!d) return
 				const ok = this.engine.setProfile(d.profile, this.angle)
+				if (ok && d.profile.flags & PF.COLOR) this.leds = new Array(8).fill(d.profile.color)
 				this.emit(Msg.ACK, new Uint8Array([d.nonce, ok ? 0 : 1]))
 				if (!ok) this.log('Ignoring invalid profile')
 				break
@@ -406,6 +408,10 @@ export class SimulatorTransport implements Transport {
 							? 'Simulator: motor calibration is not needed'
 						: 'Simulator: strain calibration is not needed'
 				)
+				break
+			case Msg.PERSIST:
+				// Nothing outlives the page here.
+				if (payload.length >= 1) this.emit(Msg.ACK, new Uint8Array([payload[0], 0]))
 				break
 			case Msg.SET_GLOBAL:
 				if (payload.length >= 6) {

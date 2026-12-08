@@ -11,6 +11,8 @@ using namespace dd;
 static const uint8_t FW_MAJOR = 0, FW_MINOR = 1;
 static const float STRAIN_ZERO_TAU = 4.0f;       // s, baseline tracking while idle
 static const float STRAIN_IDLE_BAND = 0.25f;     // fraction of a press treated as "not touched"
+// A profile that the motor task never acks (its queue was full) stops holding back MSG_PERSIST after this.
+static const uint32_t PROFILE_ACK_WAIT_MS = 500;
 
 static CRGB leds[NUM_LEDS];
 static HX711 scale;
@@ -26,7 +28,49 @@ CommTask::CommTask(const uint8_t task_core, MotorTask& motor_task, Configuration
     assert(tx_mutex_ != NULL && log_queue_ != NULL);
     Engine defaults;
     for (uint8_t i = 0; i < G_COUNT; i++) globals_[i] = defaults.global(i);
+    // memset, not assignment: the structs are compared and checksummed byte by byte, padding included.
+    memset(&feel_, 0, sizeof(feel_));
+    memset(&stored_, 0, sizeof(stored_));
+    memset(&pending_, 0, sizeof(pending_));
+    for (uint8_t i = 0; i < FEEL_GLOBALS; i++) feel_.globals[i] = globals_[i];
     for (uint8_t i = 0; i < NUM_LEDS; i++) led_rgb_[i][0] = led_rgb_[i][1] = led_rgb_[i][2] = 40;
+}
+
+void CommTask::restore(const FeelFile& feel) {
+    memcpy(&feel_, &feel, sizeof(feel_));
+    memcpy(&stored_, &feel, sizeof(stored_));
+    for (uint8_t i = 0; i < FEEL_GLOBALS; i++)
+        if (feel.globals_set & (1u << i)) globals_[i] = feel.globals[i];
+    if (feel.has_profile) {
+        press_click_amp_ = feel.profile.h.press_click_amp;
+        takeColor(feel.profile);
+    }
+    log(feel.has_profile ? "Feel: restoring the profile and settings stored before power off"
+                         : "Feel: restoring the settings stored before power off");
+}
+
+void CommTask::takeColor(const dd::Profile& p) {
+    if (!(p.h.flags & PF_COLOR)) return;
+    for (uint8_t i = 0; i < NUM_LEDS; i++)
+        for (int k = 0; k < 3; k++) led_rgb_[i][k] = p.h.color[k];
+    leds_dirty_ = true;
+}
+
+bool CommTask::profileOpen() const { return profile_open_ && millis() - profile_sent_ms_ < PROFILE_ACK_WAIT_MS; }
+
+// The host decides what is worth keeping (MSG_PERSIST): the flash is written only then,
+// and only when the content changed, so a page that changes the profile all the time
+// does not wear it.
+void CommTask::persist(uint8_t nonce) {
+    persist_nonce_ = -1;
+    bool ok = true;
+    if (memcmp(&feel_, &stored_, offsetof(FeelFile, checksum)) != 0) {
+        ok = saveFeel(feel_);
+        if (ok) memcpy(&stored_, &feel_, sizeof(stored_));
+        log(ok ? "Feel: stored, it stays after power off" : "Feel: NOT stored (FFat)");
+    }
+    Ack a = {nonce, (uint8_t)(ok ? 0 : 1)};
+    send(MSG_ACK, &a, sizeof(a));
 }
 
 // Any task may log; lines are queued and written by the comm task.
@@ -79,7 +123,16 @@ void CommTask::run() {
             Ack a = {ack.nonce, ack.status};
             send(MSG_ACK, &a, sizeof(a));
             if (ack.status == 0) press_click_amp_ = pending_press_click_;
+            if (ack.nonce == pending_.h.nonce) profile_open_ = false;
+            if (ack.status == 0 && ack.nonce == pending_.h.nonce) {
+                memcpy(&feel_.profile, &pending_, sizeof(pending_));
+                feel_.profile.h.nonce = 0;  // the same profile sent again is not a change
+                feel_.has_profile = 1;
+                takeColor(pending_);
+            }
         }
+        // A persist that came right behind a profile stores that profile, once it is in.
+        if (persist_nonce_ >= 0 && !profileOpen()) persist((uint8_t)persist_nonce_);
 
         LogLine line;
         while (xQueueReceive(log_queue_, &line, 0) == pdTRUE) send(MSG_LOG, line.text, strlen(line.text));
@@ -119,6 +172,9 @@ void CommTask::handleFrame(uint8_t type, const uint8_t* p, size_t len) {
             }
             memcpy(profile->table, p + sizeof(ProfileHeader), n);
             pending_press_click_ = profile->h.press_click_amp;
+            memcpy(&pending_, profile, sizeof(pending_));
+            profile_open_ = true;
+            profile_sent_ms_ = millis();
             motor_task_.setProfile(*profile);
             delete profile;
             break;
@@ -201,6 +257,12 @@ void CommTask::handleFrame(uint8_t type, const uint8_t* p, size_t len) {
             display_->setText(p[0], (const char*)p + 1, len - 1);
             break;
         }
+        case MSG_PERSIST: {
+            if (len < 1) break;
+            if (profileOpen()) persist_nonce_ = p[0];
+            else persist(p[0]);
+            break;
+        }
         case MSG_SET_GLOBAL: {
             if (len < 6) break;
             uint8_t id = p[1];
@@ -213,6 +275,10 @@ void CommTask::handleFrame(uint8_t type, const uint8_t* p, size_t len) {
                 globals_[id] = check.global(id);
                 motor_task_.setGlobal(id, v);
                 if (id == G_LED_BRIGHTNESS) leds_dirty_ = true;
+                if (id < FEEL_GLOBALS && (feel_.globals[id] != globals_[id] || !(feel_.globals_set & (1u << id)))) {
+                    feel_.globals[id] = globals_[id];
+                    feel_.globals_set |= 1u << id;
+                }
                 status = 0;
             }
             Ack a = {p[0], status};
@@ -227,7 +293,7 @@ void CommTask::pollStrain() {
     strain_found_ = true;
     MotorSnapshot m = {};
     motor_task_.getSnapshot(m);
-    float reading = (float)scale.read() - globals_[G_STRAIN_FF] * m.torque;
+    float reading = (float)scale.read();
 
     static uint32_t last_us = 0;
     uint32_t now = micros();
@@ -245,11 +311,19 @@ void CommTask::pollStrain() {
         strain_baseline_ += (reading - strain_baseline_) * fminf(1.0f, dt / 30.0f);
         return;
     }
-    press_ = (reading - strain_baseline_) / strain_delta_;
+    float raw_press = (reading - strain_baseline_) / strain_delta_;
+    // Twisting the knob against the motor shows up on the gauge as a press, the same in
+    // both directions: take out what the torque explains (never below zero). The gauge
+    // lags the torque by about one sample, so when a twist is let go the reading is still
+    // up while the torque is already 0: use the largest torque of the last 4 samples (50 ms).
+    twist_hist_[twist_i_++ % 4] = fabsf(m.torque);
+    float twist = globals_[G_STRAIN_TWIST] * fmaxf(fmaxf(twist_hist_[0], twist_hist_[1]), fmaxf(twist_hist_[2], twist_hist_[3]));
+    press_ = raw_press > 0 ? fmaxf(0, raw_press - twist) : raw_press;
     motor_task_.setPress(press_);
 
-    // Automatic zero: follow the reading slowly while it stays near the baseline.
-    if (!pressed_ && fabsf(press_) < STRAIN_IDLE_BAND)
+    // Automatic zero: follow the reading slowly while it stays near the baseline. The raw
+    // press decides, or a long twist would drag the baseline up.
+    if (!pressed_ && fabsf(raw_press) < STRAIN_IDLE_BAND)
         strain_baseline_ += (reading - strain_baseline_) * fminf(1.0f, dt / STRAIN_ZERO_TAU);
 
     float threshold = globals_[G_PRESS_THRESHOLD];

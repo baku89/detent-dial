@@ -674,3 +674,17 @@ describe('the hooke shape', () => {
 		expect(got[1][1]).toBeCloseTo(1, 2)
 	})
 })
+
+describe('reverse', () => {
+	for (const name of ['ratchet', 'cam'] as const) {
+		it(`${name} reversed is the mirror image, with the detent still at phase 0`, () => {
+			const fwd = shapeEnergy(name)
+			const rev = shapeEnergy(name, {reverse: 1})
+			for (let i = 0; i < 40; i++) expect(rev(i / 40)).toBeCloseTo(fwd(-i / 40), 12)
+			expect(rev(0)).toBeCloseTo(0, 12)
+			// Forward climbs slowly clockwise; reversed climbs slowly counterclockwise.
+			expect(fwd(0.1)).toBeLessThan(fwd(0.9))
+			expect(rev(0.9)).toBeLessThan(rev(0.1))
+		})
+	}
+})

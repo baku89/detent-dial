@@ -112,6 +112,7 @@ export function emptyWireProfile(): WireProfile {
 		buzzHz: 0,
 		driveSpeed: 0,
 		driveTorque: 0,
+		color: [0, 0, 0],
 		table: new Int8Array(0),
 	}
 }
@@ -121,8 +122,8 @@ export function defaultGlobals(): number[] {
 	g[Global.TORQUE_LIMIT] = 0.5 // view_base on a hub port browns out above this
 	g[Global.MAX_SLOPE] = 8.0 // measured on view_base at 4 kHz: 8 settles, 12 oscillates
 	g[Global.DELAY_COMP] = 0.003
-	g[Global.PRESS_THRESHOLD] = 1.0
-	g[Global.STRAIN_FF] = 0.0
+	g[Global.PRESS_THRESHOLD] = 0.7 // see dd_engine.cpp: measured with the twist compensation below
+	g[Global.STRAIN_TWIST] = 1.6
 	g[Global.LED_BRIGHTNESS] = 0.3
 	g[Global.IDLE_CORRECTION] = 1.0
 	g[Global.BRAKE_DERATE] = 0.006
@@ -194,6 +195,7 @@ export class Engine {
 		if (id === Global.MAX_SLOPE) value = clamp(value, 0.1, 200)
 		if (id === Global.DELAY_COMP) value = clamp(value, 0, 0.02)
 		if (id === Global.BRAKE_DERATE) value = clamp(value, 0, 0.1)
+		if (id === Global.STRAIN_TWIST) value = clamp(value, 0, 5)
 		if (id === Global.ROTOR_INERTIA) value = clamp(value, 0, 0.02)
 		if (id === Global.ROTOR_DRAG) value = clamp(value, 0, 0.3)
 		if (id === Global.ROTOR_DRAG_SPEED) value = clamp(value, 0, 0.03)

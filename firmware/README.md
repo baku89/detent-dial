@@ -42,7 +42,7 @@ The partition table is the same as the original firmware (`default_ffat.csv`), s
 
 ## Weak torque or trembling on another computer
 
-Seen on 2026-12-08: the same unit that works well on one Mac felt weak and trembled now and then when plugged into a MacBook Pro. It has not been measured on that MacBook Pro yet, so the cause below is a working assumption, not a finding.
+Seen on 2026-12-08: the same unit that works well on one Mac felt weak and trembled now and then when plugged into a MacBook Pro. Measured later the same day (see the end of this section), that port fed the knob well, so what made it weak that morning is still open; the supply below is a working assumption, not a finding.
 
 - The `view_base` board feeds the motor straight from the 5 V of the USB port (no boost converter, no USB PD), and the driver is voltage-controlled. A lower or sagging supply gives less torque for the same command, and the sag under load disturbs the loop.
 - The firmware, the calibration (stored on the unit in FFat) and the globals do not depend on the host. On the good port the unit measured: 0.042 torque to hold 33 rpm, 33 to 40 rad/s after a 0.5 kick of 100 ms, velocity 0 and torque ripple 0.003 at rest on a detent.
@@ -57,7 +57,19 @@ pio run -e view_base                      # only to get PlatformIO's Python with
 
 Close the browser demo first (it holds the serial port). The script prints the three numbers above next to the reference and says whether the port is good. Nobody may touch the knob while it runs: a hand on it reads as "does not come to rest" (the script says so when the hand estimate shows it; that branch was seen once by accident on 2026-12-08 and not tested further). Run it once on the port that works and once on the one that does not, with the same cable, then swap the cable. Things to try, in this order: a short thick cable, the computer's own port instead of an unpowered hub or adapter, the computer on mains power, a powered hub. If the boot lines printed at the start show a brownout reset, the supply is the cause.
 
-If a port stays weak, lower `torque_limit` (`tools/dd.py global torque_limit 0.35`) so the motor draws less and the supply sags less; it is not stored, so set it after each connect.
+If a port stays weak, lower `torque_limit` (`tools/dd.py global torque_limit 0.35`) so the motor draws less and the supply sags less; it is stored with the rest of the feel (see below).
+
+Measured on the MacBook Pro the same day (`/dev/cu.usbserial-10`, after the unit had been plugged in again): 0.042 to hold 33 rpm, 38.5 rad/s after the kick, at rest torque std 0.003 over three runs. That port fed the knob as well as the first one. `power.py` reported "does not come to rest" once because its rest check uses the torque rms (0.016 in that run), but the three runs after it were all within the reference.
+
+## The feel stays after power off
+
+When a host sends `MSG_PERSIST` (protocol 8; `dial.persist()` in the library, `dd.py persist`), the current profile with its body color, and the globals below the rotor model that a host has set (torque limit, max stiffness, press threshold, twist compensation, LED brightness and so on), are written to `/feel.bin` on FFat and restored at boot. Nothing is written otherwise: the host decides which feel is worth keeping, so a page that changes the profile all the time, a toy or a measuring script does not wear the flash or replace the stored feel. A persist sent right behind a profile waits for that profile's ack and stores it. When nothing changed since the last write, it is acked without writing. Globals a host never set are not restored, so they follow the defaults of the firmware that runs. Without the file (first boot, or a file from another `ProfileHeader` layout) the knob starts with the built-in 24 soft detents. The rotor model has its own file, `/rotor.bin`.
+
+The demo page persists the composer's feel 3 s after the last change (profile or global), and never while a toy plays.
+
+## Twisting is not a press
+
+Twisting the knob hard against the motor reads on the strain gauge as a press, the same in both directions: about 1.6 x |torque| (measured 2026-12-08, up to 0.92 of a calibrated press at the 0.5 torque limit). A real press tilts the knob enough for 0.15 to 0.2 of torque. The comm task takes `strain_twist` x |torque| out of the press (global 4, default 1.6, never below zero), using the largest torque of the last 4 strain samples because the gauge lags the torque by about one sample when a twist is let go. With that, twisting peaked at 0.27 and presses at 0.9 to 1.2, so `press_threshold` is now 0.7 (was 1.0). The automatic zero follows the raw press, so a long twist does not move the baseline. To measure again, record press and torque while twisting against a wall (`initial=0`, `min_angle=max_angle=0`) and while pressing, and fit the press against |torque|.
 
 ## How profiles work
 
@@ -65,6 +77,7 @@ If a port stays weak, lower `torque_limit` (`tools/dd.py global torque_limit 0.3
 - All torques are ratios from 0 to 1, multiplied by `torque_limit` (a global) before output
 - Velocity dependent terms: viscosity, Coulomb friction, virtual inertia, backlash (the landscape follows late after a reversal)
 - A short pulse is added when a detent is crossed (when `index` changes) and when a wall is hit
+- Body color (protocol 8): with `PF_COLOR` the three bytes after `profile_id` are an RGB color, and the comm task sets every LED to it once the profile is accepted (and at boot from the stored feel). `MSG_SET_LEDS` still overrides it until the next profile
 - Ends: a one-sided spring with damping only in the direction going in. `PF_END_SOFT` damps both ways (overscroll). Past `clutch_angle` the wall slips along with the knob. `warn_range` makes the detents heavier just before the end
 - Stability: when the slope of the table exceeds `max_slope` the strength is lowered automatically, and damping proportional to the slope is added. Measured on the original board with a control loop of about 3.2 kHz: 8 settles, 12 oscillates (default 8)
 - Idle correction: where torque remains although the knob is at rest, the landscape is slowly moved to the knob (so the motor does not keep pushing against friction)

@@ -16,6 +16,7 @@ import {
 	framePulse,
 	frameSetForce,
 	frameSetTriggers,
+	framePersist,
 	frameSetGlobal,
 	frameSetLeds,
 	frameSetProfile,
@@ -262,6 +263,19 @@ export class DetentDial {
 	async setGlobal(id: number, value: number): Promise<void> {
 		await this.sendAcked(nonce => frameSetGlobal(nonce, id, value))
 		if (this.info && id < this.info.globals.length) this.info.globals[id] = value
+	}
+
+	/**
+	 * Keep the current feel on the knob: the last profile (with its body color) and
+	 * the globals set so far are written to its flash and come back at power on.
+	 * Nothing is stored otherwise, so call it when the feel is one worth keeping
+	 * (not for every step of a slider drag or an animation). Resolves once written;
+	 * a profile sent just before is included. Needs protocol 8.
+	 */
+	async persist(): Promise<void> {
+		const version = this.info?.protocolVersion ?? PROTOCOL_VERSION
+		if (version < 8) throw new Error(`the firmware cannot store a feel (protocol ${version}, needs 8)`)
+		await this.sendAcked(nonce => framePersist(nonce))
 	}
 
 	async setStream(rateHz: number): Promise<void> {

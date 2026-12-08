@@ -256,7 +256,7 @@ describe('structs', () => {
 describe('protocol 7: host force and angle triggers', () => {
 	it('frames', async () => {
 		const {FrameReader, frameSetForce, frameSetTriggers, decodeTriggers, Msg, TF, PROTOCOL_VERSION} = await import('../src/lib/protocol')
-		expect(PROTOCOL_VERSION).toBe(7)
+		expect(PROTOCOL_VERSION).toBeGreaterThanOrEqual(7)
 		const read = (frame: Uint8Array) => new FrameReader().push(frame)[0]
 		const f = read(frameSetForce(-0.25))
 		expect(f.type).toBe(0x19)
@@ -280,5 +280,36 @@ describe('protocol 7: host force and angle triggers', () => {
 		// At most 16, and an empty list clears.
 		expect(read(frameSetTriggers(Array.from({length: 20}, () => list[1]))).payload[0]).toBe(16)
 		expect([...read(frameSetTriggers([])).payload]).toEqual([0])
+	})
+})
+
+describe('protocol 8: body color', () => {
+	it('travels in the reserved bytes with PF.COLOR, and is left out for older firmware', async () => {
+		const {makeProfile, toWire, parseColor, colorHex} = await import('../src/lib/profile')
+		const {encodeProfile, decodeProfile, PF} = await import('../src/lib/protocol')
+		expect(parseColor('#f80')).toEqual([255, 136, 0])
+		expect(parseColor('203040')).toEqual([32, 48, 64])
+		expect(parseColor('red')).toBeNull()
+		expect(colorHex([32, 48, 64])).toBe('#203040')
+		const w = toWire(makeProfile({color: '#203040'}))
+		expect(w.flags & PF.COLOR).toBe(PF.COLOR)
+		const b = encodeProfile(w, 1)
+		expect([b[77], b[78], b[79]]).toEqual([32, 48, 64])
+		expect(decodeProfile(b)!.profile.color).toEqual([32, 48, 64])
+		const old = encodeProfile(w, 1, 7)
+		expect(old[1] & PF.COLOR).toBe(0)
+		expect([old[77], old[78], old[79]]).toEqual([0, 0, 0])
+		expect(toWire(makeProfile()).flags & PF.COLOR).toBe(0)
+	})
+})
+
+describe('protocol 8: persist', () => {
+	it('is acked by the simulator', async () => {
+		const {DetentDial} = await import('../src/lib/dial')
+		const {SimulatorTransport} = await import('../src/lib/simulator')
+		const dial = new DetentDial()
+		await dial.connect(new SimulatorTransport())
+		await expect(dial.persist()).resolves.toBeUndefined()
+		await dial.disconnect()
 	})
 })

@@ -6,6 +6,12 @@ const dist = (p: number) => {
 	return Math.min(f, 1 - f) // distance to the detent, 0..0.5
 }
 
+/** Phase within the period, 0..1, mirrored when the `reverse` coefficient is on. */
+const phase = (p: number, c: ShapeValues) => {
+	const q = c.reverse ? -p : p
+	return q - Math.floor(q)
+}
+
 /** Smooth periodic value noise: `bumps` random levels per period, cosine blended. */
 function noise(p: number, bumps: number, seed: number) {
 	const level = (i: number) => {
@@ -38,6 +44,8 @@ export interface ShapeParam {
 	step: number
 	default: number
 	hint?: string
+	/** 'switch': an on/off coefficient, 0 or 1. */
+	kind?: 'switch'
 }
 export type ShapeValues = Record<string, number>
 
@@ -63,8 +71,12 @@ export const shapes = {
 	/** Flat bottom with steep sides: rests anywhere near the detent, firm step between. */
 	plateau: (p: number) => (2 * dist(p)) ** 6,
 	/**
-	 * Triangle-wave torque (piecewise parabolic energy): the firmest detent for
-	 * a given stiffness cap, with a crisp tip-over half way.
+	 * Triangle-wave torque (piecewise parabolic energy). At the same strength it
+	 * feels close to `sine` and its energy looks almost the same; it is a little
+	 * softer around the detent and keeps more of the peak torque towards the top.
+	 * Its steepest slope is 4 x strength per period against 2 pi x strength for
+	 * `sine`, so under the stiffness cap it reaches about 1.57 times the peak
+	 * torque. For a crisp tip-over use `hooke` with a small `tip`.
 	 */
 	crest: (p: number) => {
 		const d = dist(p)
@@ -82,16 +94,16 @@ export const shapes = {
 		if (d <= a) return 4 * d * d
 		return 4 * a * a + (8 * a * ((0.5 - a) * (d - a) - (d - a) ** 2 / 2)) / (0.5 - a)
 	},
-	/** Ratchet: easy clockwise, steep drop behind each tooth. */
-	ratchet: (p: number) => {
-		const f = p - Math.floor(p)
+	/** Ratchet: easy clockwise, steep drop behind each tooth. `reverse`: easy counterclockwise. */
+	ratchet: (p: number, c: ShapeValues = {}) => {
+		const f = phase(p, c)
 		return f < 0.8 ? f / 0.8 : (1 - f) / 0.2
 	},
 	/** A coarse detent with three lighter sub-ticks in between (two-scale). */
 	twoScale: (p: number) => -Math.cos(2 * Math.PI * p) - 0.35 * Math.cos(8 * Math.PI * p),
-	/** Cam: a long slow climb, then it drops off the edge. */
-	cam: (p: number) => {
-		const f = p - Math.floor(p)
+	/** Cam: a long slow climb clockwise, then it drops off the edge. `reverse`: climbs counterclockwise. */
+	cam: (p: number, c: ShapeValues = {}) => {
+		const f = phase(p, c)
 		return f < 0.93 ? (f / 0.93) ** 1.6 : (1 - f) / 0.07
 	},
 	/** Irregular bumps, from gravel (few grains) to sandpaper (many). See `rough`. */
@@ -102,10 +114,14 @@ export const shapes = {
 
 export type ShapeName = keyof typeof shapes
 
+const reverse = (hint: string): ShapeParam => ({key: 'reverse', label: 'Reverse', kind: 'switch', min: 0, max: 1, step: 1, default: 0, hint})
+
 /** The coefficients each shape takes (none for most). */
 export const shapeParams: Partial<Record<ShapeName, readonly ShapeParam[]>> = {
 	notch: [{key: 'width', label: 'Width', min: 0.04, max: 0.3, step: 0.005, default: 0.11, hint: 'How wide the well is, as a share of the detent spacing'}],
 	hooke: [{key: 'tip', label: 'Tip-over', min: 0, max: 0.5, step: 0.01, default: 0.1, hint: 'How wide the snap over the top is, as a share of the detent spacing. 0: as sharp as it gets. 0.5: the same as Crest'}],
+	ratchet: [reverse('Easy counterclockwise, steep clockwise')],
+	cam: [reverse('Climbs counterclockwise and drops off clockwise')],
 	rough: [
 		{key: 'grain', label: 'Grain', min: 3, max: 16, step: 0.1, default: 7, hint: 'Bumps per period: few are gravel, many are sandpaper'},
 		{key: 'seed', label: 'Pattern', min: 1, max: 20, step: 1, default: 11, hint: 'Which random surface. The same number always gives the same one'},

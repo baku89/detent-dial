@@ -7,6 +7,7 @@
 #include <SimpleFOC.h>
 
 #include "dd_engine.h"
+#include "feel_store.h"
 #include "upstream/configuration.h"
 #include "upstream/logger.h"
 #include "upstream/task.h"
@@ -35,6 +36,7 @@ class MotorTask : public Task<MotorTask> {
    public:
     MotorTask(const uint8_t task_core, Configuration& configuration);
 
+    void restore(const FeelFile& feel) { restore_ = &feel; }  // before begin(): start with a stored feel
     void setProfile(const dd::Profile& profile);  // acked through takeAck()
     void pulse(float amp, float ms, bool biphasic);
     void setForce(float torque, float hold_ms);
@@ -71,6 +73,7 @@ class MotorTask : public Task<MotorTask> {
     Logger* logger_ = nullptr;
     char buf_[96];
     bool calibrated_ = false;
+    const FeelFile* restore_ = nullptr;
     volatile float press_ = 0;
     volatile float rotor_pub_[3] = {0, 0, 0};
     void publishRotor();

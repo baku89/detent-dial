@@ -27,6 +27,7 @@ import {
 	liveFlags,
 	setAutoConnect,
 	setGlobal,
+	ledsOff,
 	setLedColor,
 	setStream,
 	shown,
@@ -43,7 +44,7 @@ const globalFields = [
 	{id: Global.DELAY_COMP, label: 'Delay comp.', icon: 'mdi:timer-outline', min: 0, max: 10, step: 0.1, precision: 1, scale: 1000, suffix: ' ms', hint: 'Loop delay compensated by automatic damping'},
 	{id: Global.BRAKE_DERATE, label: 'Brake derate', icon: 'mdi:flash-alert-outline', min: 0, max: 10, step: 0.1, precision: 1, scale: 100, suffix: ' %·s/rad', hint: 'Power guard: torque that opposes the motion is cut by this much per rad/s, because braking a spinning motor spikes the supply current'},
 	{id: Global.PRESS_THRESHOLD, label: 'Press threshold', icon: 'mdi:arrow-collapse-down', min: 20, max: 300, step: 5, precision: 0, scale: 100, suffix: '%', hint: 'Press level that counts as a press. 100% = calibrated press.'},
-	{id: Global.STRAIN_FF, label: 'Strain feedfwd', icon: 'mdi:scale-balance', min: -20000, max: 20000, step: 100, precision: 0, scale: 1, suffix: '', hint: 'Cancels motor torque leaking into the strain gauge (raw units per torque)'},
+	{id: Global.STRAIN_TWIST, label: 'Twist reject', icon: 'mdi:rotate-3d-variant', min: 0, max: 500, step: 5, precision: 0, scale: 100, suffix: '%', hint: 'Twisting against the motor reads as a press. This much press per unit of torque is taken out (measured: 160%). 0 turns it off.'},
 	{id: Global.LED_BRIGHTNESS, label: 'LED brightness', icon: 'mdi:brightness-6', min: 0, max: 100, step: 1, precision: 0, scale: 100, suffix: '%', hint: undefined},
 ]
 // The rotor model: what the motor needs just to turn its own rotor and knob. In
@@ -209,10 +210,10 @@ onBeforeUnmount(() => {
 		</ParameterGroup>
 
 		<ParameterGroup name="leds" label="LEDs and haptics" icon="mdi:led-on">
-			<Parameter label="LED color" icon="mdi:palette-outline">
+			<Parameter label="LED color" icon="mdi:palette-outline" hint="The body color of the feel (Composer, Look): the knob on the page and the LEDs">
 				<InputGroup>
 					<InputColor id="led" :model-value="ledColor" @update:model-value="setLedColor($event)" />
-					<InputButton icon="mdi:led-off" tooltip="LEDs off" subtle narrow @click="setLedColor('#000000')" />
+					<InputButton icon="mdi:led-off" tooltip="LEDs off until the next profile" subtle narrow @click="ledsOff" />
 				</InputGroup>
 			</Parameter>
 			<Parameter label="Pulse" icon="mdi:cursor-default-click-outline">

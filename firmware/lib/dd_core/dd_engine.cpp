@@ -87,8 +87,11 @@ Engine::Engine() {
     g_[G_TORQUE_LIMIT] = 0.5f;  // view_base dropped off USB (direct to a Mac) on a 0.6 reversal pulse
     g_[G_MAX_SLOPE] = 8.0f;  // measured on view_base at 4 kHz: 8 settles, 12 oscillates
     g_[G_DELAY_COMP] = 0.003f;
-    g_[G_PRESS_THRESHOLD] = 1.0f;
-    g_[G_STRAIN_FF] = 0.0f;
+    // Measured on view_base 2026-12-08: twisting against the motor reads as about 1.6 x |torque|
+    // of press in either direction (0.92 at the 0.5 torque limit), and a real press tilts the knob
+    // enough for 0.15 to 0.2 of torque. With the twist taken out, presses peak at 0.9 to 1.2.
+    g_[G_PRESS_THRESHOLD] = 0.7f;
+    g_[G_STRAIN_TWIST] = 1.6f;
     g_[G_LED_BRIGHTNESS] = 0.3f;
     g_[G_IDLE_CORRECTION] = 1.0f;
     g_[G_ROTOR_INERTIA] = 0.0006f;       // view_base motor with the stock knob, measured 2026-12-08
@@ -103,6 +106,7 @@ void Engine::setGlobal(uint8_t id, float value) {
     if (id == G_MAX_SLOPE) value = clampf(value, 0.1f, 200);
     if (id == G_DELAY_COMP) value = clampf(value, 0, 0.02f);
     if (id == G_BRAKE_DERATE) value = clampf(value, 0, 0.1f);
+    if (id == G_STRAIN_TWIST) value = clampf(value, 0, 5);
     if (id == G_ROTOR_INERTIA) value = clampf(value, 0, 0.02f);
     if (id == G_ROTOR_DRAG) value = clampf(value, 0, 0.3f);
     if (id == G_ROTOR_DRAG_SPEED) value = clampf(value, 0, 0.03f);

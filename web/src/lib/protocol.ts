@@ -10,7 +10,7 @@
  * (flyEngage replaces the flywheel inertia of version 3). 3: flywheel, speed
  * fade and buzz, 104 bytes. 1: 80 bytes, none of these.
  */
-export const PROTOCOL_VERSION = 7 // 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
+export const PROTOCOL_VERSION = 8 // 8: profile color (PF.COLOR). 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
 export const MAX_TRIGGERS = 16
 /** Largest torque (ratio) Msg.SET_FORCE adds. */
 export const MAX_HOST_FORCE = 0.4
@@ -35,6 +35,8 @@ export const Msg = {
 	SET_FORCE: 0x19,
 	/** u8 count, then count * Trigger (18 bytes): pulses the device fires itself on crossing an angle. */
 	SET_TRIGGERS: 0x1a,
+	/** u8 nonce: store the current profile and the globals set so far on flash (protocol 8). Acked once written. */
+	PERSIST: 0x1b,
 } as const
 
 /** Trigger.flags */
@@ -68,7 +70,8 @@ export const MAX_LABEL = 31
 
 /** Profile.flags */
 /** BUZZ_MOVING: the buzz only sounds while the knob turns (a texture). */
-export const PF = {BOUNDED: 1, END_SOFT: 2, TABLE_SPAN: 4, BUZZ_MOVING: 8} as const
+/** Profile flags. COLOR (protocol 8): `color` is the body color, and the LEDs take it when the profile is set. */
+export const PF = {BOUNDED: 1, END_SOFT: 2, TABLE_SPAN: 4, BUZZ_MOVING: 8, COLOR: 16} as const
 
 /** State.flags */
 export const SF = {
@@ -90,7 +93,7 @@ export const Global = {
 	MAX_SLOPE: 1,
 	DELAY_COMP: 2,
 	PRESS_THRESHOLD: 3,
-	STRAIN_FF: 4,
+	STRAIN_TWIST: 4,
 	LED_BRIGHTNESS: 5,
 	IDLE_CORRECTION: 6,
 	/** ratio per rad/s: torque that opposes the motion is cut by this times the speed (power guard) */
@@ -182,6 +185,8 @@ export interface WireProfile {
 	driveSpeed: number
 	/** ratio (capped at 0.4). The most the drive's slipping clutch transmits */
 	driveTorque: number
+	/** Body color, 0..255 each. Sent with PF.COLOR (protocol 8). */
+	color: RGB
 	/** Torque samples, ratio * 127, before strength. Length 0 or 2..256. */
 	table: Int8Array
 }
@@ -345,7 +350,8 @@ export function encodeProfile(p: WireProfile, nonce: number, version = PROTOCOL_
 	const buf = new Uint8Array(header + n)
 	const v = new DataView(buf.buffer)
 	v.setUint8(0, nonce & 0xff)
-	v.setUint8(1, p.flags)
+	// Older firmware would take the color bytes as padding: leave the flag off there.
+	v.setUint8(1, version >= 8 ? p.flags : p.flags & ~PF.COLOR)
 	v.setUint16(2, n, true)
 	const floats = [
 		p.initialAngle,
@@ -369,6 +375,7 @@ export function encodeProfile(p: WireProfile, nonce: number, version = PROTOCOL_
 	]
 	floats.forEach((f, i) => v.setFloat32(4 + i * 4, f, true))
 	v.setUint8(76, p.profileId & 0xff)
+	if (version >= 8) p.color.forEach((c, i) => v.setUint8(77 + i, c & 0xff))
 	if (version >= 2) {
 		// Before version 4 this float was a flywheel inertia: leave the wheel off there.
 		v.setFloat32(80, version >= 4 ? p.flyEngage : 0, true)
@@ -433,6 +440,7 @@ export function decodeProfile(payload: Uint8Array): {nonce: number; profile: Wir
 			buzzHz: v3 ? v.getFloat32(100, true) : 0,
 			driveSpeed: version >= 5 ? v.getFloat32(104, true) : 0,
 			driveTorque: version >= 5 ? v.getFloat32(108, true) : 0,
+			color: [v.getUint8(77), v.getUint8(78), v.getUint8(79)],
 			table,
 		},
 	}
@@ -637,6 +645,10 @@ export function frameSetLabel(kind: number, text: string): Uint8Array {
 
 export function frameCalibrate(what: number): Uint8Array {
 	return buildFrame(Msg.CALIBRATE, new Uint8Array([what]))
+}
+
+export function framePersist(nonce: number): Uint8Array {
+	return buildFrame(Msg.PERSIST, new Uint8Array([nonce & 0xff]))
 }
 
 export function frameSetGlobal(nonce: number, id: number, value: number): Uint8Array {

@@ -3,7 +3,7 @@
 import {InputButton, InputNumber, InputSwitch, Parameter, ParameterGrid, ParameterHeading} from 'tweeq'
 import {onBeforeUnmount, onMounted, ref, useTemplateRef, watch} from 'vue'
 
-import {brakingForce, Global, SF} from '../lib'
+import {brakingForce, Global, parseColor, SF} from '../lib'
 import CanvasView from './CanvasView.vue'
 import {drawDial, drawLandscape, drawRecord, drawScroll, drawToy, refreshColors} from './draw'
 import {Scratch} from './scratch'
@@ -32,6 +32,9 @@ function paintDial(canvas: HTMLCanvasElement) {
 		leds: sim.value ? sim.value.leds : leds.value,
 		grabbed: !!sim.value?.isGrabbed,
 		marks: toy.value?.marks,
+		// A toy draws its own marks with 0 up: only the rotation set by hand applies.
+		markOffset: toy.value ? (composer.markOffset * Math.PI) / 180 : built.value.binding.profile.markOffset,
+		color: parseColor(composer.color),
 	})
 	if (s && colorTick % 4 === 0)
 		live.value = {angle: s.angle * DEG, velocity: s.velocity, torque: s.torque * 100, press: s.press * 100}

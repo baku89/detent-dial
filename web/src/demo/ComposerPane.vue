@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import {
 	Icon,
+	InputColor,
 	InputDropdown,
 	InputNumber,
 	InputRadio,
@@ -32,6 +33,8 @@ import {
 	feelDefaults,
 	globals,
 	setFeel,
+	setLedColor,
+	setMarkOffset,
 	setOpt,
 	setShape,
 	setShapeOpt,
@@ -180,7 +183,14 @@ function onUp() {
 				:label="sp.label"
 				:hint="sp.hint"
 			>
+				<InputSwitch
+					v-if="sp.kind === 'switch'"
+					:data-shape-opt="sp.key"
+					:model-value="(composer.shapeOpts[sp.key] ?? sp.default) > 0"
+					@update:model-value="setShapeOpt(sp.key, $event ? 1 : 0)"
+				/>
 				<InputNumber
+					v-else
 					:data-shape-opt="sp.key"
 					:model-value="composer.shapeOpts[sp.key] ?? sp.default"
 					:min="sp.min"
@@ -206,6 +216,26 @@ function onUp() {
 					@pointercancel="onUp"
 				/>
 			</li>
+		</ParameterGroup>
+
+		<ParameterGroup name="look" label="Look" icon="mdi:palette-outline">
+			<Parameter label="Body color" icon="mdi:circle-half-full" hint="The knob on the page and its LEDs. It goes with the profile, so the knob keeps it after power off">
+				<InputColor id="body-color" :model-value="composer.color" @update:model-value="setLedColor($event)" />
+			</Parameter>
+			<Parameter label="Scale rotation" icon="mdi:rotate-right" hint="Turns the drawn scale clockwise, on top of where the page puts it (a range is centered at the top)">
+				<InputNumber
+					id="mark-offset"
+					:model-value="composer.markOffset"
+					:min="-180"
+					:max="180"
+					:step="1"
+					:precision="0"
+					suffix="°"
+					:default="0"
+					:bar="false"
+					@update:model-value="setMarkOffset($event)"
+				/>
+			</Parameter>
 		</ParameterGroup>
 
 		<ParameterGroup v-for="g in groups" :key="g.id" :name="'feel-' + g.id" :label="g.label" :icon="g.icon">

@@ -4,7 +4,7 @@ Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 
   dd.py [--port P] info | watch [seconds] | log [seconds]
   dd.py profile sine --period-deg 10 --strength 0.6 [--click 0.3] [--min-deg 0 --max-deg 270] ...
-  dd.py pulse 0.5 6 | leds R G B | global ID VALUE | calibrate motor|tare|press | raw
+  dd.py pulse 0.5 6 | leds R G B | global ID VALUE | persist | calibrate motor|tare|press | raw
 """
 import argparse, math, struct, sys, time, glob
 import serial
@@ -12,7 +12,7 @@ import serial
 BAUD = 230400  # the macOS CH340 driver corrupts data at 460800 and above
 MSG = dict(STATE=1, ACK=2, LOG=3, INFO=4, SET_PROFILE=0x10, GET_INFO=0x11, SET_STREAM=0x12, PULSE=0x14, SET_FORCE=0x19, SET_TRIGGERS=0x1A,
            SET_LEDS=0x15, CALIBRATE=0x16, SET_GLOBAL=0x17)
-GLOBALS = ['torque_limit', 'max_slope', 'delay_comp', 'press_threshold', 'strain_ff', 'led_brightness', 'idle_correction', 'brake_derate', 'rotor_inertia', 'rotor_drag', 'rotor_drag_speed']
+GLOBALS = ['torque_limit', 'max_slope', 'delay_comp', 'press_threshold', 'strain_twist', 'led_brightness', 'idle_correction', 'brake_derate', 'rotor_inertia', 'rotor_drag', 'rotor_drag_speed']
 PF_BOUNDED, PF_END_SOFT, PF_TABLE_SPAN = 1, 2, 4
 
 
@@ -190,6 +190,10 @@ def main():
         gid = GLOBALS.index(a.args[0]) if a.args[0] in GLOBALS else int(a.args[0])
         d.send(MSG['SET_GLOBAL'], struct.pack('<BBf', 7, gid, float(a.args[1])))
         p = d.wait(MSG['ACK'], 1)
+        print('ack', list(p) if p else None)
+    elif a.cmd == 'persist':  # keep the current profile and the globals set so far after power off
+        d.send(0x1B, bytes([8]))
+        p = d.wait(MSG['ACK'], 3)
         print('ack', list(p) if p else None)
     elif a.cmd == 'calibrate':
         what = {'motor': 0, 'tare': 1, 'press': 2, 'diagnose': 3, 'rotor': 4, 'rotor-save': 5}[a.args[0]]

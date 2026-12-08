@@ -4,10 +4,12 @@
 
 #include "comm_task.h"
 #include "display_task.h"
+#include "feel_store.h"
 #include "motor_task.h"
 #include "upstream/configuration.h"
 
 static Configuration config;
+static FeelFile feel;  // read once at boot, kept for the tasks
 static MotorTask motor_task(1, config);
 #if DD_DISPLAY
 static DisplayTask display_task(0, motor_task);
@@ -27,6 +29,10 @@ void setup() {
 #endif
     config.setLogger(&comm_task);
     config.loadFromDisk();
+    if (loadFeel(feel)) {
+        motor_task.restore(feel);
+        comm_task.restore(feel);
+    }
 
     motor_task.setLogger(&comm_task);
     comm_task.begin();

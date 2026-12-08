@@ -11,7 +11,7 @@
 
 namespace dd {
 
-static const uint8_t PROTOCOL_VERSION = 7;  // 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
+static const uint8_t PROTOCOL_VERSION = 8;  // 8: profile color (PF_COLOR), MSG_PERSIST. 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
 static const size_t MAX_TABLE = 256;
 static const size_t MAX_TRIGGERS = 16;
 static const float MAX_HOST_FORCE = 0.4f;
@@ -36,6 +36,8 @@ enum : uint8_t {
     MSG_SET_GLOBAL = 0x17,  // u8 nonce, u8 id, f32 value
     MSG_SET_FORCE = 0x19,   // f32 torque (ratio, +-MAX_HOST_FORCE), optional f32 hold_ms (default 100, max 2000).
                             // Added to the feel until hold_ms passes without a new message, then it eases back to 0
+    MSG_PERSIST = 0x1B,     // u8 nonce: store the current profile and the globals set so far on flash, restored at boot
+                            // (protocol 8). Acked once written: status 0 stored (or nothing changed), 1 failed
     MSG_SET_TRIGGERS = 0x1A,// u8 count (0 clears, max MAX_TRIGGERS), then count * Trigger: pulses the device fires
                             // itself when the knob crosses an angle, so they land on the spot at any speed
     MSG_SET_LABEL = 0x18,   // u8 kind (0 = feel name, 1 = value text), then ASCII text (max 31). For boards with a display
@@ -46,6 +48,7 @@ enum : uint8_t {  // Profile.flags
     PF_END_SOFT = 1 << 1,    // overscroll style ends (two-sided damping)
     PF_TABLE_SPAN = 1 << 2,  // table maps [min_angle, max_angle] instead of one period
     PF_BUZZ_MOVING = 1 << 3, // the buzz only sounds while the knob turns (a texture)
+    PF_COLOR = 1 << 4,       // color[] is the body color: the LEDs take it when the profile is set (protocol 8)
 };
 
 enum : uint8_t {  // Trigger.flags
@@ -71,7 +74,7 @@ enum : uint8_t {  // MSG_SET_GLOBAL ids
     G_MAX_SLOPE = 1,        // ratio/rad, stiffness cap for stability
     G_DELAY_COMP = 2,       // seconds, loop delay estimate used for automatic damping
     G_PRESS_THRESHOLD = 3,  // normalized press level counted as "pressed"
-    G_STRAIN_FF = 4,        // strain counts per unit torque, subtracted from the reading
+    G_STRAIN_TWIST = 4,     // press per unit |torque|, subtracted from the press: twisting against the motor loads the gauge
     G_LED_BRIGHTNESS = 5,   // 0..1
     G_IDLE_CORRECTION = 6,  // 0/1
     G_BRAKE_DERATE = 7,     // ratio per rad/s: torque that opposes the motion is cut by this times the speed
@@ -108,7 +111,7 @@ struct ProfileHeader {      // MSG_SET_PROFILE payload, followed by int8 table[t
     float warn_gain;        // strength multiplier - 1 at the wall
     float press_click_amp;  // ratio. local click on press and release
     uint8_t profile_id;     // echoed in State
-    uint8_t reserved[3];
+    uint8_t color[3];       // r, g, b. Used with PF_COLOR (reserved before protocol 8)
     // Free-wheel (inertial scrolling, like a free-spinning mouse wheel). A flick faster
     // than fly_engage is remembered as the wheel speed; the motor then keeps the knob
     // turning at that speed while it decays. The wheel never goes faster than the hand

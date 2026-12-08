@@ -66,7 +66,21 @@ void MotorTask::run() {
         log("Motor is not calibrated: torque is off until calibration runs");
     }
 
-    {   // Something to feel before a host connects: 24 soft detents per turn.
+    if (restore_) {  // the feel a host set last, stored on FFat (see feel_store.h)
+        for (uint8_t i = 0; i < FEEL_GLOBALS; i++)
+            if (restore_->globals_set & (1u << i)) engine_.setGlobal(i, restore_->globals[i]);
+    }
+    bool restored = false;
+    if (restore_ && restore_->has_profile) {
+#if SK_INVERT_ROTATION
+        restored = engine_.setProfile(restore_->profile, -motor.shaft_angle);
+#else
+        restored = engine_.setProfile(restore_->profile, motor.shaft_angle);
+#endif
+        log(restored ? "Feel: the last profile is back" : "Feel: the stored profile was rejected");
+    }
+    if (!restored) {
+        // Something to feel before a host connects: 24 soft detents per turn.
         dd::Profile* p = new dd::Profile();
         memset(p, 0, sizeof(*p));
         p->h.initial_angle = 0;

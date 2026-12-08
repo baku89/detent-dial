@@ -11,6 +11,7 @@ import {
 	Global,
 	Label,
 	PROTOCOL_VERSION,
+	parseColor,
 	SF,
 	SIMULATOR_HARDWARE,
 	SimulatorTransport,
@@ -63,7 +64,8 @@ export const info = shallowRef<Info | null>(null)
 export const liveFlags = ref(0)
 export const globals = reactive<number[]>(new Array(Global.COUNT).fill(0))
 export const streamHz = ref(200)
-export const ledColor = ref('#203040')
+/** The LED color is the body color of the feel (see setLedColor). */
+export const ledColor = computed(() => composer.color)
 export const leds = shallowRef<RGB[]>([])
 export const logLines = ref<string[]>([])
 
@@ -132,9 +134,11 @@ async function send(initial: boolean) {
 		}
 		built.value = b
 		wire.value = w
+		showColor(p.color)
 		plot.setProfile({...w, initialAngle: 0}, 0)
 		updateLimitNote()
 		if (initial) startToy()
+		if (dial.connected) persistSoon()
 	} catch (e) {
 		recordEvent('profile-error', {feel: feelName.value, error: (e as Error).message})
 		notify(`Profile not applied: ${(e as Error).message}`, 'error')
@@ -169,7 +173,8 @@ const toyIO: ToyIO = {
 	setProfile(p: Profile) {
 		toyChain = toyChain.then(async () => {
 			try {
-				const w = toWire({...p, profileId: (profileId = (profileId + 1) & 0xff)})
+				// A toy keeps the body color of the feel unless it says its own.
+				const w = toWire({...p, color: p.color ?? composer.color, profileId: (profileId = (profileId + 1) & 0xff)})
 				if (dial.connected) await dial.setProfile(w)
 				recordEvent('profile', {feel: feelName.value, by: 'page', profile: wireJson(w)})
 				wire.value = w
@@ -353,6 +358,21 @@ export function shapeEdited() {
 
 const globalTimers = new Map<number, number>()
 
+// The feel is kept on the knob (dial.persist) once the composer has been left alone
+// for a while: not every step of a drag, and never a profile a toy plays.
+const PERSIST_DELAY_MS = 3000
+let persistTimer = 0
+function persistSoon() {
+	clearTimeout(persistTimer)
+	persistTimer = window.setTimeout(() => {
+		if (!dial.connected || toy.value || (dial.info?.protocolVersion ?? 0) < 8) return
+		dial.persist().then(
+			() => recordEvent('persist', {feel: feelName.value}),
+			e => recordEvent('persist-error', {error: (e as Error).message})
+		)
+	}, PERSIST_DELAY_MS)
+}
+
 export function setGlobal(id: number, value: number, scale = 1, step = 1e-9) {
 	if (same(value, shown(globals[id], scale, step))) return
 	value /= scale
@@ -364,7 +384,7 @@ export function setGlobal(id: number, value: number, scale = 1, step = 1e-9) {
 		id,
 		window.setTimeout(() => {
 			recordEvent('global', {id, value})
-			dial.setGlobal(id, value).catch(e => {
+			dial.setGlobal(id, value).then(persistSoon, e => {
 				recordEvent('global-error', {id, error: (e as Error).message})
 				notify(`Global not set: ${(e as Error).message}`, 'error')
 			})
@@ -377,13 +397,36 @@ export function setStream(hz: number) {
 	dial.setStream(hz).catch(() => {})
 }
 
+/**
+ * Body color of the feel: the knob on the page and the LEDs. It travels in the
+ * profile (protocol 8), so the knob keeps it after power off; older firmware gets
+ * it as a plain LED command.
+ */
 export function setLedColor(hex: string) {
-	ledColor.value = hex
-	const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(hex)
-	if (!m) return
-	const c: RGB = [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)]
+	if (!parseColor(hex)) return
+	composer.color = hex
+	showColor(hex)
+	apply(false)
+}
+
+/** The LEDs on the page, and on firmware that does not take the color from the profile. */
+function showColor(color: RGB | string | null) {
+	const c = parseColor(color)
+	if (!c) return
 	leds.value = new Array(dial.info?.numLeds || 8).fill(c)
+	if ((dial.info?.protocolVersion ?? PROTOCOL_VERSION) < 8) dial.setLeds(leds.value).catch(() => {})
+}
+
+/** LEDs off until the next profile brings the body color back. */
+export function ledsOff() {
+	leds.value = new Array(dial.info?.numLeds || 8).fill([0, 0, 0])
 	dial.setLeds(leds.value).catch(() => {})
+}
+
+/** Rotation of the drawn scale, degrees. */
+export function setMarkOffset(deg: number) {
+	composer.markOffset = deg
+	built.value = build(composer, true, false)
 }
 
 export function calibrate(what: number) {
@@ -446,7 +489,7 @@ async function afterConnect() {
 		notify(`The firmware is older than this page (protocol ${v}, page ${PROTOCOL_VERSION}). Reflash it: some feels (free-wheel scrolling, and before protocol 3 speed fade and buzz) are missing.`, 'error')
 	else if (v > PROTOCOL_VERSION)
 		notify(`The firmware is newer than this page (protocol ${v}, page ${PROTOCOL_VERSION}). Reload or rebuild the page; profiles may be rejected.`, 'error')
-	setLedColor(ledColor.value)
+	showColor(composer.color)
 	await send(true)
 }
 

@@ -31,9 +31,13 @@ class Configuration {
 
         void log(const char* msg);
 };
+// One FFat user at a time: the comm task and the motor task both store files.
+SemaphoreHandle_t fatMutex();
+
 class FatGuard {
     public:
         FatGuard(Logger* logger) : logger_(logger) {
+            xSemaphoreTake(fatMutex(), portMAX_DELAY);
             if (!FFat.begin(true)) {
                 if (logger_ != nullptr) {
                     logger_->log("Failed to mount FFat");
@@ -52,6 +56,7 @@ class FatGuard {
                     logger_->log("Unmounted FFat");
                 }
             }
+            xSemaphoreGive(fatMutex());
         }
         FatGuard(FatGuard const&)=delete;
         FatGuard& operator=(FatGuard const&)=delete;

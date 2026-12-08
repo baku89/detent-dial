@@ -1,7 +1,7 @@
 // Canvas drawing for the demo: dial, energy landscape, torque trace, shape editor.
 // Copyright 2026 Baku Hashimoto. GPL-3.0-or-later.
 
-import {Engine, Global, PF, SF, type State, type WireProfile} from '../lib'
+import {colorHex, Engine, Global, PF, SF, type RGB, type State, type WireProfile} from '../lib'
 
 const LABEL_FONT = '10px system-ui, sans-serif'
 
@@ -56,6 +56,10 @@ export interface DialView {
 	grabbed: boolean
 	/** Marks of a page-driven feel, at profile angles. With them 0 is up. */
 	marks?: {angle: number; label: string}[]
+	/** Rotation of the scale (rad, clockwise): a profile angle θ is drawn at θ + markOffset from the top. Default: a bounded range centered at the top. */
+	markOffset?: number
+	/** Body color of the knob. Default: the theme's input color. */
+	color?: RGB | null
 }
 
 /** Screen angle (rad, canvas convention) for a profile angle: 0 is up, clockwise positive. */
@@ -77,7 +81,12 @@ export function drawDial(canvas: HTMLCanvasElement, v: DialView) {
 	const sweep = bounded ? p!.maxAngle - p!.minAngle : 0
 	const fitsTurn = bounded && sweep <= Math.PI * 1.9
 	// Center a bounded range at the top; otherwise 0 is up.
-	const offset = fitsTurn && !v.marks ? -(p!.minAngle + p!.maxAngle) / 2 : 0
+	const offset = v.markOffset ?? (fitsTurn && !v.marks ? -(p!.minAngle + p!.maxAngle) / 2 : 0)
+	// Body color: the profile's, shaded like the theme's knob.
+	const body = v.color ? colorHex(v.color) : null
+	const knob = body ?? C.knob
+	const knobHi = body ? `color-mix(in srgb, ${body} 78%, white)` : C.knobHi
+	const knobEdge = body ? `color-mix(in srgb, ${body} 65%, white)` : C.knobEdge
 
 	// LEDs
 	const n = v.leds.length
@@ -178,14 +187,14 @@ export function drawDial(canvas: HTMLCanvasElement, v: DialView) {
 	const press = Math.max(0, Math.min(1.5, s?.press ?? 0))
 	const kr = R * (1 - 0.025 * Math.min(1, press))
 	const grad = ctx.createRadialGradient(cx - R * 0.3, cy - R * 0.4, R * 0.1, cx, cy, R)
-	grad.addColorStop(0, C.knobHi)
-	grad.addColorStop(1, C.knob)
+	grad.addColorStop(0, knobHi)
+	grad.addColorStop(1, knob)
 	ctx.fillStyle = grad
 	ctx.beginPath()
 	ctx.arc(cx, cy, kr, 0, Math.PI * 2)
 	ctx.fill()
 	ctx.lineWidth = v.grabbed ? 2 : 1.5
-	ctx.strokeStyle = pressed ? C.accent : v.grabbed ? C.dim : C.knobEdge
+	ctx.strokeStyle = pressed ? C.accent : v.grabbed ? C.dim : knobEdge
 	ctx.stroke()
 	if (press > 0.02) {
 		ctx.strokeStyle = C.fg

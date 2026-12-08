@@ -61,6 +61,18 @@ await dial.setGlobal(Global.TORQUE_LIMIT, 0.5)
   Pass `feel: {...}` to override any profile field.
 - `Profile` / `makeProfile` / `toWire`: the typed profile and its conversion to the
   wire format (differentiation, int8 quantization, scale folded into `strength`).
+- Body color (protocol 8): `color` in a profile (`[r, g, b]` or `'#rrggbb'`) is
+  sent with it, and the knob's LEDs take it when the profile is set; the knob keeps
+  it after power off once the feel is persisted. null leaves the LEDs alone.
+  `parseColor` and `colorHex` convert between the two forms.
+- Keeping a feel (protocol 8): `dial.persist()` writes the current profile and the
+  globals set so far to the knob's flash; they come back at power on. Nothing is
+  stored otherwise, so call it once a feel settles, not on every change.
+- Scale rotation: `markOffset` in a profile says where a host draws the scale
+  (a profile angle θ at θ + markOffset clockwise from the top). It is not sent to
+  the knob. NaN leaves it to the host; `autoMarkOffset(profile)` is the demo's
+  choice (a bounded range centered at the top) and `markOffsetOf(profile)` picks
+  whichever applies.
 - `protocol.ts`: framing (COBS + CRC-16/CCITT-FALSE) and the struct layouts. It
   mirrors `firmware/lib/dd_core/dd_protocol.h`, which is the source of truth.
 - `engine.ts`: port of `firmware/lib/dd_core/dd_engine.cpp`. Keep both in sync.

@@ -10,6 +10,10 @@
 
 static const char* CONFIG_PATH = "/config.pb";
 
+// Created during static initialization, before any task runs.
+static SemaphoreHandle_t fat_mutex_ = xSemaphoreCreateMutex();
+SemaphoreHandle_t fatMutex() { return fat_mutex_; }
+
 Configuration::Configuration() {
   mutex_ = xSemaphoreCreateMutex();
   assert(mutex_ != NULL);
