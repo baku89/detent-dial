@@ -24,6 +24,7 @@ import {
 	hardwareName,
 	info,
 	ledColor,
+	liveFlags,
 	setAutoConnect,
 	setGlobal,
 	setLedColor,
@@ -70,8 +71,9 @@ const firmware = computed(() => {
 	const i = info.value
 	return i ? `${hardwareName(i)}, firmware ${i.fwMajor}.${i.fwMinor}, protocol ${i.protocolVersion}` : 'No device information yet'
 })
-const calibrated = computed(() => !!info.value && (info.value.flags & SF.CALIBRATED) !== 0)
-const strainOk = computed(() => !!info.value && (info.value.flags & SF.STRAIN_OK) !== 0)
+// The live state, not Info: Info read just after the knob boots still says "not calibrated".
+const calibrated = computed(() => ((liveFlags.value | (info.value?.flags ?? 0)) & SF.CALIBRATED) !== 0)
+const strainOk = computed(() => ((liveFlags.value | (info.value?.flags ?? 0)) & SF.STRAIN_OK) !== 0)
 
 // Motor calibration spins the knob: ask twice.
 const armed = ref(false)

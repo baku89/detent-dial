@@ -59,6 +59,8 @@ export const wire = shallowRef<WireProfile | null>(null)
 export const limitNote = ref('')
 
 export const info = shallowRef<Info | null>(null)
+/** Flags of the latest state. Info is only read now and then, so it can be stale. */
+export const liveFlags = ref(0)
 export const globals = reactive<number[]>(new Array(Global.COUNT).fill(0))
 export const streamHz = ref(200)
 export const ledColor = ref('#203040')
@@ -692,6 +694,7 @@ function forgetLabels() {
 watch([hasDisplay, feelName], sendName)
 
 dial.on('state', s => {
+	if (s.flags !== liveFlags.value) liveFlags.value = s.flags
 	trace.push(s.torque, s.hand)
 	recordState(s)
 	toy.value?.state(s)
