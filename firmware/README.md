@@ -40,6 +40,25 @@ The partition table is the same as the original firmware (`default_ffat.csv`), s
 ~/.platformio/penv/bin/python tools/trace.py table=none strength=0 fly_engage=5 fly_coupling=0.05 fly_decay=0.13 kick=0.5 kick_ms=100 push=1 secs=6   # time series of a free-wheel coast
 ```
 
+## Weak torque or trembling on another computer
+
+Seen on 2026-12-08: the same unit that works well on one Mac felt weak and trembled now and then when plugged into a MacBook Pro. It has not been measured on that MacBook Pro yet, so the cause below is a working assumption, not a finding.
+
+- The `view_base` board feeds the motor straight from the 5 V of the USB port (no boost converter, no USB PD), and the driver is voltage-controlled. A lower or sagging supply gives less torque for the same command, and the sag under load disturbs the loop.
+- The firmware, the calibration (stored on the unit in FFat) and the globals do not depend on the host. On the good port the unit measured: 0.042 torque to hold 33 rpm, 33 to 40 rad/s after a 0.5 kick of 100 ms, velocity 0 and torque ripple 0.003 at rest on a detent.
+
+To check on any computer, after cloning:
+
+```sh
+cd firmware
+pio run -e view_base                      # only to get PlatformIO's Python with pyserial
+~/.platformio/penv/bin/python tools/power.py        # knob turns by itself for 10 s
+```
+
+Close the browser demo first (it holds the serial port). The script prints the three numbers above next to the reference and says whether the port is good. Nobody may touch the knob while it runs: a hand on it reads as "does not come to rest" (the script says so when the hand estimate shows it; that branch was seen once by accident on 2026-12-08 and not tested further). Run it once on the port that works and once on the one that does not, with the same cable, then swap the cable. Things to try, in this order: a short thick cable, the computer's own port instead of an unpowered hub or adapter, the computer on mains power, a powered hub. If the boot lines printed at the start show a brownout reset, the supply is the cause.
+
+If a port stays weak, lower `torque_limit` (`tools/dd.py global torque_limit 0.35`) so the motor draws less and the supply sags less; it is not stored, so set it after each connect.
+
 ## How profiles work
 
 - Detents are given as a torque table for one period (the negative slope of an energy landscape E(θ)). The table repeats every `period`, or with `PF_TABLE_SPAN` it spans the whole range once
