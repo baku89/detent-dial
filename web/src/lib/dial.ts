@@ -111,8 +111,13 @@ export class DetentDial {
 
 	/**
 	 * Open the transport, wait until the device answers GET_INFO (polling while
-	 * it boots) and start the state stream. Rejects, with the transport closed,
-	 * when no info arrives within `bootTimeoutMs`.
+	 * it boots), start the state stream and wait for its first state. Rejects,
+	 * with the transport closed, when no info arrives within `bootTimeoutMs`.
+	 *
+	 * The firmware answers GET_INFO as soon as it boots, but takes a profile only
+	 * once its motor runs, a second or two later (opening the port resets it).
+	 * States come from the running motor, so once one has arrived, a profile sent
+	 * next is acknowledged at once.
 	 */
 	async connect(transport: Transport): Promise<void> {
 		if (this.transport) await this.disconnect()
@@ -139,6 +144,25 @@ export class DetentDial {
 			}
 		}
 		await this.setStream(this.streamHz)
+		if (this.streamHz > 0) await this.firstState(Date.now() + this.bootTimeoutMs)
+	}
+
+	/** Resolves with the first state, or at `until` without one (old firmware, a stalled motor: not worth failing for). */
+	private firstState(until: number): Promise<void> {
+		// connect() cleared it: one here has come since.
+		if (this.state) return Promise.resolve()
+		return new Promise((resolve, reject) => {
+			const done = (error?: Error) => {
+				clearTimeout(timer)
+				offState()
+				offGone()
+				if (error) reject(error)
+				else resolve()
+			}
+			const timer = setTimeout(() => done(), Math.max(0, until - Date.now()))
+			const offState = this.on('state', () => done())
+			const offGone = this.on('disconnect', () => done(new Error('disconnected')))
+		})
 	}
 
 	async disconnect(): Promise<void> {

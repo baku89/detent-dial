@@ -52,8 +52,9 @@ describe('DetentDial over the simulator', () => {
 	})
 
 	it('times out when nothing answers', async () => {
-		// Answers GET_INFO (so the connection is accepted) and nothing else.
-		const dial = new DetentDial({ackTimeoutMs: 10, retries: 1})
+		// Answers GET_INFO (so the connection is accepted) and nothing else: no states either,
+		// which connect() waits for no longer than bootTimeoutMs.
+		const dial = new DetentDial({ackTimeoutMs: 10, retries: 1, bootTimeoutMs: 50})
 		let profiles = 0
 		const t: Transport = {
 			name: 'mute',
@@ -239,5 +240,35 @@ describe('params', () => {
 		const b = params.endless({detentsPerRev: 24})
 		expect(b.profile.period).toBeCloseTo((2 * Math.PI) / 24)
 		expect(b.toValue({angle: 1, index: 4})).toBeCloseTo((4 * 2 * Math.PI) / 24)
+	})
+})
+
+describe('connecting to a knob whose motor starts late', () => {
+	it('resolves once the first state comes, so the profile sent next is acked', async () => {
+		// Like the firmware: GET_INFO is answered at once, but profiles are acked, and states sent,
+		// only once the motor runs.
+		let running = false
+		const t: Transport = {
+			name: 'late',
+			onData: null,
+			onClose: null,
+			open: async () => {},
+			close: async () => {},
+			send: async bytes => {
+				for (const f of new FrameReader().push(bytes)) {
+					if (f.type === Msg.GET_INFO) t.onData?.(buildFrame(Msg.INFO, new Uint8Array(INFO_SIZE)))
+					if (f.type === Msg.SET_PROFILE && running) t.onData?.(buildFrame(Msg.ACK, new Uint8Array([f.payload[0]!, 0])))
+				}
+			},
+		}
+		setTimeout(() => {
+			running = true
+			t.onData?.(buildFrame(Msg.STATE, new Uint8Array(64)))
+		}, 600)
+		const dial = new DetentDial({ackTimeoutMs: 50, retries: 1})
+		const started = Date.now()
+		await dial.connect(t)
+		expect(Date.now() - started).toBeGreaterThanOrEqual(550)
+		await expect(dial.setProfile(makeProfile())).resolves.toBeTruthy()
 	})
 })

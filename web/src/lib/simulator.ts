@@ -368,6 +368,8 @@ export class SimulatorTransport implements Transport {
 				break
 			case Msg.SET_STREAM:
 				if (payload.length >= 2) this.streamHz = Math.min(MAX_STREAM_HZ, v.getUint16(0, true))
+				// Ready at once, unlike the knob, whose motor starts a while after it answers: a state now says so.
+				if (this.streamHz > 0) this.emitState()
 				break
 			case Msg.PULSE:
 				if (payload.length >= 8) this.engine.pulse(v.getFloat32(0, true), v.getFloat32(4, true), !(payload.length >= 9 && payload[8] === 1))
