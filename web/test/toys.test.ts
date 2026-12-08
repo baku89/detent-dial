@@ -4,7 +4,7 @@
 
 import {describe, expect, it} from 'vitest'
 
-import {clockText, PRIZES, STATIONS, toys, TUNE, type ToyId, type ToyIO, type ToySound} from '../src/demo/toys'
+import {clockText, PRIZES, STATIONS, STOVE, toys, TUNE, type ToyId, type ToyIO, type ToySound} from '../src/demo/toys'
 import {DetentDial} from '../src/lib/dial'
 import {SF} from '../src/lib/protocol'
 import {SimulatorTransport} from '../src/lib/simulator'
@@ -314,72 +314,106 @@ describe('page-driven feels', () => {
 		expect(r.ok()).toBe(true)
 	})
 
-	it('Stove: locked at Off, sparks while pressed and turned, lights, then high to low; springs back when not lit', async () => {
-		// A hand that does not force it: at most 0.01 N m (the motor holds 0.0175 at the torque limit of 0.5).
-		const r = await rig('stove', 0.01)
-		const FULL = 240 * DEG
+	it('Stove: blocked without a press, pressed to the stop it sparks and lights at full, back to low, over the hump to Off', async () => {
+		// A hand that does not force it: at most 0.012 N m (the motor holds 0.0175 at the torque limit of 0.5).
+		const r = await rig('stove', 0.012)
+		const {full: FULL, low: LOW} = STOVE
+		const at = () => -r.state().rawAngle
+		expect(r.toy.marks?.map(m => m.label)).toEqual(['止', '弱', '点火 強'])
 		// Not pressed: Off is a stop both ways.
-		r.grab()
-		await r.turn(1, 3)
-		await r.run(300)
-		expect(r.state().rawAngle).toBeLessThan(0.1)
-		expect(r.state().angle).toBeLessThan(0.021)
-		expect(r.toy.text).toBe('OFF')
-		r.sim.release()
-		await r.run(500)
-		// Pressed and turned a little, let go before it lights: back to Off.
+		for (const way of [-1, 1]) {
+			r.grab()
+			await r.turn(way, 3)
+			await r.run(300)
+			expect(Math.abs(at())).toBeLessThan(0.1)
+			expect(r.toy.text).toBe('OFF')
+			r.sim.release()
+			await r.run(500)
+		}
+		expect(r.count('spark')).toBe(0)
+		// Pressed and turned part of the way: no sparks, and let go it springs back to Off.
 		r.sim.setPress(1.5)
 		await r.run(100)
 		r.grab()
-		await r.turn(15 * DEG, 3)
+		await r.turn(-60 * DEG, 3)
+		await r.run(300)
+		expect(at()).toBeGreaterThan(50 * DEG)
 		expect(r.toy.text).toBe('IGNITE')
+		expect(r.count('spark')).toBe(0)
+		r.sim.setPress(0)
+		r.sim.release()
+		await r.run(2500)
+		expect(r.toy.text).toBe('OFF')
+		expect(at()).toBeLessThan(0.05)
+		// To the stop but let go too early: sparks, no flame, back to Off.
+		r.sim.setPress(1.5)
+		await r.run(100)
+		r.grab()
+		await r.turn(-FULL - 0.2, 4)
+		await r.run(150)
 		expect(r.count('spark')).toBeGreaterThanOrEqual(1)
 		r.sim.setPress(0)
 		r.sim.release()
-		await r.run(2000)
-		expect(r.toy.text).toBe('OFF')
-		expect(r.state().angle).toBeLessThan(0.05)
+		await r.run(3000)
+		expect(r.count('ignite')).toBe(0)
 		expect(r.toy.level).toBe(0)
-		// Pressed, turned and held: sparks about 8 a second, lit after half a second.
+		expect(r.toy.text).toBe('OFF')
+		expect(at()).toBeLessThan(0.05)
+		// Held in at the stop: sparks about 8 a second, lit at full after half a second.
 		const sparks = r.count('spark')
 		r.sim.setPress(1.5)
 		await r.run(100)
 		r.grab()
-		await r.turn(50 * DEG, 4)
-		await r.run(500)
+		await r.turn(-FULL - 0.2, 4)
+		await r.run(600)
+		expect(r.count('ignite')).toBe(1)
 		expect(r.toy.text).toBe('HIGH')
-		expect(r.count('spark') - sparks).toBeGreaterThanOrEqual(3)
-		expect(r.count('spark') - sparks).toBeLessThanOrEqual(6)
-		expect(r.toy.level).toBeGreaterThan(0.9)
-		// Lit: the press is not needed any more, and it stays where it is left.
+		expect(r.toy.level).toBe(1)
+		expect(r.count('spark') - sparks).toBeGreaterThanOrEqual(4)
+		// Let go: it stays lit at the stop, and the igniter runs on for about a second.
 		r.sim.setPress(0)
 		r.sim.release()
 		await r.run(1500)
+		const total = r.count('spark') - sparks
+		expect(total).toBeGreaterThanOrEqual(10)
+		expect(total).toBeLessThanOrEqual(15)
 		expect(r.toy.text).toBe('HIGH')
+		expect(at()).toBeGreaterThan(FULL - 0.05)
 		expect(await r.still()).toBeLessThan(0.002)
-		const after = r.count('spark')
-		// On to the far stop: low flame.
+		expect(r.count('spark') - sparks).toBe(total)
+		// Half way back: a medium flame, and it stays where it is left (a pot).
 		r.grab()
-		await r.turn(FULL, 2)
+		await r.turn(45 * DEG + 0.2, 2)
+		r.sim.release()
+		await r.run(1000)
+		expect(r.toy.text).toBe('MEDIUM')
+		expect(await r.still()).toBeLessThan(0.002)
+		// On to low: it settles in the notch there.
+		r.grab()
+		await r.turn(at() - LOW - 3 * DEG, 2)
 		r.sim.release()
 		await r.run(1500)
+		expect(Math.abs(at() - LOW)).toBeLessThan(4 * DEG)
 		expect(r.toy.text).toBe('LOW')
 		expect(r.toy.level).toBeCloseTo(0.15, 1)
-		expect(r.count('spark')).toBe(after)
-		// Back to Off: the flame goes out and it locks again.
+		expect(r.count('out')).toBe(0)
+		// Over the hump: it drops into Off, the flame goes out and it locks again.
 		r.grab()
-		await r.turn(-FULL - 0.3, 3)
+		await r.turn(LOW - 6 * DEG, 2)
 		r.sim.release()
-		await r.run(1500)
+		await r.run(2000)
+		expect(r.count('out')).toBe(1)
 		expect(r.toy.text).toBe('OFF')
 		expect(r.toy.level).toBe(0)
+		expect(at()).toBeLessThan(0.05)
 		r.grab()
-		await r.turn(1, 3)
+		await r.turn(-1, 3)
 		await r.run(300)
-		expect(r.state().rawAngle).toBeLessThan(0.1)
+		expect(at()).toBeLessThan(0.1)
 		r.sim.release()
 		await r.run(1000)
 		expect(await r.still()).toBeLessThan(0.002)
+		expect(r.state().flags & SF.RESTING).toBeTruthy()
 		expect(r.ok()).toBe(true)
 	})
 })

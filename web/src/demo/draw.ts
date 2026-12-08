@@ -54,6 +54,8 @@ export interface DialView {
 	wire: WireProfile | null
 	leds: [number, number, number][]
 	grabbed: boolean
+	/** Marks of a page-driven feel, at profile angles. With them 0 is up. */
+	marks?: {angle: number; label: string}[]
 }
 
 /** Screen angle (rad, canvas convention) for a profile angle: 0 is up, clockwise positive. */
@@ -75,7 +77,7 @@ export function drawDial(canvas: HTMLCanvasElement, v: DialView) {
 	const sweep = bounded ? p!.maxAngle - p!.minAngle : 0
 	const fitsTurn = bounded && sweep <= Math.PI * 1.9
 	// Center a bounded range at the top; otherwise 0 is up.
-	const offset = fitsTurn ? -(p!.minAngle + p!.maxAngle) / 2 : 0
+	const offset = fitsTurn && !v.marks ? -(p!.minAngle + p!.maxAngle) / 2 : 0
 
 	// LEDs
 	const n = v.leds.length
@@ -154,6 +156,21 @@ export function drawDial(canvas: HTMLCanvasElement, v: DialView) {
 			}
 			ctx.globalAlpha = 1
 		}
+	}
+
+	// Marks on the panel around the knob
+	if (v.marks) {
+		ctx.font = '600 13px system-ui, sans-serif'
+		ctx.textAlign = 'center'
+		ctx.textBaseline = 'middle'
+		for (const m of v.marks) {
+			const a = screenAngle(m.angle, offset)
+			const near = !!s && Math.abs(raw - m.angle) < 0.12
+			ctx.fillStyle = near ? C.fg : C.dim
+			ctx.fillText(m.label, cx + Math.cos(a) * R * 1.31, cy + Math.sin(a) * R * 1.31)
+		}
+		ctx.textAlign = 'start'
+		ctx.textBaseline = 'alphabetic'
 	}
 
 	// Knob body

@@ -31,6 +31,7 @@ function paintDial(canvas: HTMLCanvasElement) {
 		wire: w,
 		leds: sim.value ? sim.value.leds : leds.value,
 		grabbed: !!sim.value?.isGrabbed,
+		marks: toy.value?.marks,
 	})
 	if (s && colorTick % 4 === 0)
 		live.value = {angle: s.angle * DEG, velocity: s.velocity, torque: s.torque * 100, press: s.press * 100}

@@ -603,7 +603,7 @@ export const presets: Preset[] = [
 	{name: 'Fortune', icon: 'mdi:tire', note: 'a wheel of fortune: flick it, the pegs click, it slows down and stops on a prize', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'fortune'},
 	{name: 'Radio', icon: 'mdi:radio', note: 'a heavy tuning knob: static, and stations that come in clear in their notch', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'radio'},
 	{name: 'Clock', icon: 'mdi:clock-outline', note: 'a second hand that the page ticks on once a second: hold it to stop, turn it to set the time', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'clock'},
-	{name: 'Stove', icon: 'mdi:fire', note: 'a gas stove knob: press and turn to spark it, hold until it lights, then high to low flame', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'stove'},
+	{name: 'Stove', icon: 'mdi:fire', note: 'a gas stove knob: press, turn left to the stop and hold until it lights; turn back for a lower flame, past low to put it out', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'stove'},
 ]
 
 /** Composer state for a preset: type defaults, then the binding's own feel, then overrides. */

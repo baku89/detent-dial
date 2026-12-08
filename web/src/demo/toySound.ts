@@ -77,6 +77,21 @@ export class ToyAudio {
 			g.gain.exponentialRampToValueAtTime(0.0001, t + len)
 			src.connect(f).connect(g).connect(ctx.destination)
 			src.start(t, Math.random() * 0.5, len + 0.01)
+		} else if (s.type === 'ignite' || s.type === 'out') {
+			// The flame catching: a short low burst. Going out: a soft breath.
+			const src = ctx.createBufferSource()
+			src.buffer = this.noise
+			const f = ctx.createBiquadFilter()
+			f.type = s.type === 'ignite' ? 'lowpass' : 'bandpass'
+			f.frequency.value = s.type === 'ignite' ? 260 : 1100
+			f.Q.value = 0.6
+			const g = ctx.createGain()
+			const len = s.type === 'ignite' ? 0.3 : 0.22
+			g.gain.setValueAtTime(0.0001, t)
+			g.gain.exponentialRampToValueAtTime(s.type === 'ignite' ? 1 : 0.18, t + 0.03)
+			g.gain.exponentialRampToValueAtTime(0.0001, t + len)
+			src.connect(f).connect(g).connect(ctx.destination)
+			src.start(t, Math.random() * 0.5, len + 0.01)
 		} else {
 			if (!this.bed) this.bed = s.type === 'radio' ? this.radio(ctx) : this.flame(ctx)
 			this.bed.set(s)

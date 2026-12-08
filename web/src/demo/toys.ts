@@ -13,6 +13,9 @@ export type ToySound =
 	| {type: 'tick'}
 	| {type: 'clunk'}
 	| {type: 'spark'}
+	/** The flame catching (a low "bo") and going out (a soft "fuh"). */
+	| {type: 'ignite'}
+	| {type: 'out'}
 	| {type: 'note'; hz: number}
 	/** Radio: how clearly which station comes in (0 = only static). */
 	| {type: 'radio'; clarity: number; station: number}
@@ -50,6 +53,8 @@ export interface Toy {
 	/** Optional picture: 0..1 and what it shows. */
 	level?: number
 	picture?: 'flame' | 'bar'
+	/** Marks around the dial on the page, at their angles (0 is then drawn at the top). */
+	marks?: {angle: number; label: string}[]
 }
 
 const DEG = Math.PI / 180
@@ -528,46 +533,63 @@ function clock(io: ToyIO): Toy {
 // ---------------------------------------------------------------- gas stove
 
 /**
- * Off is a stop that only a pressed knob leaves. Pressed and turned, it sparks;
- * after half a second the flame lights. From there it is a heavy pot from high
- * (right after ignition) to low at the far stop. Let go before it lights and it
- * springs back to Off.
+ * A Japanese gas stove knob. It rests at Off (pointer up), a stop that only a
+ * pressed knob leaves. Pressed, it turns counter-clockwise against a light
+ * spring to the stop at 120 degrees: ignition, which is also fully open. Held
+ * there it sparks, and after half a second the flame catches at full power.
+ * From then on no press is needed: turning back lowers the flame from high (at
+ * the stop) to low, and over a hump past low it drops into Off and goes out.
+ * Let go before it lights and it springs back to Off.
  */
+export const STOVE = {full: 120 * DEG, low: 35 * DEG, sparkMs: 125, lightMs: 500, afterMs: 1000}
 function stove(io: ToyIO): Toy {
-	const FULL = 240 * DEG
-	const IGNITE = 40 * DEG // the ignition zone: a spring back to Off
-	const SPARK_MS = 125
-	const LIGHT_MS = 500
-	type Mode = 'lock' | 'open' | 'return'
+	const FULL = STOVE.full
+	const LOW = STOVE.low
+	const AT_STOP = 5 * DEG // this close to the ignition stop it sparks
+	const OUT = 8 * DEG // lit and turned back this close to Off: out
+	type Mode = 'lock' | 'open' | 'return' | 'lit'
 	let mode: Mode | null = null
 	let lit = false
-	let sparked = 0
+	let held = 0 // ms pressed at the ignition stop
+	let sparkUntil = 0
 	let lastSpark = 0
 	let lastT = 0
 	let first = true
+	const bump = (u: number) => (Math.abs(u) < 1 ? Math.cos((u * Math.PI) / 2) ** 2 : 0)
+	const smooth = (u: number) => {
+		const c = clamp(u, 0, 1)
+		return c * c * (3 - 2 * c)
+	}
+	// Landscapes over degrees from Off (0) towards ignition (120).
+	const landscape: Record<Mode, (x: number) => number> = {
+		lock: () => 0,
+		// The valve spring: a constant slope back to Off through the first 40 degrees, rounding off into a level.
+		open: x => {
+			const u = clamp((x - 28) / 12, 0, 1)
+			return Math.min(x, 28) + 12 * (u - u ** 3 + u ** 4 / 2)
+		},
+		// Not lit and let go: the spring returns it from anywhere.
+		return: x => x,
+		// Lit: level from high to low, a light notch at low, then a hump, and the deep notch of Off behind it.
+		lit: x => smooth(x / 14) * (1 + 0.5 * bump((x - 17) / 11)) - 0.25 * bump((x - LOW / DEG) / 8),
+	}
 	const set = (m: Mode) => {
 		if (m === mode) return
 		mode = m
-		const zone = IGNITE / FULL
-		// A constant slope back to Off through the ignition zone that rounds off into a level.
-		const open = (p: number) => {
-			const u = clamp((p - 0.7 * zone) / (0.3 * zone), 0, 1)
-			return Math.min(p, 0.7 * zone) + 0.3 * zone * (u - u ** 3 + u ** 4 / 2)
-		}
 		io.setProfile(
 			makeProfile({
 				...hardEnds,
 				...grease,
 				endImpact: 0.2,
 				tableSpan: true,
-				tableLength: 129,
-				minAngle: 0,
+				tableLength: 255,
 				// Locked: nowhere to go. A firm stop on both sides.
-				maxAngle: m === 'lock' ? 0.02 : FULL,
+				minAngle: m === 'lock' ? -0.02 : -FULL,
+				maxAngle: 0,
 				initialAngle: first ? 0 : NaN,
-				strength: m === 'lock' ? 0 : 0.3,
-				// Open: as above. Not lit and let go: the spring returns it from anywhere.
-				energy: m === 'open' ? open : p => p,
+				strength: m === 'lock' ? 0 : m === 'open' ? 0.2 : m === 'lit' ? 0.4 : 0.3,
+				// The table runs from ignition (phase 0) to Off (phase 1).
+				energy: p => landscape[m]((1 - p) * (FULL / DEG)),
 			})
 		)
 		first = false
@@ -577,10 +599,16 @@ function stove(io: ToyIO): Toy {
 		detail: '',
 		picture: 'flame',
 		level: 0,
+		marks: [
+			{angle: 0, label: '止'},
+			{angle: -LOW, label: '弱'},
+			{angle: -FULL, label: '点火 強'},
+		],
 		start() {
 			mode = null
 			lit = false
-			sparked = 0
+			held = 0
+			sparkUntil = 0
 			set('lock')
 			io.setTriggers([])
 		},
@@ -589,27 +617,49 @@ function stove(io: ToyIO): Toy {
 			const dt = Math.min(100, t - lastT)
 			lastT = t
 			const pressed = (s.flags & SF.PRESSED) !== 0
-			// The unlatched angle: the reported one keeps reading the stop for a moment after leaving it.
-			const angle = Math.max(0, s.rawAngle)
-			const off = angle < 0.05
-			if (lit && angle < IGNITE * 0.5) lit = false // turned back to Off: the flame goes out
-			if (!lit && pressed && !off) {
-				// Sparks while it is held in, about 8 a second.
-				sparked += dt
-				if (t - lastSpark >= SPARK_MS) {
-					lastSpark = t
-					io.pulse(0.25, 4)
-					io.sound({type: 'spark'})
+			// The unlatched angle (the reported one keeps reading a stop for a moment
+			// after leaving it), as the distance from Off.
+			const x = clamp(-s.rawAngle, 0, FULL)
+			const off = x < 0.05
+			if (lit && x < OUT) {
+				// Over the hump and into Off: the flame goes out.
+				lit = false
+				sparkUntil = 0
+				io.pulse(0.3, 6)
+				io.sound({type: 'out'})
+			}
+			if (!lit && pressed && mode !== 'lock' && x > FULL - AT_STOP) {
+				// Held in at the stop: sparks, and after half a second it catches.
+				held += dt
+				sparkUntil = t + 1
+				if (held >= STOVE.lightMs) {
+					lit = true
+					sparkUntil = t + STOVE.afterMs // the igniter runs on for a moment
+					io.pulse(0.45, 16)
+					io.sound({type: 'ignite'})
 				}
-				if (sparked >= LIGHT_MS) lit = true
-			} else if (!lit) sparked = 0
+			} else if (!lit) held = 0
+			if (t < sparkUntil && t - lastSpark >= STOVE.sparkMs) {
+				lastSpark = t
+				io.pulse(0.25, 4)
+				io.sound({type: 'spark'})
+			}
 			// Locked stays locked until it is pressed, also when a strong hand forces it past the stop.
-			set(lit || pressed ? 'open' : off || mode === 'lock' ? 'lock' : 'return')
-			// High right after the ignition zone, low at the far stop.
-			const flame = lit ? 1 - 0.85 * clamp((angle - IGNITE) / (FULL - IGNITE), 0, 1) : 0
+			set(lit ? 'lit' : pressed ? 'open' : off || mode === 'lock' ? 'lock' : 'return')
+			// High at the stop, low at the notch, and no lower on the way over the hump.
+			const flame = lit ? 0.15 + 0.85 * clamp((x - LOW) / (FULL - LOW), 0, 1) : 0
+			const locked = off || mode === 'lock'
 			toy.level = flame
-			toy.text = lit ? (flame > 0.7 ? 'HIGH' : flame > 0.4 ? 'MEDIUM' : 'LOW') : off || mode === 'lock' ? 'OFF' : 'IGNITE'
-			toy.detail = lit ? 'on: lower, back: off' : off || mode === 'lock' ? 'press and turn' : pressed ? 'hold it in...' : 'not lit'
+			toy.text = lit ? (flame > 0.7 ? 'HIGH' : flame > 0.3 ? 'MEDIUM' : 'LOW') : locked ? 'OFF' : 'IGNITE'
+			toy.detail = lit
+				? 'turn back: lower, then off'
+				: locked
+					? 'press and turn left'
+					: !pressed
+						? 'not lit'
+						: held > 0
+							? 'hold it in...'
+							: 'on to the stop'
 			io.sound({type: 'flame', level: flame})
 		},
 	}
