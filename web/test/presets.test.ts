@@ -466,7 +466,8 @@ describe('Timecode jog', () => {
 	const run = (speed: number, ms: number) => {
 		const p = presets.find(p => p.name === 'Timecode jog')!
 		const c = fromPreset(p)
-		Object.assign(c.feel, {clickAmp: 0, viscous: 0})
+		// The detents alone: no clicks, and no free-wheel pushing along.
+		Object.assign(c.feel, {clickAmp: 0, viscous: 0, flyEngage: 0})
 		const e = new Engine() // device defaults
 		e.setGlobal(Global.IDLE_CORRECTION, 0)
 		e.setGlobal(Global.DELAY_COMP, 0)
@@ -486,6 +487,30 @@ describe('Timecode jog', () => {
 		const r = run(0.5, 2000)
 		expect(Math.abs(r.frames - r.knobFrames)).toBeLessThan(1.5)
 		expect(r.peak).toBeGreaterThan(0.1)
+	})
+	it('spun hard and let go, it keeps scrolling by itself, then stops on a frame', async () => {
+		const p = presets.find(p => p.name === 'Timecode jog')!
+		const sim = new SimulatorTransport({autoRun: false})
+		const dial = new DetentDial({streamHz: 400})
+		await dial.connect(sim)
+		const b = build(fromPreset(p), true, true)
+		await dial.setProfile(b.binding.profile)
+		sim.grab()
+		const s0 = sim.rotorAngle
+		// About 15 rad/s for 0.12 s.
+		for (let i = 0; i <= 120; i++) {
+			sim.drag(s0 + (1.8 * i) / 120)
+			sim.step(1)
+		}
+		sim.release()
+		const atRelease = b.frame!(dial.state!)
+		sim.step(1000)
+		// A second later it still turns, and the timeline has run on by seconds.
+		expect(Math.abs(dial.state!.velocity)).toBeGreaterThan(3)
+		expect(b.frame!(dial.state!) - atRelease).toBeGreaterThan(48)
+		sim.step(20000)
+		const v = dial.state!.velocity
+		expect(Math.abs(v)).toBeLessThan(0.05)
 	})
 	it('spun fast it covers many times more, and the detents are gone', () => {
 		const slow = run(0.5, 2000)

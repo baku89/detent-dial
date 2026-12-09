@@ -265,7 +265,7 @@ edits it in the Detents group as that Bezier (anchors carry their handles), with
 the table and the knob's speed on it. Firmware 9 gets the 124-byte header without it. The body color now
 also paints the round display (ink in black or white, by its brightness), and the
 page draws the knob in that flat color: one color for the LEDs, the display and
-the page. The "Timecode jog" preset shows a short film the timecode scrubs.
+the page. The "Timecode jog" preset (72 frames a turn, Hooke detents, which keep the most torque under the stiffness cap at that spacing) shows a short film the timecode scrubs, its strip following the frame rather than the knob angle; spun hard, its free-wheel keeps it scrolling.
 
 Firmware that still speaks version 1 gets the old 80-byte header without these
 fields, and the demo shows a notice that the firmware is older (or newer) than

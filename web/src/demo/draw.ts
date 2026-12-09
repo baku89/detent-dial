@@ -836,7 +836,7 @@ function drawFrame(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
 /**
  * A film the timecode scrubs: the frame at the readout, big, and a strip of the
  * frames around it that slides with the knob between detents.
- * `frame`: the readout's frame. `position`: the same in frames, fractional.
+ * `frame`: the readout's frame. `position`: where the strip is, in frames, fractional.
  */
 export function drawFilm(canvas: HTMLCanvasElement, frame: number, position: number, label: string) {
 	const {ctx, w, h} = fit(canvas, 0.78)

@@ -61,14 +61,21 @@ const paintLandscape = (c: HTMLCanvasElement) => drawLandscape(c, plot, wire.val
 const paintTrace = (c: HTMLCanvasElement) => trace.draw(c, globals[Global.TORQUE_LIMIT])
 const paintToy = (c: HTMLCanvasElement) => drawToy(c, toy.value?.picture, toy.value?.level ?? 0)
 const paintScroll = (c: HTMLCanvasElement) => drawScroll(c, wire.value, dial.state)
-// Timecode: the film it scrubs, a frame per detent.
+// Timecode: the film it scrubs, a frame per detent. The strip follows the frame,
+// not the knob's angle, so it does not shake while the knob settles in a detent;
+// it eases (40 ms, no overshoot) to the frame so a step still slides.
+let filmPos = 0
+let filmPaint = 0
 function paintFilm(c: HTMLCanvasElement) {
 	const s = dial.state
-	const w = wire.value
 	const b = built.value
 	const frame = s && b.frame ? b.frame(s) : 0
-	const position = s && w && w.period > 0 ? s.angle / w.period : frame
-	drawFilm(c, frame, position, s ? b.format(s) : '00:00:00:00')
+	const now = performance.now()
+	const dt = Math.min(0.1, (now - filmPaint) / 1000)
+	filmPaint = now
+	if (Math.abs(frame - filmPos) > 48) filmPos = frame
+	else filmPos += (frame - filmPos) * (1 - Math.exp(-dt / 0.04))
+	drawFilm(c, frame, filmPos, s ? b.format(s) : '00:00:00:00')
 }
 
 // Turntable feels: a record that turns with the knob and an optional scratch sound.
