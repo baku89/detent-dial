@@ -292,7 +292,8 @@ void CommTask::pollStrain() {
     if (!scale.is_ready()) return;
     strain_found_ = true;
     MotorSnapshot m = {};
-    motor_task_.getSnapshot(m);
+    // No state until the motor runs: the host takes the first state as the sign that a profile will be acked.
+    if (!motor_task_.getSnapshot(m)) return;
     float reading = (float)scale.read();
 
     static uint32_t last_us = 0;
@@ -342,7 +343,8 @@ void CommTask::pollStrain() {
 
 void CommTask::sendState() {
     MotorSnapshot m = {};
-    motor_task_.getSnapshot(m);
+    // No state until the motor runs: the host takes the first state as the sign that a profile will be acked.
+    if (!motor_task_.getSnapshot(m)) return;
     State s = {};
     s.millis = millis();
     s.angle = m.angle;
@@ -363,7 +365,8 @@ bool CommTask::pressed() const { return pressed_; }
 
 void CommTask::sendInfo() {
     MotorSnapshot m = {};
-    motor_task_.getSnapshot(m);
+    // No state until the motor runs: the host takes the first state as the sign that a profile will be acked.
+    if (!motor_task_.getSnapshot(m)) return;
     Info info = {};
     info.protocol_version = PROTOCOL_VERSION;
     info.hardware = DD_HARDWARE;
