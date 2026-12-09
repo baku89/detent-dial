@@ -65,6 +65,10 @@ static const float FLY_PULL = 0.03f;  // ratio, the most the wheel pulls a laggi
 static const float FLY_LEARN = 0.5f;  // 1/s, slow: a finger must not be learned as friction
 static const float FLY_LEARN_MAX = 0.02f;  // ratio
 static const float FLY_FADE_IN = 1.5f;        // rad/s above the stop speed over which the friction cancelling fades in
+static const float FLY_LAND_MAX = 1.0f;        // s, the longest a wheel crawls on to the next detent
+static const float FLY_LAND_RATE = 10.0f;      // 1/s: crawling, the speed is this times the distance left, so it arrives at rest
+static const float FLY_LAND_MIN_SPEED = 0.1f;  // rad/s
+static const float FLY_LAND_THERE = 0.002f;    // rad
 static const float DAMP_DEADBAND = 0.25f;     // rad/s, just above the velocity noise at rest
 static const float IMPACT_MIN_SPEED = 0.4f;   // rad/s, slower arrivals get no knock
 static const float IMPACT_BASE = 0.5f;        // share of end_impact at a gentle arrival
@@ -166,6 +170,7 @@ bool Engine::setProfile(const Profile& p, float raw_angle) {
     flags_ = 0;
     fly_w_ = 0;
     fly_lag_ = 0;
+    fly_land_ = 0;
     mass_on_ = false;
     jog_g_ = 1;
     last_raw_ = raw_angle;
@@ -331,7 +336,9 @@ float Engine::update(float raw_angle, float velocity, float dt) {
         if (max_table_slope_ > 0 && max_table_slope_ * gain * jog_g_ > g_[G_MAX_SLOPE]) gain = g_[G_MAX_SLOPE] / (max_table_slope_ * jog_g_);
         // The speed fade comes after the stiffness cap. Before it, a steep shape (ratchet)
         // that was already cut down by the cap did not fade until far higher speeds.
-        gain *= fade;
+        // While the free-wheel coasts the landscape is off: a detent coming back as it
+        // slows would catch the knob and stop it dead. The wheel lands on one instead.
+        gain *= fly_w_ != 0 ? 0 : fade;
         float s;
         land = gain * tableTorque(tv, &s);
         land_slope = gain * s;
@@ -361,8 +368,9 @@ float Engine::update(float raw_angle, float velocity, float dt) {
         if (fabsf(x - index_) > 0.5f + INDEX_HYSTERESIS) {
             index_ = (int32_t)lroundf(x);
             // While the free-wheel spins, the detents fade but the clicks stay audible:
-            // a run of faint ticks whose pitch falls as the wheel runs down.
-            float keep = fly_w_ != 0 ? FLY_CLICK_KEEP : 0;
+            // a run of faint ticks whose pitch falls as the wheel runs down. A speed curve
+            // says itself how strong they are at each speed.
+            float keep = fly_w_ != 0 && h.fade_curve_speed <= 0 ? FLY_CLICK_KEEP : 0;
             float amp = h.click_amp * fmaxf(fade, keep);
             if (amp > 0.01f) pulse(velocity >= 0 ? -amp : amp, h.click_ms, true);
         }
@@ -463,6 +471,7 @@ float Engine::update(float raw_angle, float velocity, float dt) {
         if (wall_cooldown_ <= 0 && fabsf(v) > fabsf(fly_w_) + (fly_w_ != 0 ? FLY_RELATCH : 0) && fabsf(v) > h.fly_engage && (fly_w_ == 0 || v * fly_w_ > 0)) {
             fly_w_ = clampf(v, -FLY_MAX_SPEED, FLY_MAX_SPEED);
             fly_lag_ = 0;
+            fly_land_ = 0;
         } else if (fly_w_ != 0) {
             float dir = fly_w_ > 0 ? 1.0f : -1.0f;
             fly_w_ -= (h.fly_decay * fly_w_ + dir * FLY_COAST_FRICTION) * dt;
@@ -474,18 +483,32 @@ float Engine::update(float raw_angle, float velocity, float dt) {
             // Up to `reach` behind, the wheel keeps its own speed (friction that varies around
             // the turn must not eat it); the pull is capped well before that.
             float reach = FLY_REACH + FLY_REACH_PER_SPEED * fabsf(fly_w_);
-            if (lag > reach) {
+            bool held = lag > reach;
+            if (held) {
                 fly_w_ = v + dir * reach;
                 lag = reach;
             }
-            if (fly_w_ * dir < FLY_STOP_SPEED) {
+            // Run down to the stop speed, the wheel does not stop there but crawls on to the
+            // next detent and stops on it: the detents come back with the knob already in
+            // the bottom of one. A hand that holds it stops it where it is.
+            if (fly_w_ * dir < FLY_STOP_SPEED && h.period > 0 && !held && fly_land_ < FLY_LAND_MAX) {
+                if (fly_land_ == 0) fly_land_target_ = dir > 0 ? ceilf(tv / h.period + 0.05f) : floorf(tv / h.period - 0.05f);
+                fly_land_ += dt;
+                float left = (fly_land_target_ * h.period - tv) * dir;
+                if (left <= FLY_LAND_THERE) fly_land_ = FLY_LAND_MAX;  // there
+                else fly_w_ = dir * clampf(FLY_LAND_RATE * left, FLY_LAND_MIN_SPEED, FLY_STOP_SPEED);
+            }
+            if (fly_land_ >= FLY_LAND_MAX || (fly_land_ == 0 && fly_w_ * dir < FLY_STOP_SPEED)) {
                 fly_w_ = 0;
                 fly_lag_ = 0;
+                fly_land_ = 0;
             } else {
                 // fly_lag_ learns what the friction guess misses (slowly: a finger is not friction).
                 fly_lag_ = clampf(fly_lag_ + FLY_LEARN * h.fly_coupling * lag * dt, -FLY_LEARN_MAX, FLY_LEARN_MAX);
                 float w = fabsf(fly_w_);
-                float ff = (FLY_DRAG_SHARE * rotorDrag(w) + fly_lag_) * clampf((w - FLY_STOP_SPEED) / FLY_FADE_IN, 0, 1);
+                // With detents to land on it cancels the friction down to the end: a knob that
+                // stopped short would be pulled into the nearest one with a jolt.
+                float ff = (FLY_DRAG_SHARE * rotorDrag(w) + fly_lag_) * (h.period > 0 ? 1 : clampf((w - FLY_STOP_SPEED) / FLY_FADE_IN, 0, 1));
                 ff *= clampf(1 + lag / FLY_AHEAD, 0, 1);  // knob ahead of the wheel: stop pushing
                 // No braking when the knob is ahead: that is a hand adding speed, and it should feel free.
                 torque += dir * (ff + clampf(h.fly_coupling * lag, 0, FLY_PULL));
@@ -506,6 +529,7 @@ float Engine::update(float raw_angle, float velocity, float dt) {
         fly_w_ = 0;  // a wall stops the wheel dead
         if (wall != 0) wall_cooldown_ = FLY_WALL_COOLDOWN;
         fly_lag_ = 0;
+        fly_land_ = 0;
     }
     // Pressing down on the knob works like a finger on a spinning wheel: it brakes.
     float brake = clampf((press_ - PRESS_BRAKE_START) / (1 - PRESS_BRAKE_START), 0, 1);

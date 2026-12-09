@@ -32,6 +32,10 @@ const FLY_PULL = 0.03 // ratio, the most the wheel pulls a lagging knob beyond i
 const FLY_LEARN = 0.5 // 1/s, slow: a finger must not be learned as friction
 const FLY_LEARN_MAX = 0.02 // ratio
 const FLY_FADE_IN = 1.5 // rad/s above the stop speed over which the friction cancelling fades in
+const FLY_LAND_MAX = 1.0 // s, the longest a wheel crawls on to the next detent
+const FLY_LAND_RATE = 10 // 1/s: crawling, the speed is this times the distance left, so it arrives at rest
+const FLY_LAND_MIN_SPEED = 0.1 // rad/s
+const FLY_LAND_THERE = 0.002 // rad
 const FLY_AHEAD = 0.5 // rad/s ahead of the wheel at which the friction cancelling is fully off
 const FLY_RELATCH = 1.2 // rad/s faster than the wheel before a spinning wheel takes the knob's speed
 const FLY_DRAG_SHARE = 0.9 // share of the rotor drag the free-wheel cancels outright (the rest is learned)
@@ -202,6 +206,8 @@ export class Engine {
 	private frictionAnchor = 0
 	private flyW = 0 // free-wheel speed, rad/s
 	private flyLag = 0 // time the knob has been held back
+	private flyLand = 0 // s the wheel has crawled on to a detent (0: not landing)
+	private flyLandTarget = 0 // index of the detent it lands on
 	private massX = 0 // virtual inertia: the wheel's angle (raw) and speed
 	private massW = 0
 	private massOn = false
@@ -329,6 +335,7 @@ export class Engine {
 		this.frictionAnchor = theta
 		this.flyW = 0
 		this.flyLag = 0
+		this.flyLand = 0
 		this.massOn = false
 		this.jogG = 1
 		this.lastRaw = rawAngle
@@ -520,8 +527,10 @@ export class Engine {
 				gain = g[Global.MAX_SLOPE] / (this.maxTableSlope * this.jogG)
 			// The speed fade comes after the stiffness cap. Before it, a steep shape
 			// (ratchet) that was already cut down by the cap did not fade until far
-			// higher speeds.
-			gain *= fade
+			// higher speeds. While the free-wheel coasts the landscape is off: a detent
+			// coming back as it slows would catch the knob and stop it dead. The wheel
+			// lands on one instead.
+			gain *= this.flyW !== 0 ? 0 : fade
 			const s = {slope: 0}
 			land = gain * this.tableTorque(tv, s)
 			landSlope = gain * s.slope
@@ -553,8 +562,9 @@ export class Engine {
 			if (Math.abs(x - this.index_) > 0.5 + INDEX_HYSTERESIS) {
 				this.index_ = lround(x)
 				// While the free-wheel spins, the detents fade but the clicks stay audible:
-				// a run of faint ticks whose pitch falls as the wheel runs down.
-				const keep = this.flyW !== 0 ? FLY_CLICK_KEEP : 0
+				// a run of faint ticks whose pitch falls as the wheel runs down. A speed
+				// curve says itself how strong they are at each speed.
+				const keep = this.flyW !== 0 && !(h.fadeCurveSpeed > 0) ? FLY_CLICK_KEEP : 0
 				const amp = h.clickAmp * Math.max(fade, keep)
 				if (amp > 0.01) this.pulse(velocity >= 0 ? -amp : amp, h.clickMs, true)
 			}
@@ -666,6 +676,7 @@ export class Engine {
 			) {
 				this.flyW = clamp(v, -FLY_MAX_SPEED, FLY_MAX_SPEED)
 				this.flyLag = 0
+				this.flyLand = 0
 			} else if (this.flyW !== 0) {
 				const dir = this.flyW > 0 ? 1 : -1
 				this.flyW -= (h.flyDecay * this.flyW + dir * FLY_COAST_FRICTION) * dt
@@ -678,19 +689,35 @@ export class Engine {
 				// (friction that varies around the turn must not eat it); the pull is
 				// capped well before that.
 				const reach = FLY_REACH + FLY_REACH_PER_SPEED * Math.abs(this.flyW)
-				if (lag > reach) {
+				const held = lag > reach
+				if (held) {
 					this.flyW = v + dir * reach
 					lag = reach
 				}
-				if (this.flyW * dir < FLY_STOP_SPEED) {
+				// Run down to the stop speed, the wheel does not stop there but crawls on to
+				// the next detent and stops on it: the detents come back with the knob
+				// already in the bottom of one. A hand that holds it stops it where it is.
+				if (this.flyW * dir < FLY_STOP_SPEED && h.period > 0 && !held && this.flyLand < FLY_LAND_MAX) {
+					if (this.flyLand === 0)
+						this.flyLandTarget = dir > 0 ? Math.ceil(tv / h.period + 0.05) : Math.floor(tv / h.period - 0.05)
+					this.flyLand += dt
+					const left = (this.flyLandTarget * h.period - tv) * dir
+					if (left <= FLY_LAND_THERE) this.flyLand = FLY_LAND_MAX // there
+					else this.flyW = dir * clamp(FLY_LAND_RATE * left, FLY_LAND_MIN_SPEED, FLY_STOP_SPEED)
+				}
+				if (this.flyLand >= FLY_LAND_MAX || (this.flyLand === 0 && this.flyW * dir < FLY_STOP_SPEED)) {
 					this.flyW = 0
 					this.flyLag = 0
+					this.flyLand = 0
 				} else {
 					// flyLag learns what the friction guess misses (slowly: a finger is not friction).
 					this.flyLag = clamp(this.flyLag + FLY_LEARN * h.flyCoupling * lag * dt, -FLY_LEARN_MAX, FLY_LEARN_MAX)
 					const w = Math.abs(this.flyW)
+					// With detents to land on it cancels the friction down to the end: a knob
+					// that stopped short would be pulled into the nearest one with a jolt.
 					let ff =
-						(FLY_DRAG_SHARE * this.rotorDrag(w) + this.flyLag) * clamp((w - FLY_STOP_SPEED) / FLY_FADE_IN, 0, 1)
+						(FLY_DRAG_SHARE * this.rotorDrag(w) + this.flyLag) *
+						(h.period > 0 ? 1 : clamp((w - FLY_STOP_SPEED) / FLY_FADE_IN, 0, 1))
 					ff *= clamp(1 + lag / FLY_AHEAD, 0, 1) // knob ahead of the wheel: stop pushing
 					// No braking when the knob is ahead: that is a hand adding speed, and it should feel free.
 					torque += dir * (ff + clamp(h.flyCoupling * lag, 0, FLY_PULL))
@@ -710,6 +737,7 @@ export class Engine {
 		} else {
 			this.flyW = 0 // a wall stops the wheel dead
 			this.flyLag = 0
+			this.flyLand = 0
 			if (wall !== 0) this.wallCooldown = FLY_WALL_COOLDOWN
 		}
 		// Pressing down on the knob works like a finger on a spinning wheel: it brakes.

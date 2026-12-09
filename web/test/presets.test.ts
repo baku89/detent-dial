@@ -493,7 +493,9 @@ describe('Timecode jog', () => {
 		const sim = new SimulatorTransport({autoRun: false})
 		const dial = new DetentDial({streamHz: 400})
 		await dial.connect(sim)
-		const b = build(fromPreset(p), true, true)
+		const c = fromPreset(p)
+		c.feel.clickAmp = 0 // the clicks coming back as it slows tap the speed on purpose
+		const b = build(c, true, true)
 		await dial.setProfile(b.binding.profile)
 		sim.grab()
 		const s0 = sim.rotorAngle
@@ -508,9 +510,21 @@ describe('Timecode jog', () => {
 		// A second later it still turns, and the timeline has run on by seconds.
 		expect(Math.abs(dial.state!.velocity)).toBeGreaterThan(3)
 		expect(b.frame!(dial.state!) - atRelease).toBeGreaterThan(48)
-		sim.step(20000)
-		const v = dial.state!.velocity
-		expect(Math.abs(v)).toBeLessThan(0.05)
+		// It slows down smoothly to the end: no detent catches it on the way (a catch
+		// stops it within a few ms; the velocity noise alone moves it by about 0.6 rad/s),
+		// and it comes to rest in the bottom of a detent.
+		const speeds: number[] = []
+		for (let i = 0; i < 20000; i++) {
+			sim.step(1)
+			speeds.push(Math.abs(sim.rotorSpeed))
+		}
+		let jolt = 0
+		for (let i = 20; i < speeds.length; i++) if (speeds[i - 20] > 0.6) jolt = Math.max(jolt, speeds[i - 20] - speeds[i])
+		expect(jolt).toBeLessThan(1)
+		expect(Math.abs(dial.state!.velocity)).toBeLessThan(0.05)
+		const period = (2 * Math.PI) / 72
+		const off = dial.state!.angle / period - Math.round(dial.state!.angle / period)
+		expect(Math.abs(off)).toBeLessThan(0.1)
 	})
 	it('spun fast it covers many times more, and the detents are gone', () => {
 		const slow = run(0.5, 2000)

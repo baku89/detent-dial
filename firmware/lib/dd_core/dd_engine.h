@@ -87,6 +87,8 @@ class Engine {
     float friction_anchor_ = 0;
     float fly_w_ = 0;        // free-wheel speed, rad/s
     float fly_lag_ = 0;      // time the knob has been held back
+    float fly_land_ = 0;     // s the wheel has crawled on to a detent (0: not landing)
+    float fly_land_target_ = 0;  // index of the detent it lands on
     float mass_x_ = 0, mass_w_ = 0;  // virtual inertia: the wheel's angle (raw) and speed
     bool mass_on_ = false;
     float jog_v_ = 0;        // smoothed speed of the knob that sets the jog gain
