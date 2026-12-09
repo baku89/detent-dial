@@ -14,10 +14,11 @@ import {
 } from 'tweeq'
 import {computed, ref} from 'vue'
 
-import {Global, PF, shapeParams, shapes, type ShapeName} from '../lib'
+import {curveGain, Global, PF, SPEED_SMOOTHING, shapeParams, shapes, type ShapeName} from '../lib'
 import CanvasView from './CanvasView.vue'
 import {
 	EDITOR_SAMPLES,
+	SPEED_CURVE_POINTS,
 	feelFields,
 	feelGroups,
 	typeFields,
@@ -26,10 +27,11 @@ import {
 	type FeelKey,
 	type ParamType,
 } from './composer'
-import {drawEditor, editorHit} from './draw'
+import {drawEditor, drawSpeedCurve, editorHit, speedCurveHit} from './draw'
 import {
 	built,
 	composer,
+	dial,
 	feelDefaults,
 	globals,
 	setFeel,
@@ -38,6 +40,7 @@ import {
 	setOpt,
 	setShape,
 	setShapeOpt,
+	setSpeedCurvePoint,
 	setType,
 	shapeEdited,
 	shown,
@@ -99,6 +102,49 @@ function onMove(e: PointerEvent) {
 function onUp() {
 	drawing.value = false
 	last = null
+}
+
+// Speed curve: the knob's speed smoothed like the firmware does (about 80 ms), and
+// the gain it gets there.
+let speed = 0
+let lastPaint = 0
+function paintCurve(c: HTMLCanvasElement) {
+	const now = performance.now()
+	const dt = Math.min(0.1, (now - lastPaint) / 1000)
+	lastPaint = now
+	speed += (Math.abs(dial.state?.velocity ?? 0) - speed) * (dt / (SPEED_SMOOTHING + dt))
+	const w = wire.value
+	const on = composer.feel.fadeCurveSpeed > 0
+	let gain = 1
+	if (w && on) gain = curveGain(w, speed)
+	else if (composer.feel.fadeSpeed > 0) gain = 1 / (1 + (speed / composer.feel.fadeSpeed) ** 2)
+	drawSpeedCurve(c, {points: composer.speedCurve, range: composer.feel.fadeCurveSpeed, fadeSpeed: composer.feel.fadeSpeed, speed, gain})
+}
+const curving = ref(false)
+let lastPoint: {index: number; value: number} | null = null
+function curveAt(e: PointerEvent) {
+	const hit = speedCurveHit(e.currentTarget as HTMLCanvasElement, e.clientX, e.clientY, SPEED_CURVE_POINTS)
+	// A sweep across the plot sets every point it passes.
+	const from = lastPoint ?? hit
+	const steps = Math.max(1, Math.abs(hit.index - from.index))
+	for (let k = 0; k <= steps; k++) {
+		const i = Math.round(from.index + ((hit.index - from.index) * k) / steps)
+		setSpeedCurvePoint(i, from.value + ((hit.value - from.value) * k) / steps)
+	}
+	lastPoint = hit
+}
+function onCurveDown(e: PointerEvent) {
+	;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+	curving.value = true
+	lastPoint = null
+	curveAt(e)
+}
+function onCurveMove(e: PointerEvent) {
+	if (curving.value) curveAt(e)
+}
+function onCurveUp() {
+	curving.value = false
+	lastPoint = null
 }
 </script>
 
@@ -219,7 +265,7 @@ function onUp() {
 		</ParameterGroup>
 
 		<ParameterGroup name="look" label="Look" icon="mdi:palette-outline">
-			<Parameter label="Body color" icon="mdi:circle-half-full" hint="The knob on the page and its LEDs. It goes with the profile, so the knob keeps it after power off">
+			<Parameter label="Color" icon="mdi:circle-half-full" hint="One color for the knob: its LEDs, its round display and the knob on the page. It goes with the profile, so the knob keeps it after power off">
 				<InputColor id="body-color" :model-value="composer.color" @update:model-value="setLedColor($event)" />
 			</Parameter>
 			<Parameter label="Scale rotation" icon="mdi:rotate-right" hint="Where the scale sits: the angle 0 of the profile is drawn this far clockwise from the top. It follows the range (centered at the top) until you turn it">
@@ -261,6 +307,19 @@ function onUp() {
 					@update:model-value="setFeel(f.key as FeelKey, $event, f.scale, f.step)"
 				/>
 			</Parameter>
+			<li v-if="g.id === 'detent'" class="wide">
+				<CanvasView
+					id="speed-curve"
+					class="editor"
+					:draw="paintCurve"
+					v-tooltip="'Strength of the detents and clicks against the knob\'s speed (smoothed over 80 ms). Drag the points; the orange line is the knob now'"
+					aria-label="Speed curve: strength of the detents against speed"
+					@pointerdown="onCurveDown"
+					@pointermove="onCurveMove"
+					@pointerup="onCurveUp"
+					@pointercancel="onCurveUp"
+				/>
+			</li>
 			<li v-if="g.id === 'ends' && wallCap" id="wall-cap" class="wide cap">
 				<Icon class="icon" icon="mdi:alert-outline" />
 				Wall stiffness is limited to {{ wallCap }} %/° by "Max stiffness" (Device tab).

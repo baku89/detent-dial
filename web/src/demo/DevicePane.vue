@@ -3,7 +3,6 @@
 import {
 	IconIndicator,
 	InputButton,
-	InputColor,
 	InputDropdown,
 	InputGroup,
 	InputNumber,
@@ -23,12 +22,10 @@ import {
 	globals,
 	hardwareName,
 	info,
-	ledColor,
 	liveFlags,
 	setAutoConnect,
 	setGlobal,
 	ledsOff,
-	setLedColor,
 	setStream,
 	shown,
 	streamHz,
@@ -210,11 +207,8 @@ onBeforeUnmount(() => {
 		</ParameterGroup>
 
 		<ParameterGroup name="leds" label="LEDs and haptics" icon="mdi:led-on">
-			<Parameter label="LED color" icon="mdi:palette-outline" hint="The body color of the feel (Composer, Look): the knob on the page and the LEDs">
-				<InputGroup>
-					<InputColor id="led" :model-value="ledColor" @update:model-value="setLedColor($event)" />
-					<InputButton icon="mdi:led-off" tooltip="LEDs off until the next profile" subtle narrow @click="ledsOff" />
-				</InputGroup>
+			<Parameter label="LEDs" icon="mdi:palette-outline" hint="The LEDs, the round display and the knob on the page all take the one color of the feel (Composer, Look)">
+				<InputButton icon="mdi:led-off" label="Off" tooltip="LEDs off until the next profile" subtle @click="ledsOff" />
 			</Parameter>
 			<Parameter label="Pulse" icon="mdi:cursor-default-click-outline">
 				<InputButton id="click" icon="mdi:vibrate" label="Test click" tooltip="A 60%, 6 ms pulse (key T)" subtle @click="testClick" />

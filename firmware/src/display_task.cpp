@@ -26,6 +26,14 @@ void DisplayTask::setText(uint8_t kind, const char* text, size_t len) {
     xSemaphoreGive(mutex_);
 }
 
+void DisplayTask::setColor(uint8_t r, uint8_t g, uint8_t b) {
+    xSemaphoreTake(mutex_, portMAX_DELAY);
+    face_[0] = r;
+    face_[1] = g;
+    face_[2] = b;
+    xSemaphoreGive(mutex_);
+}
+
 // Angle 0 is up, positive clockwise, like the dial on the web page.
 static inline int px(float r, float a) { return C + (int)lroundf(r * sinf(a)); }
 static inline int py(float r, float a) { return C - (int)lroundf(r * cosf(a)); }
@@ -60,10 +68,7 @@ void DisplayTask::run() {
     }
     spr_.setTextDatum(CC_DATUM);
 
-    const uint16_t DIM = spr_.color565(72, 72, 72);
-    const uint16_t MID = spr_.color565(150, 150, 150);
     const uint16_t ACCENT = spr_.color565(255, 176, 32);
-    const uint16_t FACE = spr_.color565(36, 36, 36);
 
     char name[32], value[32];
     while (1) {
@@ -73,12 +78,20 @@ void DisplayTask::run() {
         strlcpy(name, name_, sizeof(name));
         bool fresh = value_[0] && millis() - value_millis_ < VALUE_TIMEOUT_MS;
         if (fresh) strlcpy(value, value_, sizeof(value));
+        uint8_t face[3] = {face_[0], face_[1], face_[2]};
         xSemaphoreGive(mutex_);
+        // The face is the body color, flat, like the LEDs. Ink is black or white, whichever reads.
+        float lum = (0.2126f * face[0] + 0.7152f * face[1] + 0.0722f * face[2]) / 255;
+        uint8_t ink = lum > 0.5f ? 0 : 255;
+        auto mix = [&](float t, int k) { return (uint8_t)lroundf(face[k] + (ink - face[k]) * t); };
+        const uint16_t FACE = spr_.color565(face[0], face[1], face[2]);
+        const uint16_t DIM = spr_.color565(mix(0.2f, 0), mix(0.2f, 1), mix(0.2f, 2));
+        const uint16_t MID = spr_.color565(mix(0.55f, 0), mix(0.55f, 1), mix(0.55f, 2));
+        const uint16_t INK = ink ? TFT_WHITE : TFT_BLACK;
         bool pressed = pressed_fn_ && pressed_fn_();
         bool bounded = m.profile_flags & dd::PF_BOUNDED;
 
-        spr_.fillSprite(TFT_BLACK);
-        spr_.fillCircle(C, C, 96, pressed ? DIM : FACE);
+        spr_.fillSprite(pressed ? DIM : FACE);
 
         // Detent ticks
         if (m.period > 0) {
@@ -101,7 +114,7 @@ void DisplayTask::run() {
         // Walls
         if (bounded) {
             for (float a : {m.min_angle, m.max_angle}) {
-                radial(spr_, R - 16, R, a, 3, TFT_WHITE);
+                radial(spr_, R - 16, R, a, 3, INK);
             }
         }
 
@@ -115,7 +128,7 @@ void DisplayTask::run() {
             if (m.period > 0) snprintf(value, sizeof(value), "%d", (int)m.index);
             else snprintf(value, sizeof(value), "%d", (int)lroundf(degrees(m.angle)));
         }
-        spr_.setTextColor(TFT_WHITE);
+        spr_.setTextColor(INK);
         spr_.setFreeFont(&Roboto_Light_60);
         if (spr_.textWidth(value) > 170) spr_.setFreeFont(&Roboto_Thin_24);
         spr_.drawString(value, C, C - 14);

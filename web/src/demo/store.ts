@@ -29,6 +29,7 @@ import {
 import {
 	autoOffsetDeg,
 	build,
+	DEFAULT_CURVE_SPEED,
 	feelOf,
 	fromPreset,
 	presets,
@@ -285,6 +286,14 @@ export function setFeel(key: FeelKey, display: number, scale = 1, step = 1e-9) {
 	if (same(display, shown(composer.feel[key], scale, step))) return
 	const value = display / scale
 	composer.feel[key] = value
+	activePreset.value = null
+	apply(false)
+}
+
+/** Move a point of the speed curve (0..1). The first edit turns the curve on. */
+export function setSpeedCurvePoint(i: number, value: number) {
+	composer.speedCurve[i] = Math.max(0, Math.min(1, value))
+	if (!(composer.feel.fadeCurveSpeed > 0)) composer.feel.fadeCurveSpeed = DEFAULT_CURVE_SPEED
 	activePreset.value = null
 	apply(false)
 }

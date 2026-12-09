@@ -5,7 +5,7 @@ import {onBeforeUnmount, onMounted, ref, useTemplateRef, watch} from 'vue'
 
 import {brakingForce, Global, parseColor, SF} from '../lib'
 import CanvasView from './CanvasView.vue'
-import {drawDial, drawLandscape, drawRecord, drawScroll, drawToy, refreshColors} from './draw'
+import {drawDial, drawFilm, drawLandscape, drawRecord, drawScroll, drawToy, refreshColors} from './draw'
 import {Scratch} from './scratch'
 import {built, composer, dial, globals, isReal, leds, limitNote, plot, recenter, setToyMuted, sim, toy, toyMuted, trace, wire} from './store'
 
@@ -61,6 +61,15 @@ const paintLandscape = (c: HTMLCanvasElement) => drawLandscape(c, plot, wire.val
 const paintTrace = (c: HTMLCanvasElement) => trace.draw(c, globals[Global.TORQUE_LIMIT])
 const paintToy = (c: HTMLCanvasElement) => drawToy(c, toy.value?.picture, toy.value?.level ?? 0)
 const paintScroll = (c: HTMLCanvasElement) => drawScroll(c, wire.value, dial.state)
+// Timecode: the film it scrubs, a frame per detent.
+function paintFilm(c: HTMLCanvasElement) {
+	const s = dial.state
+	const w = wire.value
+	const b = built.value
+	const frame = s && b.frame ? b.frame(s) : 0
+	const position = s && w && w.period > 0 ? s.angle / w.period : frame
+	drawFilm(c, frame, position, s ? b.format(s) : '00:00:00:00')
+}
 
 // Turntable feels: a record that turns with the knob and an optional scratch sound.
 const scratch = new Scratch()
@@ -190,6 +199,7 @@ onBeforeUnmount(() => {
 				/>
 			</template>
 		</div>
+		<CanvasView v-if="composer.view === 'film'" id="film" class="plot" :draw="paintFilm" v-tooltip="'The film the timecode scrubs: turn slowly to step frame by frame, spin to run through it'" />
 		<CanvasView v-if="composer.view === 'scroll'" id="scroll" class="plot" :draw="paintScroll" v-tooltip="'This list scrolls with the knob: flick it and watch it coast'" />
 		<CanvasView v-if="toy?.picture" id="toy" class="plot" :draw="paintToy" />
 		<ParameterGrid v-if="toy">

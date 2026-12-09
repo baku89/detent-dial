@@ -85,8 +85,7 @@ export function drawDial(canvas: HTMLCanvasElement, v: DialView) {
 	// Body color: the profile's, shaded like the theme's knob.
 	const body = v.color ? colorHex(v.color) : null
 	const knob = body ?? C.knob
-	const knobHi = body ? `color-mix(in srgb, ${body} 78%, white)` : C.knobHi
-	const knobEdge = body ? `color-mix(in srgb, ${body} 65%, white)` : C.knobEdge
+	const knobEdge = body ?? C.knobEdge
 
 	// LEDs
 	const n = v.leds.length
@@ -186,10 +185,8 @@ export function drawDial(canvas: HTMLCanvasElement, v: DialView) {
 	const pressed = !!s && (s.flags & SF.PRESSED) !== 0
 	const press = Math.max(0, Math.min(1.5, s?.press ?? 0))
 	const kr = R * (1 - 0.025 * Math.min(1, press))
-	const grad = ctx.createRadialGradient(cx - R * 0.3, cy - R * 0.4, R * 0.1, cx, cy, R)
-	grad.addColorStop(0, knobHi)
-	grad.addColorStop(1, knob)
-	ctx.fillStyle = grad
+	// Flat: one color, the same as the LEDs and the face of the real knob.
+	ctx.fillStyle = knob
 	ctx.beginPath()
 	ctx.arc(cx, cy, kr, 0, Math.PI * 2)
 	ctx.fill()
@@ -618,4 +615,211 @@ export function editorHit(canvas: HTMLCanvasElement, clientX: number, clientY: n
 	const hpx = r.height
 	const value = 1 - ((y * hpx - pad) / (hpx - pad * 2)) * 2
 	return {column: k, index: (k + n / 2) % n, value: Math.max(-1, Math.min(1, value))}
+}
+
+// ---------------------------------------------------------------- speed curve
+
+const CURVE_PAD = {l: 34, r: 12, t: 10, b: 18}
+/** Share of the plot's width the curve's range takes; the rest shows the last point held. */
+const CURVE_SPAN = 0.85
+
+export interface SpeedCurveView {
+	/** 0..1 at evenly spaced speeds from 0 to `range`. */
+	points: number[]
+	/** rad/s at the last point. 0 = curve off. */
+	range: number
+	/** Fade speed (rad/s), drawn instead while the curve is off. */
+	fadeSpeed: number
+	/** Smoothed speed of the knob now, rad/s. */
+	speed: number
+	/** Gain the knob applies now. */
+	gain: number
+}
+
+/**
+ * Strength of the detents and clicks against the knob's speed. Drag the points.
+ * The live speed shows as a line, and the gain at it as a dot.
+ */
+export function drawSpeedCurve(canvas: HTMLCanvasElement, v: SpeedCurveView) {
+	const {ctx, w, h} = fit(canvas, 0.42)
+	ctx.clearRect(0, 0, w, h)
+	const {l, r, t, b} = CURVE_PAD
+	const pw = w - l - r
+	const ph = h - t - b
+	const on = v.range > 0
+	// Without a curve the axis spans a few fade speeds (or 14 rad/s).
+	const range = on ? v.range : v.fadeSpeed > 0 ? v.fadeSpeed * 3 : 14
+	const xMax = range / CURVE_SPAN
+	const X = (speed: number) => l + (Math.min(speed, xMax) / xMax) * pw
+	const Y = (g: number) => t + (1 - g) * ph
+
+	ctx.font = LABEL_FONT
+	ctx.lineWidth = 1
+	for (const g of [0, 0.5, 1]) {
+		const y = Math.round(Y(g)) + 0.5
+		ctx.strokeStyle = C.line
+		ctx.beginPath()
+		ctx.moveTo(l, y)
+		ctx.lineTo(w - r, y)
+		ctx.stroke()
+		ctx.fillStyle = C.dim
+		ctx.textAlign = 'right'
+		ctx.textBaseline = 'middle'
+		ctx.fillText(`${g * 100}%`, l - 5, y)
+	}
+	ctx.textAlign = 'center'
+	ctx.textBaseline = 'top'
+	const step = range <= 4 ? 1 : range <= 10 ? 2 : range <= 24 ? 5 : 10
+	for (let s = 0; s <= xMax + 1e-6; s += step) ctx.fillText(String(s), X(s), h - b + 4)
+	ctx.textAlign = 'right'
+	ctx.fillText('rad/s', w - r, h - b + 4)
+	ctx.textAlign = 'start'
+
+	const n = v.points.length
+	ctx.lineJoin = 'round'
+	ctx.lineWidth = 2
+	ctx.strokeStyle = on ? C.curve : C.dim
+	ctx.globalAlpha = on ? 1 : 0.6
+	ctx.beginPath()
+	if (on) {
+		for (let i = 0; i < n; i++) {
+			const x = X((i / (n - 1)) * range)
+			const y = Y(v.points[i])
+			if (i === 0) ctx.moveTo(x, y)
+			else ctx.lineTo(x, y)
+		}
+		ctx.lineTo(w - r, Y(v.points[n - 1]))
+	} else {
+		for (let k = 0; k <= 60; k++) {
+			const s = (k / 60) * xMax
+			const g = v.fadeSpeed > 0 ? 1 / (1 + (s / v.fadeSpeed) ** 2) : 1
+			if (k === 0) ctx.moveTo(X(s), Y(g))
+			else ctx.lineTo(X(s), Y(g))
+		}
+	}
+	ctx.stroke()
+	ctx.globalAlpha = 1
+	// The points stay visible when off, to grab and turn the curve on.
+	for (let i = 0; i < n; i++) {
+		ctx.fillStyle = on ? C.fg : C.dim
+		ctx.globalAlpha = on ? 1 : 0.5
+		ctx.beginPath()
+		ctx.arc(X((i / (n - 1)) * range), Y(v.points[i]), on ? 4 : 3, 0, Math.PI * 2)
+		ctx.fill()
+	}
+	ctx.globalAlpha = 1
+
+	// Live speed.
+	const x = X(Math.abs(v.speed))
+	ctx.strokeStyle = C.accent
+	ctx.lineWidth = 1.5
+	ctx.beginPath()
+	ctx.moveTo(x, t)
+	ctx.lineTo(x, h - b)
+	ctx.stroke()
+	ctx.fillStyle = C.accent
+	ctx.beginPath()
+	ctx.arc(x, Y(v.gain), 4.5, 0, Math.PI * 2)
+	ctx.fill()
+	if (!on) {
+		ctx.fillStyle = C.dim
+		ctx.textBaseline = 'top'
+		ctx.fillText(v.fadeSpeed > 0 ? 'Fade speed. Drag a point for a curve' : 'Off. Drag a point for a curve', l + 6, t + 4)
+	}
+}
+
+/** Pointer on the speed curve -> the nearest point and the gain at the pointer. */
+export function speedCurveHit(canvas: HTMLCanvasElement, clientX: number, clientY: number, n: number) {
+	const rect = canvas.getBoundingClientRect()
+	const {l, r, t, b} = CURVE_PAD
+	const fx = (clientX - rect.left - l) / (rect.width - l - r) / CURVE_SPAN
+	const fy = (clientY - rect.top - t) / (rect.height - t - b)
+	return {
+		index: Math.max(0, Math.min(n - 1, Math.round(fx * (n - 1)))),
+		value: Math.max(0, Math.min(1, 1 - fy)),
+	}
+}
+
+// ---------------------------------------------------------------- film
+
+/** One frame of a short loop: a ball that bounces once a second (24 frames) and drifts sideways. */
+function drawFrame(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, f: number, small: boolean) {
+	ctx.save()
+	ctx.beginPath()
+	ctx.rect(x, y, w, h)
+	ctx.clip()
+	ctx.fillStyle = `color-mix(in srgb, ${C.fg} 8%, ${C.knob})`
+	ctx.fillRect(x, y, w, h)
+	const ground = y + h * 0.82
+	ctx.strokeStyle = C.dim
+	ctx.lineWidth = small ? 1 : 2
+	ctx.beginPath()
+	ctx.moveTo(x, ground)
+	ctx.lineTo(x + w, ground)
+	ctx.stroke()
+
+	const fr = ((f % 96) + 96) % 96
+	const u = (((f % 24) + 24) % 24) / 24 // 0 at the bounce
+	const lift = 4 * u * (1 - u) // a parabola: up and down in a second
+	const r = h * 0.09
+	// Squashed on the frame it lands, stretched on the ones next to it.
+	const squash = u === 0 ? 0.6 : u < 0.05 || u > 0.95 ? 1.2 : 1
+	const bx = x + w * (0.5 + 0.32 * Math.sin((2 * Math.PI * fr) / 96))
+	const by = ground - r * squash - lift * h * 0.55
+	ctx.fillStyle = C.line
+	ctx.globalAlpha = 0.8
+	ctx.beginPath()
+	ctx.ellipse(bx, ground + 1, r * (1.2 - lift * 0.5), r * 0.22, 0, 0, Math.PI * 2)
+	ctx.fill()
+	ctx.globalAlpha = 1
+	ctx.fillStyle = C.accent
+	ctx.beginPath()
+	ctx.ellipse(bx, by, r / Math.sqrt(squash), r * squash, 0, 0, Math.PI * 2)
+	ctx.fill()
+	ctx.restore()
+}
+
+/**
+ * A film the timecode scrubs: the frame at the readout, big, and a strip of the
+ * frames around it that slides with the knob between detents.
+ * `frame`: the readout's frame. `position`: the same in frames, fractional.
+ */
+export function drawFilm(canvas: HTMLCanvasElement, frame: number, position: number, label: string) {
+	const {ctx, w, h} = fit(canvas, 0.78)
+	ctx.clearRect(0, 0, w, h)
+	const pad = 8
+	const stripH = Math.round(h * 0.2)
+	const pw = Math.min(w - pad * 2, ((h - stripH - pad * 3) * 16) / 9)
+	const ph = (pw * 9) / 16
+	const px = (w - pw) / 2
+	drawFrame(ctx, px, pad, pw, ph, frame, false)
+	// Burned-in timecode.
+	ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, monospace'
+	ctx.textBaseline = 'bottom'
+	ctx.textAlign = 'right'
+	ctx.fillStyle = C.fg
+	ctx.fillText(label, px + pw - 8, pad + ph - 6)
+	ctx.textAlign = 'start'
+
+	// Film strip: frames slide by as the knob turns.
+	const sy = pad * 2 + ph
+	const th = stripH - 10
+	const tw = (th * 16) / 9
+	ctx.fillStyle = C.line
+	ctx.fillRect(0, sy, w, stripH)
+	const center = w / 2
+	const span = Math.ceil(center / (tw + 4)) + 1
+	const base = Math.round(position)
+	for (let i = base - span; i <= base + span; i++) {
+		const x = center + (i - position) * (tw + 4) - tw / 2
+		drawFrame(ctx, x, sy + 5, tw, th, i, true)
+		if (i === frame) {
+			ctx.strokeStyle = C.accent
+			ctx.lineWidth = 2
+			ctx.strokeRect(x - 1, sy + 4, tw + 2, th + 2)
+		}
+	}
+	// The playhead.
+	ctx.fillStyle = C.fg
+	ctx.fillRect(center - 1, sy, 2, stripH)
 }

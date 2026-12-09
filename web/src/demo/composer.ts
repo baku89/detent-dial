@@ -3,7 +3,7 @@
 // Copyright 2026 Baku Hashimoto. MIT.
 
 import type {ToyId} from './toys'
-import {autoMarkOffset, makeProfile, params, shapeEnergy, shapeValues, well, type Binding, type Profile, type ShapeName, type ShapeValues, type State} from '../lib'
+import {autoMarkOffset, FADE_CURVE_POINTS, makeProfile, params, shapeEnergy, shapeValues, well, type Binding, type Profile, type ShapeName, type ShapeValues, type State} from '../lib'
 
 export type ParamType =
 	| 'number'
@@ -191,7 +191,8 @@ const PER_DEG = (100 * Math.PI) / 180 // ratio per rad -> % per degree
 export const feelFields = [
 	{key: 'strength', group: 'detent', label: 'Strength', min: 0, max: 100, step: 1, precision: 0, scale: PCT, suffix: '%', deg: false, hint: 'Peak torque of the detent landscape'},
 	{key: 'backlash', group: 'detent', label: 'Backlash', min: 0, max: 20, step: 0.1, precision: 1, scale: 1, suffix: '°', deg: true, hint: 'Free play: inside it the detents let go, like gear teeth apart, and they bite again at its edge'},
-	{key: 'fadeSpeed', group: 'detent', label: 'Fade speed', min: 0, max: 30, step: 0.5, precision: 1, scale: 1, suffix: ' rad/s', deg: false, hint: 'Detents and clicks fade out when spun faster than this (half strength here). 0 = never'},
+	{key: 'fadeSpeed', group: 'detent', label: 'Fade speed', min: 0, max: 30, step: 0.5, precision: 1, scale: 1, suffix: ' rad/s', deg: false, hint: 'Detents and clicks fade out when spun faster than this (half strength here). 0 = never. The speed curve below replaces it when on'},
+	{key: 'fadeCurveSpeed', group: 'detent', label: 'Speed curve range', min: 0, max: 40, step: 0.5, precision: 1, scale: 1, suffix: ' rad/s', deg: false, hint: 'Knob speed at the right end of the speed curve. 0 = no curve (Fade speed applies)'},
 	{key: 'viscous', group: 'motion', label: 'Viscosity', min: 0, max: 10, step: 0.1, precision: 1, scale: PCT, suffix: ' %·s/rad', deg: false, hint: 'Drag proportional to speed'},
 	{key: 'coulomb', group: 'motion', label: 'Dry friction', min: 0, max: 50, step: 0.5, precision: 1, scale: PCT, suffix: '%', deg: false, hint: 'Constant drag against the motion'},
 	{key: 'inertia', group: 'motion', label: 'Virtual inertia', min: 0, max: 0.5, step: 0.005, precision: 3, scale: PCT, suffix: ' %·s²/rad', deg: false, hint: 'A heavier knob: a virtual wheel turns with it, tied by a spring'},
@@ -235,11 +236,16 @@ export interface Composer {
 	feel: Feel
 	/** Pulses sent by the page on a timer (dial.pulse). */
 	host: HostPattern | null
-	/** Extra view next to the dial: a list that scrolls with the knob, or a record that turns with it. */
-	view: 'scroll' | 'record' | null
+	/** Extra view next to the dial: a list that scrolls with the knob, a record that turns with it, or a film the timecode scrubs. */
+	view: View | null
 	/** What the braking force of a finger on a motor driven knob controls on the page. */
 	finger: 'muffle' | null
-	/** Body color, CSS hex: the knob on the page and the LEDs of the knob. */
+	/**
+	 * Speed curve: strength of the detents and clicks at evenly spaced knob speeds, 0..1,
+	 * from 0 to feel.fadeCurveSpeed (SPEED_CURVE_POINTS values). Off while that is 0.
+	 */
+	speedCurve: number[]
+	/** Body color, CSS hex: the knob on the page, its face and the LEDs of the knob. */
 	color: string
 	/**
 	 * Rotation of the drawn scale, degrees clockwise: a profile angle θ is drawn at
@@ -249,6 +255,14 @@ export interface Composer {
 }
 
 export const DEFAULT_COLOR = '#203040'
+
+export type View = 'scroll' | 'record' | 'film'
+
+export const SPEED_CURVE_POINTS = FADE_CURVE_POINTS
+/** Speed curve the editor starts from: full detents when slow, gone when spun fast. */
+export const DEFAULT_SPEED_CURVE = [1, 1, 0.9, 0.65, 0.4, 0.2, 0.08, 0]
+/** Range a freshly drawn speed curve gets, rad/s. */
+export const DEFAULT_CURVE_SPEED = 14
 
 
 const DEG = Math.PI / 180
@@ -277,6 +291,8 @@ export interface Built {
 	format(state: State): string
 	/** Whether the detent shape editor affects this profile. */
 	usesShape: boolean
+	/** Frame number (24 fps) of the timecode readout: a frame per detent. */
+	frame?: (state: State) => number
 }
 
 /** Where the page draws the scale when nothing says otherwise (autoMarkOffset), in whole degrees. */
@@ -293,11 +309,13 @@ export function build(c: Composer, withFeel: boolean, initial: boolean): Built {
 				feelFields.map(f => [f.key, 'toggle' in f ? c.feel[f.key] > 0 : f.deg ? c.feel[f.key] * DEG : c.feel[f.key]])
 			)
 		: undefined
+	if (feel) feel.fadeCurve = [...c.speedCurve]
 	const ends = o.ends === 'soft' ? 'soft' : 'hard'
 	const sweepOf = (fallback: number) => Math.max(1, num(o.sweep, fallback)) * DEG
 	let binding: Binding<any>
 	let format: (s: State) => string
 	let usesShape = true
+	let frame: Built['frame']
 
 	switch (c.type) {
 		case 'number': {
@@ -367,6 +385,7 @@ export function build(c: Composer, withFeel: boolean, initial: boolean): Built {
 			usesShape = n > 0
 			const places = n > 0 ? 0 : 1
 			const perTurn = num(o.perTurn, 1)
+			if (o.readout === 'timecode') frame = s => Math.round(((binding.toValue(s) as number) / (2 * Math.PI)) * Math.max(1, n))
 			// All three come from the angle (the index only for detents, inside the binding).
 			format =
 				o.readout === 'wrapped'
@@ -377,7 +396,7 @@ export function build(c: Composer, withFeel: boolean, initial: boolean): Built {
 					: o.readout === 'value'
 						? s => (((binding.toValue(s) as number) / (2 * Math.PI)) * perTurn).toFixed(n > 0 ? 2 : 3)
 						: o.readout === 'timecode'
-							? s => timecode(Math.round(((binding.toValue(s) as number) / (2 * Math.PI)) * Math.max(1, n)))
+							? s => timecode(Math.round(frame!(s)))
 							: s => `${((binding.toValue(s) as number) / DEG).toFixed(places)}°`
 			break
 		}
@@ -474,7 +493,7 @@ export function build(c: Composer, withFeel: boolean, initial: boolean): Built {
 	}
 	binding.profile.color = c.color
 	binding.profile.markOffset = c.markOffset * DEG
-	return {binding, format, usesShape}
+	return {binding, format, usesShape, frame}
 }
 
 /** Frames as HH:MM:SS:FF at 24 fps. */
@@ -504,7 +523,9 @@ export interface Preset {
 	/** Coefficients of the shape, e.g. {grain: 16} for `rough`. */
 	shapeOpts?: ShapeValues
 	feel?: Partial<Feel>
-	view?: 'scroll' | 'record'
+	/** Speed curve, 0..1 at evenly spaced speeds up to feel.fadeCurveSpeed. Default DEFAULT_SPEED_CURVE. */
+	speedCurve?: number[]
+	view?: View
 	host?: HostPattern
 	finger?: 'muffle'
 	/** Body color, CSS hex. Default DEFAULT_COLOR. */
@@ -587,7 +608,7 @@ export const presets: Preset[] = [
 	{name: 'List', icon: 'mdi:view-list-outline', note: 'a scrolling list: free spin, soft ends: the wheel stops at the wall. Press down to brake', category: 'scroll', type: 'number', opts: {min: 0, max: 100, step: 0, sweep: 3600, ends: 'soft'}, feel: {...fly, endStiffness: 8, endDamping: 0.06}, view: 'scroll', markOffset: 0},
 	{name: 'Smart scroll', icon: 'mdi:mouse', note: 'ratchet clicks when slow, a long ticking free spin when flicked. Press down to brake', category: 'scroll', type: 'endless', opts: {detentsPerRev: 40}, shape: 'ratchet', feel: {...fly, strength: 0.5, clickAmp: 0.25, clickMs: 3, fadeSpeed: 5}, view: 'scroll', markOffset: 0},
 	{name: 'Thumb wheel', icon: 'mdi:circle-slice-8', note: 'fine ticks, a short spin after a flick. Press down to brake', category: 'scroll', type: 'endless', opts: {detentsPerRev: 72}, shape: 'sine', feel: {strength: 0.25, clickAmp: 0.12, clickMs: 3, fadeSpeed: 10, flyEngage: 10, flyCoupling: 0.04, flyDecay: 1.5, viscous: 0}, view: 'scroll', markOffset: 0},
-	{name: 'Timecode jog', icon: 'mdi:filmstrip', note: 'a jog wheel for a timeline: turned slowly it clicks frame by frame, spun fast it glides through seconds', category: 'scroll', type: 'endless', opts: {detentsPerRev: 36, readout: 'timecode'}, shape: 'sine', feel: {strength: 0.35, clickAmp: 0.2, clickMs: 3, fadeSpeed: 4, jogGain: 12, jogSpeed: 5, viscous: 0.004}, view: 'scroll', markOffset: 0},
+	{name: 'Timecode jog', icon: 'mdi:filmstrip', note: 'a jog wheel for a timeline: turned slowly it clicks frame by frame, spun fast it glides through seconds', category: 'scroll', type: 'endless', opts: {detentsPerRev: 36, readout: 'timecode'}, shape: 'sine', feel: {strength: 0.35, clickAmp: 0.2, clickMs: 3, fadeCurveSpeed: 6, jogGain: 12, jogSpeed: 5, viscous: 0.004}, speedCurve: [1, 1, 0.8, 0.45, 0.2, 0.06, 0, 0], view: 'film', markOffset: 0},
 	{name: 'Platter', icon: 'mdi:album', note: 'a vinyl platter: a push sets it turning, and it pulls your hand along. Press down to brake', category: 'scroll', type: 'endless', opts: freeEndless, feel: {flyEngage: 3, flyCoupling: 0.08, flyDecay: 0.2, viscous: 0.01}, markOffset: 0},
 
 	// ---- Motor driven. The clutch gain is the coupling (0.1, the most viscous
@@ -661,6 +682,7 @@ export function fromPreset(p: Preset): Composer {
 		view: p.view ?? null,
 		host: p.host ?? null,
 		finger: p.finger ?? null,
+		speedCurve: [...(p.speedCurve ?? DEFAULT_SPEED_CURVE)],
 		color: p.color ?? DEFAULT_COLOR,
 		markOffset: 0,
 	}

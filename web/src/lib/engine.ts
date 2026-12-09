@@ -3,7 +3,7 @@
 // plotting. Keep the two in sync.
 // Copyright 2026 Baku Hashimoto. MIT.
 
-import {Global, MAX_HOST_FORCE, MAX_TABLE, MAX_TRIGGERS, PF, SF, TF, type Trigger, type WireProfile} from './protocol'
+import {FADE_CURVE_POINTS, Global, MAX_HOST_FORCE, MAX_TABLE, MAX_TRIGGERS, PF, SF, TF, type Trigger, type WireProfile} from './protocol'
 
 const INDEX_HYSTERESIS = 0.05 // fraction of a period
 const ACCEL_TF = 0.015 // s
@@ -95,6 +95,20 @@ const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi 
 /** C lroundf: halves round away from zero. */
 const lround = (v: number) => (v < 0 ? -Math.round(-v) : Math.round(v))
 
+/** Smoothing of the knob speed read by the jog gain and the speed curve, s. */
+export const SPEED_SMOOTHING = JOG_TF
+
+/** Gain of the detents and clicks at a (smoothed) knob speed, from the speed curve. 1 without one. */
+export function curveGain(p: Pick<WireProfile, 'fadeCurve' | 'fadeCurveSpeed'>, speed: number): number {
+	if (!(p.fadeCurveSpeed > 0)) return 1
+	const last = FADE_CURVE_POINTS - 1
+	const x = (Math.abs(speed) / p.fadeCurveSpeed) * last
+	if (x >= last) return (p.fadeCurve[last] ?? 255) / 255
+	const i = Math.floor(x)
+	const f = x - i
+	return ((p.fadeCurve[i] ?? 255) * (1 - f) + (p.fadeCurve[i + 1] ?? 255) * f) / 255
+}
+
 export function emptyWireProfile(): WireProfile {
 	return {
 		flags: 0,
@@ -128,6 +142,8 @@ export function emptyWireProfile(): WireProfile {
 		jogGain: 0,
 		jogSpeed: 0,
 		assist: 0,
+		fadeCurveSpeed: 0,
+		fadeCurve: new Array(FADE_CURVE_POINTS).fill(255),
 		color: [0, 0, 0],
 		table: new Int8Array(0),
 	}
@@ -278,6 +294,7 @@ export class Engine {
 			p.jogGain,
 			p.jogSpeed,
 			p.assist,
+			p.fadeCurveSpeed,
 		]
 		for (const x of f) if (!Number.isFinite(x)) return false
 		const n = p.table.length
@@ -290,6 +307,7 @@ export class Engine {
 		if (p.fadeSpeed < 0 || p.buzzAmp < 0 || p.buzzHz < 0) return false
 		if (p.driveTorque < 0) return false
 		if (p.jogGain < 0 || p.jogSpeed < 0 || p.assist < 0 || p.assist > 1) return false
+		if (p.fadeCurveSpeed < 0) return false
 		const bounded = (p.flags & PF.BOUNDED) !== 0
 		if (bounded && !(p.maxAngle >= p.minAngle)) return false
 		if (p.flags & PF.TABLE_SPAN && (!bounded || p.maxAngle <= p.minAngle)) return false
@@ -473,9 +491,12 @@ export class Engine {
 		const tv = bounded ? clamp(this.thetaE, h.minAngle, h.maxAngle) : this.thetaE
 
 		// Speed fade: 1 at rest, 0.5 at fade_speed, towards 0 when spun fast. On a jog it
-		// is the speed of the value: how many detents go by each second.
+		// is the speed of the value: how many detents go by each second. A speed curve,
+		// when given, sets it point by point instead.
 		let fade = 1
-		if (h.fadeSpeed > 0) {
+		if (h.fadeCurveSpeed > 0) {
+			fade = curveGain(h, this.jogV)
+		} else if (h.fadeSpeed > 0) {
 			const r = (this.feelVelocity * this.jogG) / h.fadeSpeed
 			fade = 1 / (1 + r * r)
 		}

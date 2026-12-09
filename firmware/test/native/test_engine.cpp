@@ -252,6 +252,34 @@ int main() {
         for (int i = 0; i < 500; i++) e.update(raw += 12 * 0.001f, 12, 0.001f);
         CHECK(e.rawAngle() - before > 36 && e.rawAngle() - before < 60, "jog fast covers more: %g", e.rawAngle() - before);
     }
+    // --- speed curve: full detents when slow, none when fast
+    {
+        Profile p = sine(6.2831853f / 36, 0.3f);
+        p.h.initial_angle = 0;
+        p.h.fade_curve_speed = 7;
+        const uint8_t pts[8] = {255, 255, 0, 0, 0, 0, 0, 0};  // 1 up to 1 rad/s, 0 from 2 rad/s
+        memcpy(p.h.fade_curve, pts, 8);
+        auto peakAt = [](const Profile& q, float v) {
+            Engine e;
+            e.setGlobal(G_IDLE_CORRECTION, 0);
+            e.setProfile(q, 0);
+            float raw = 0, peak = 0;
+            for (int i = 0; i < 3000; i++) {
+                float t = e.update(raw += v * 0.001f, v, 0.001f);
+                if (i > 1000) peak = fmaxf(peak, fabsf(t));
+            }
+            return peak;
+        };
+        Profile plain = p;
+        plain.h.fade_curve_speed = 0;
+        float base = peakAt(plain, 0.5f), slow = peakAt(p, 0.5f), fast = peakAt(p, 5);
+        CHECK(slow > 0.9f * base, "speed curve keeps the detents when slow: %g of %g", slow, base);
+        CHECK(fast < 0.1f * peakAt(plain, 5), "speed curve takes the detents away when fast: %g", fast);
+        Profile bad = p;
+        bad.h.fade_curve_speed = -1;
+        Engine e;
+        CHECK(!e.setProfile(bad, 0), "negative speed curve is rejected");
+    }
     // --- friction assist
     {
         Engine e;

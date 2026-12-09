@@ -1,7 +1,7 @@
 // User-facing profile and its conversion to the wire format.
 // Copyright 2026 Baku Hashimoto. MIT.
 
-import {MAX_TABLE, PF, type RGB, type WireProfile} from './protocol'
+import {FADE_CURVE_POINTS, MAX_TABLE, PF, type RGB, type WireProfile} from './protocol'
 
 /** Energy over one period (or over the whole range with `tableSpan`), phase 0..1. */
 export type EnergyInput = ((phase: number) => number) | ArrayLike<number>
@@ -93,6 +93,15 @@ export interface Profile {
 	 * to 0.9, so a knob let go still stops. Needs protocol 9.
 	 */
 	assist: number
+	/**
+	 * Speed curve: the strength of the detents and clicks at evenly spaced knob speeds
+	 * from 0 to `fadeCurveSpeed` (0..1 each, up to 8 points, linear in between, the last
+	 * one held beyond). The speed is the knob's, smoothed over about 80 ms, also on a
+	 * jog. Used instead of `fadeSpeed` when `fadeCurveSpeed` > 0. Needs protocol 10.
+	 */
+	fadeCurve: number[] | null
+	/** rad/s of the knob at the last point of `fadeCurve`. 0 = no curve */
+	fadeCurveSpeed: number
 	/** Echoed in every State. */
 	profileId: number
 	/**
@@ -152,6 +161,8 @@ export const defaultProfile: Profile = {
 	jogGain: 0,
 	jogSpeed: 0,
 	assist: 0,
+	fadeCurve: null,
+	fadeCurveSpeed: 0,
 	profileId: 0,
 	color: null,
 	markOffset: NaN,
@@ -318,7 +329,28 @@ export function toWire(p: Profile): WireProfile {
 		jogGain: p.jogGain,
 		jogSpeed: p.jogSpeed,
 		assist: p.assist,
+		fadeCurveSpeed: p.fadeCurve && p.fadeCurve.length ? p.fadeCurveSpeed : 0,
+		fadeCurve: curvePoints(p.fadeCurve),
 		color: color ?? [0, 0, 0],
 		table,
 	}
+}
+
+/**
+ * The speed curve as sent: FADE_CURVE_POINTS bytes (0..255), resampled from however
+ * many points were given (none: all 255).
+ */
+export function curvePoints(curve: number[] | null | undefined): number[] {
+	const out: number[] = []
+	for (let i = 0; i < FADE_CURVE_POINTS; i++) {
+		let g = 1
+		if (curve && curve.length === 1) g = curve[0]
+		else if (curve && curve.length > 1) {
+			const x = (i / (FADE_CURVE_POINTS - 1)) * (curve.length - 1)
+			const j = Math.min(curve.length - 2, Math.floor(x))
+			g = curve[j] + (curve[j + 1] - curve[j]) * (x - j)
+		}
+		out.push(Math.round(Math.max(0, Math.min(1, g)) * 255))
+	}
+	return out
 }

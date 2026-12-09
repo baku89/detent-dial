@@ -6,11 +6,11 @@
 // above), torques as ratios (-1..1) of the available torque.
 
 /**
- * 9: jog and assist fields, ProfileHeader is 124 bytes. 5: drive (turntable) fields, ProfileHeader is 112 bytes. 4: free-wheel
+ * 10: speed curve, ProfileHeader is 136 bytes. 9: jog and assist fields, 124 bytes. 5: drive (turntable) fields, ProfileHeader is 112 bytes. 4: free-wheel
  * (flyEngage replaces the flywheel inertia of version 3). 3: flywheel, speed
  * fade and buzz, 104 bytes. 1: 80 bytes, none of these.
  */
-export const PROTOCOL_VERSION = 9 // 9: jog gain, assist, ProfileHeader 124 bytes. 8: profile color (PF.COLOR). 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
+export const PROTOCOL_VERSION = 10 // 10: speed curve, ProfileHeader 136 bytes. 9: jog gain, assist, ProfileHeader 124 bytes. 8: profile color (PF.COLOR). 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
 export const MAX_TRIGGERS = 16
 /** Largest torque (ratio) Msg.SET_FORCE adds. */
 export const MAX_HOST_FORCE = 0.4
@@ -125,14 +125,17 @@ export const Calibrate = {
 	ROTOR_STORE: 5,
 } as const
 
-export const PROFILE_HEADER_SIZE = 124
+export const PROFILE_HEADER_SIZE = 136
+/** Points of the speed curve (protocol 10). */
+export const FADE_CURVE_POINTS = 8
+const PROFILE_HEADER_SIZE_V9 = 124
 const PROFILE_HEADER_SIZE_V5 = 112 // up to version 8
 /** Header size of protocol version 1 (no flywheel, fade or buzz fields). */
 export const PROFILE_HEADER_SIZE_V1 = 80
 const PROFILE_HEADER_SIZE_V2 = 92
 const PROFILE_HEADER_SIZE_V3 = 104 // also version 4
 const headerSize = (version: number) =>
-	version >= 9 ? PROFILE_HEADER_SIZE : version >= 5 ? PROFILE_HEADER_SIZE_V5 : version >= 3 ? PROFILE_HEADER_SIZE_V3 : version === 2 ? PROFILE_HEADER_SIZE_V2 : PROFILE_HEADER_SIZE_V1
+	version >= 10 ? PROFILE_HEADER_SIZE : version >= 9 ? PROFILE_HEADER_SIZE_V9 : version >= 5 ? PROFILE_HEADER_SIZE_V5 : version >= 3 ? PROFILE_HEADER_SIZE_V3 : version === 2 ? PROFILE_HEADER_SIZE_V2 : PROFILE_HEADER_SIZE_V1
 export const STATE_SIZE = 36
 /** Protocol 5 and older: no `hand`. */
 export const STATE_SIZE_V5 = 32
@@ -196,6 +199,17 @@ export interface WireProfile {
 	jogSpeed: number
 	/** Friction assist (protocol 9): share of the rotor's own drag given back in the way the knob turns, 0..1 (used up to 0.9) */
 	assist: number
+	/**
+	 * Speed curve (protocol 10): rad/s of the knob at the last point of fadeCurve.
+	 * 0 = no curve (fadeSpeed applies).
+	 */
+	fadeCurveSpeed: number
+	/**
+	 * Gain of the detents and clicks, 0..255 for 0..1, at FADE_CURVE_POINTS evenly spaced
+	 * knob speeds from 0 to fadeCurveSpeed; linear in between, held past the end. The
+	 * speed is smoothed over about 80 ms, and it is the knob's even on a jog.
+	 */
+	fadeCurve: number[]
 	/** Body color, 0..255 each. Sent with PF.COLOR (protocol 8). */
 	color: RGB
 	/** Torque samples, ratio * 127, before strength. Length 0 or 2..256. */
@@ -407,6 +421,10 @@ export function encodeProfile(p: WireProfile, nonce: number, version = PROTOCOL_
 		v.setFloat32(116, p.jogSpeed, true)
 		v.setFloat32(120, p.assist, true)
 	}
+	if (version >= 10) {
+		v.setFloat32(124, p.fadeCurveSpeed, true)
+		for (let i = 0; i < FADE_CURVE_POINTS; i++) v.setUint8(128 + i, Math.max(0, Math.min(255, Math.round(p.fadeCurve[i] ?? 255))))
+	}
 	buf.set(new Uint8Array(p.table.buffer, p.table.byteOffset, n), header)
 	return buf
 }
@@ -417,7 +435,7 @@ export function decodeProfile(payload: Uint8Array): {nonce: number; profile: Wir
 	const n = v.getUint16(2, true)
 	// The payload length tells the two header versions apart.
 	const version =
-		payload.length >= PROFILE_HEADER_SIZE + n ? 9 : payload.length >= PROFILE_HEADER_SIZE_V5 + n ? 5 : payload.length >= PROFILE_HEADER_SIZE_V3 + n ? 3 : payload.length >= PROFILE_HEADER_SIZE_V2 + n ? 2 : 1
+		payload.length >= PROFILE_HEADER_SIZE + n ? 10 : payload.length >= PROFILE_HEADER_SIZE_V9 + n ? 9 : payload.length >= PROFILE_HEADER_SIZE_V5 + n ? 5 : payload.length >= PROFILE_HEADER_SIZE_V3 + n ? 3 : payload.length >= PROFILE_HEADER_SIZE_V2 + n ? 2 : 1
 	const v2 = version >= 2
 	const v3 = version >= 3
 	const header = headerSize(version)
@@ -459,6 +477,8 @@ export function decodeProfile(payload: Uint8Array): {nonce: number; profile: Wir
 			jogGain: version >= 9 ? v.getFloat32(112, true) : 0,
 			jogSpeed: version >= 9 ? v.getFloat32(116, true) : 0,
 			assist: version >= 9 ? v.getFloat32(120, true) : 0,
+			fadeCurveSpeed: version >= 10 ? v.getFloat32(124, true) : 0,
+			fadeCurve: Array.from({length: FADE_CURVE_POINTS}, (_, i) => (version >= 10 ? v.getUint8(128 + i) : 255)),
 			color: [v.getUint8(77), v.getUint8(78), v.getUint8(79)],
 			table,
 		},

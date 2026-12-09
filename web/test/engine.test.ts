@@ -309,6 +309,28 @@ describe('engine', () => {
 		expect(b.rawAngle).toBeCloseTo(6, 3)
 	})
 
+	it('speed curve: full detents when slow, none when fast, read off the smoothed knob speed', () => {
+		const period = (2 * Math.PI) / 36
+		const base = {period, strength: 0.3, energy: shapes.sine}
+		const peakAt = (p: Parameters<typeof makeProfile>[0], speed: number) => {
+			const e = engine(p)
+			let raw = 0
+			let peak = 0
+			for (let i = 0; i < 3000; i++) {
+				const t = e.update((raw += speed * DT), speed, DT)
+				if (i > 1000) peak = Math.max(peak, Math.abs(t))
+			}
+			return peak
+		}
+		// 1 up to 1 rad/s, 0 from 2 rad/s (points every rad/s up to 7).
+		const curve = {...base, fadeCurveSpeed: 7, fadeCurve: [1, 1, 0, 0, 0, 0, 0, 0]}
+		expect(peakAt(curve, 0.5)).toBeGreaterThan(0.9 * peakAt(base, 0.5))
+		expect(peakAt(curve, 5)).toBeLessThan(0.1 * peakAt(base, 5))
+		// Fewer points are resampled to eight; none means no curve.
+		expect(toWire(makeProfile({fadeCurve: [1, 0], fadeCurveSpeed: 7})).fadeCurve).toEqual([255, 219, 182, 146, 109, 73, 36, 0])
+		expect(toWire(makeProfile({fadeCurveSpeed: 7})).fadeCurveSpeed).toBe(0)
+	})
+
 	it('assist: gives back part of the rotor drag in the way the knob turns, nothing at rest', () => {
 		const e = engine({assist: 0.75})
 		const drag = e.rotorDrag(3)

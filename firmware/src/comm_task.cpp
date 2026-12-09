@@ -54,6 +54,7 @@ void CommTask::takeColor(const dd::Profile& p) {
     for (uint8_t i = 0; i < NUM_LEDS; i++)
         for (int k = 0; k < 3; k++) led_rgb_[i][k] = p.h.color[k];
     leds_dirty_ = true;
+    if (display_) display_->setColor(p.h.color[0], p.h.color[1], p.h.color[2]);
 }
 
 bool CommTask::profileOpen() const { return profile_open_ && millis() - profile_sent_ms_ < PROFILE_ACK_WAIT_MS; }

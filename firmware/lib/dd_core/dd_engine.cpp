@@ -141,6 +141,7 @@ bool Engine::setProfile(const Profile& p, float raw_angle) {
     if (!__builtin_isfinite(h.drive_speed) || !__builtin_isfinite(h.drive_torque) || h.drive_torque < 0) return false;
     if (!__builtin_isfinite(h.jog_gain) || !__builtin_isfinite(h.jog_speed) || !__builtin_isfinite(h.assist)) return false;
     if (h.jog_gain < 0 || h.jog_speed < 0 || h.assist < 0 || h.assist > 1) return false;
+    if (!__builtin_isfinite(h.fade_curve_speed) || h.fade_curve_speed < 0) return false;
     bool bounded = h.flags & PF_BOUNDED;
     if (bounded && !(h.max_angle >= h.min_angle)) return false;
     if ((h.flags & PF_TABLE_SPAN) && (!bounded || h.max_angle <= h.min_angle)) return false;
@@ -295,9 +296,20 @@ float Engine::update(float raw_angle, float velocity, float dt) {
     float tv = bounded ? clampf(theta_e_, h.min_angle, h.max_angle) : theta_e_;
 
     // Speed fade: 1 at rest, 0.5 at fade_speed, towards 0 when spun fast. On a jog it is
-    // the speed of the value: how many detents go by each second.
+    // the speed of the value: how many detents go by each second. A speed curve, when
+    // given, sets it point by point instead.
     float fade = 1;
-    if (h.fade_speed > 0) {
+    if (h.fade_curve_speed > 0) {
+        // Speed curve: the knob's own smoothed speed, read off the points.
+        float x = jog_v_ / h.fade_curve_speed * (FADE_CURVE_POINTS - 1);
+        if (x >= FADE_CURVE_POINTS - 1) {
+            fade = h.fade_curve[FADE_CURVE_POINTS - 1] / 255.0f;
+        } else {
+            int i = (int)x;
+            float f = x - i;
+            fade = (h.fade_curve[i] * (1 - f) + h.fade_curve[i + 1] * f) / 255.0f;
+        }
+    } else if (h.fade_speed > 0) {
         float r = feel_velocity_ * jog_g_ / h.fade_speed;
         fade = 1 / (1 + r * r);
     }

@@ -78,6 +78,8 @@ Twisting the knob hard against the motor reads on the strain gauge as a press, t
 - Velocity dependent terms: viscosity, Coulomb friction, virtual inertia (a virtual wheel tied to the knob by a spring and a damper, stable for any mass), backlash (the landscape follows late after a reversal, and lets go inside the play)
 - Jog (`jog_gain`, `jog_speed`, protocol 9): spun faster, the value covers more per turn, and the landscape, index, clicks and triggers follow the value. Unbounded profiles only
 - Friction assist (`assist`, protocol 9): gives back a share (up to 0.9) of the rotor's measured drag in the way the knob turns
+- Speed curve (`fade_curve_speed`, `fade_curve[8]`, protocol 10): strength of the detents and clicks at 8 knob speeds up to `fade_curve_speed`, read off the knob speed smoothed over 80 ms. Replaces `fade_speed` while set
+- The round display's face is the profile's body color, the same as the LEDs, with black or white ink by its brightness
 - A short pulse is added when a detent is crossed (when `index` changes) and when a wall is hit
 - Body color (protocol 8): with `PF_COLOR` the three bytes after `profile_id` are an RGB color, and the comm task sets every LED to it once the profile is accepted (and at boot from the stored feel). `MSG_SET_LEDS` still overrides it until the next profile
 - Ends: a one-sided spring with damping only in the direction going in. `PF_END_SOFT` damps both ways (overscroll). Past `clutch_angle` the wall slips along with the knob. `warn_range` makes the detents heavier just before the end
