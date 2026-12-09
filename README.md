@@ -1,3 +1,10 @@
+<p align="center">
+	<picture>
+		<source media="(prefers-color-scheme: dark)" srcset="logo/logo-white.svg">
+		<img src="logo/logo-black.svg" width="96" height="96" alt="Detent Dial logo">
+	</picture>
+</p>
+
 # Detent Dial
 
 A haptic knob whose feel is defined in software: detents, end stops, friction, inertia, free-spinning scroll and a motor-driven turntable, all improvised from the browser. It is a modified version of [SmartKnob](https://github.com/scottbez1/smartknob) by Scott Bezek (Copyright 2022 Scott Bezek, Apache 2.0 / CC BY 4.0), made smaller and without the display.
