@@ -256,9 +256,9 @@ int main() {
     {
         Profile p = sine(6.2831853f / 36, 0.3f);
         p.h.initial_angle = 0;
-        p.h.fade_curve_speed = 7;
-        const uint8_t pts[8] = {255, 255, 0, 0, 0, 0, 0, 0};  // 1 up to 1 rad/s, 0 from 2 rad/s
-        memcpy(p.h.fade_curve, pts, 8);
+        p.h.fade_curve_speed = FADE_CURVE_POINTS - 1;  // a point every rad/s
+        memset(p.h.fade_curve, 0, FADE_CURVE_POINTS);
+        p.h.fade_curve[0] = p.h.fade_curve[1] = 255;  // 1 up to 1 rad/s, 0 from 2 rad/s
         auto peakAt = [](const Profile& q, float v) {
             Engine e;
             e.setGlobal(G_IDLE_CORRECTION, 0);

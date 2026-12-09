@@ -252,14 +252,17 @@ Protocol 9 (124-byte profile header) adds:
 
 Firmware older than 9 gets the 112-byte header without these.
 
-Protocol 10 (136-byte profile header) adds a speed curve (`fadeCurveSpeed`,
-`fadeCurve`): the strength of the detents and clicks at 8 evenly spaced knob
-speeds from 0 to `fadeCurveSpeed` rad/s (0..255 on the wire, 0..1 in
-`makeProfile`, which resamples any other count), linear in between and held past
-the end. The speed is the knob's own, smoothed over 80 ms (`SPEED_SMOOTHING`),
+Protocol 10 (160-byte profile header, frames up to 448 bytes) adds a speed curve
+(`fadeCurveSpeed`, `fadeCurve`): the strength of the detents and clicks at 32
+evenly spaced knob speeds from 0 to `fadeCurveSpeed` rad/s (0..255 on the wire,
+0..1 in `makeProfile`, which resamples any other count), linear in between and
+held past the end. `sampleSpeedBezier` makes the table from a cubic Bezier of
+`[rad/s, gain]` points that goes on in straight lines along its end tangents
+(up to twice the end speed past the end); `speedBezierGain` reads the Bezier
+itself. The speed is the knob's own, smoothed over 80 ms (`SPEED_SMOOTHING`),
 also on a jog. It replaces `fadeSpeed` while `fadeCurveSpeed` > 0. The demo
-draws it in the Detents group with the knob's speed on it, and a point dragged
-turns it on. Firmware 9 gets the 124-byte header without it. The body color now
+edits it in the Detents group as that Bezier (anchors carry their handles), with
+the table and the knob's speed on it. Firmware 9 gets the 124-byte header without it. The body color now
 also paints the round display (ink in black or white, by its brightness), and the
 page draws the knob in that flat color: one color for the LEDs, the display and
 the page. The "Timecode jog" preset shows a short film the timecode scrubs.

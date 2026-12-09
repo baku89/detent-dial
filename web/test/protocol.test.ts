@@ -161,12 +161,12 @@ describe('structs', () => {
 			jogSpeed: 4,
 			assist: 0.75,
 			fadeCurveSpeed: 9,
-			fadeCurve: [255, 250, 200, 100, 50, 10, 0, 0],
+			fadeCurve: Array.from({length: 32}, (_, i) => 255 - i * 8),
 			table: Int8Array.from([127, -127, 0]),
 		})
 		const b = encodeProfile(p, 0xab)
 		expect(b.length).toBe(PROFILE_HEADER_SIZE + 3)
-		expect(PROFILE_HEADER_SIZE).toBe(136)
+		expect(PROFILE_HEADER_SIZE).toBe(160)
 		expect([...b.subarray(0, 4)]).toEqual([0xab, 5, 3, 0])
 		const v = new DataView(b.buffer)
 		expect(Number.isNaN(v.getFloat32(4, true))).toBe(true)
@@ -188,9 +188,9 @@ describe('structs', () => {
 		expect(v.getFloat32(116, true)).toBe(4) // jog_speed
 		expect(v.getFloat32(120, true)).toBe(0.75) // assist
 		expect(v.getFloat32(124, true)).toBe(9) // fade_curve_speed
-		expect([...b.subarray(128, 136)]).toEqual([255, 250, 200, 100, 50, 10, 0, 0]) // fade_curve
-		expect([...b.subarray(136)]).toEqual([127, 129, 0])
-		expect(decodeProfile(b)?.profile.fadeCurve).toEqual([255, 250, 200, 100, 50, 10, 0, 0])
+		expect([...b.subarray(128, 160)]).toEqual(p.fadeCurve) // fade_curve
+		expect([...b.subarray(160)]).toEqual([127, 129, 0])
+		expect(decodeProfile(b)?.profile.fadeCurve).toEqual(p.fadeCurve)
 		// Version 9 firmware gets the 124-byte header, no curve.
 		const v9 = encodeProfile(p, 0xab, 9)
 		expect(v9.length).toBe(124 + 3)

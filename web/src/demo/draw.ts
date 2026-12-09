@@ -1,7 +1,7 @@
 // Canvas drawing for the demo: dial, energy landscape, torque trace, shape editor.
 // Copyright 2026 Baku Hashimoto. MIT.
 
-import {colorHex, Engine, Global, PF, SF, type RGB, type State, type WireProfile} from '../lib'
+import {colorHex, Engine, Global, PF, sampleSpeedBezier, SF, speedBezierGain, type CurvePoint, type RGB, type SpeedBezier, type State, type WireProfile} from '../lib'
 
 const LABEL_FONT = '10px system-ui, sans-serif'
 
@@ -620,43 +620,57 @@ export function editorHit(canvas: HTMLCanvasElement, clientX: number, clientY: n
 // ---------------------------------------------------------------- speed curve
 
 const CURVE_PAD = {l: 34, r: 12, t: 10, b: 18}
-/** Share of the plot's width the curve's range takes; the rest shows the last point held. */
-const CURVE_SPAN = 0.85
+const CURVE_AXES = [4, 6, 8, 10, 12, 16, 20, 30, 40, 60]
+
+/** Speed at the right edge of the plot for a curve: past its end, with room for the line beyond. */
+export function speedCurveAxis(b: SpeedBezier): number {
+	const want = Math.max(b[3][0] * 1.3, b[3][0] + 2)
+	return CURVE_AXES.find(x => x >= want) ?? 60
+}
+
+function curvePlot(w: number, h: number, xMax: number) {
+	const {l, r, t, b} = CURVE_PAD
+	const pw = w - l - r
+	const ph = h - t - b
+	return {
+		X: (speed: number) => l + (speed / xMax) * pw,
+		Y: (g: number) => t + (1 - g) * ph,
+		speed: (x: number) => ((x - l) / pw) * xMax,
+		gain: (y: number) => 1 - (y - t) / ph,
+	}
+}
 
 export interface SpeedCurveView {
-	/** 0..1 at evenly spaced speeds from 0 to `range`. */
-	points: number[]
-	/** rad/s at the last point. 0 = curve off. */
-	range: number
+	/** The curve, or the one a first drag starts from while off. */
+	bezier: SpeedBezier
+	on: boolean
 	/** Fade speed (rad/s), drawn instead while the curve is off. */
 	fadeSpeed: number
+	/** rad/s at the right edge. */
+	xMax: number
 	/** Smoothed speed of the knob now, rad/s. */
 	speed: number
 	/** Gain the knob applies now. */
 	gain: number
+	/** Point under the pointer or being dragged. */
+	active: number | null
 }
 
 /**
- * Strength of the detents and clicks against the knob's speed. Drag the points.
- * The live speed shows as a line, and the gain at it as a dot.
+ * Strength of the detents and clicks against the knob's speed: a Bezier (anchors
+ * filled, handles hollow) with straight lines past its ends, and the table the knob
+ * gets as dots. The live speed shows as a line, and the gain at it as a dot.
  */
 export function drawSpeedCurve(canvas: HTMLCanvasElement, v: SpeedCurveView) {
 	const {ctx, w, h} = fit(canvas, 0.42)
 	ctx.clearRect(0, 0, w, h)
 	const {l, r, t, b} = CURVE_PAD
-	const pw = w - l - r
-	const ph = h - t - b
-	const on = v.range > 0
-	// Without a curve the axis spans a few fade speeds (or 14 rad/s).
-	const range = on ? v.range : v.fadeSpeed > 0 ? v.fadeSpeed * 3 : 14
-	const xMax = range / CURVE_SPAN
-	const X = (speed: number) => l + (Math.min(speed, xMax) / xMax) * pw
-	const Y = (g: number) => t + (1 - g) * ph
+	const P = curvePlot(w, h, v.xMax)
 
 	ctx.font = LABEL_FONT
 	ctx.lineWidth = 1
 	for (const g of [0, 0.5, 1]) {
-		const y = Math.round(Y(g)) + 0.5
+		const y = Math.round(P.Y(g)) + 0.5
 		ctx.strokeStyle = C.line
 		ctx.beginPath()
 		ctx.moveTo(l, y)
@@ -669,48 +683,77 @@ export function drawSpeedCurve(canvas: HTMLCanvasElement, v: SpeedCurveView) {
 	}
 	ctx.textAlign = 'center'
 	ctx.textBaseline = 'top'
-	const step = range <= 4 ? 1 : range <= 10 ? 2 : range <= 24 ? 5 : 10
-	for (let s = 0; s <= xMax + 1e-6; s += step) ctx.fillText(String(s), X(s), h - b + 4)
+	const step = v.xMax <= 8 ? 1 : v.xMax <= 20 ? 2 : v.xMax <= 40 ? 5 : 10
+	for (let s = 0; s < v.xMax - step / 2; s += step) ctx.fillText(String(s), P.X(s), h - b + 4)
 	ctx.textAlign = 'right'
 	ctx.fillText('rad/s', w - r, h - b + 4)
 	ctx.textAlign = 'start'
 
-	const n = v.points.length
-	ctx.lineJoin = 'round'
-	ctx.lineWidth = 2
-	ctx.strokeStyle = on ? C.curve : C.dim
-	ctx.globalAlpha = on ? 1 : 0.6
-	ctx.beginPath()
-	if (on) {
-		for (let i = 0; i < n; i++) {
-			const x = X((i / (n - 1)) * range)
-			const y = Y(v.points[i])
-			if (i === 0) ctx.moveTo(x, y)
+	const trace = (gainAt: (s: number) => number) => {
+		ctx.beginPath()
+		for (let x = l; x <= w - r; x += 2) {
+			const y = P.Y(gainAt(P.speed(x)))
+			if (x === l) ctx.moveTo(x, y)
 			else ctx.lineTo(x, y)
 		}
-		ctx.lineTo(w - r, Y(v.points[n - 1]))
-	} else {
-		for (let k = 0; k <= 60; k++) {
-			const s = (k / 60) * xMax
-			const g = v.fadeSpeed > 0 ? 1 / (1 + (s / v.fadeSpeed) ** 2) : 1
-			if (k === 0) ctx.moveTo(X(s), Y(g))
-			else ctx.lineTo(X(s), Y(g))
-		}
+		ctx.stroke()
 	}
-	ctx.stroke()
-	ctx.globalAlpha = 1
-	// The points stay visible when off, to grab and turn the curve on.
-	for (let i = 0; i < n; i++) {
-		ctx.fillStyle = on ? C.fg : C.dim
-		ctx.globalAlpha = on ? 1 : 0.5
+	ctx.lineJoin = 'round'
+	if (!v.on) {
+		// What applies now: Fade speed.
+		ctx.strokeStyle = C.curve
+		ctx.lineWidth = 2
+		trace(s => (v.fadeSpeed > 0 ? 1 / (1 + (s / v.fadeSpeed) ** 2) : 1))
+	}
+	ctx.globalAlpha = v.on ? 1 : 0.35
+	ctx.strokeStyle = C.curve
+	ctx.lineWidth = 2
+	trace(s => speedBezierGain(v.bezier, s))
+	if (v.on) {
+		// The table the knob looks up.
+		const tbl = sampleSpeedBezier(v.bezier)
+		ctx.fillStyle = C.dim
+		tbl.fadeCurve.forEach((g, i) => {
+			const s = (i / (tbl.fadeCurve.length - 1)) * tbl.fadeCurveSpeed
+			if (s > v.xMax) return
+			ctx.beginPath()
+			ctx.arc(P.X(s), P.Y(g), 1.5, 0, Math.PI * 2)
+			ctx.fill()
+		})
+	}
+	// Handles.
+	const pts = v.bezier.map(p => [P.X(p[0]), P.Y(p[1])])
+	ctx.strokeStyle = C.dim
+	ctx.lineWidth = 1
+	for (const [a, hd] of [
+		[0, 1],
+		[3, 2],
+	]) {
 		ctx.beginPath()
-		ctx.arc(X((i / (n - 1)) * range), Y(v.points[i]), on ? 4 : 3, 0, Math.PI * 2)
-		ctx.fill()
+		ctx.moveTo(pts[a][0], pts[a][1])
+		ctx.lineTo(pts[hd][0], pts[hd][1])
+		ctx.stroke()
 	}
+	pts.forEach(([x, y], i) => {
+		const anchor = i === 0 || i === 3
+		const big = v.active === i
+		ctx.beginPath()
+		ctx.arc(x, y, (anchor ? 4.5 : 3.5) + (big ? 1.5 : 0), 0, Math.PI * 2)
+		if (anchor) {
+			ctx.fillStyle = C.fg
+			ctx.fill()
+		} else {
+			ctx.fillStyle = C.knob
+			ctx.fill()
+			ctx.strokeStyle = C.fg
+			ctx.lineWidth = 1.5
+			ctx.stroke()
+		}
+	})
 	ctx.globalAlpha = 1
 
 	// Live speed.
-	const x = X(Math.abs(v.speed))
+	const x = P.X(Math.min(Math.abs(v.speed), v.xMax))
 	ctx.strokeStyle = C.accent
 	ctx.lineWidth = 1.5
 	ctx.beginPath()
@@ -719,25 +762,36 @@ export function drawSpeedCurve(canvas: HTMLCanvasElement, v: SpeedCurveView) {
 	ctx.stroke()
 	ctx.fillStyle = C.accent
 	ctx.beginPath()
-	ctx.arc(x, Y(v.gain), 4.5, 0, Math.PI * 2)
+	ctx.arc(x, P.Y(v.gain), 4.5, 0, Math.PI * 2)
 	ctx.fill()
-	if (!on) {
+	if (!v.on) {
 		ctx.fillStyle = C.dim
 		ctx.textBaseline = 'top'
-		ctx.fillText(v.fadeSpeed > 0 ? 'Fade speed. Drag a point for a curve' : 'Off. Drag a point for a curve', l + 6, t + 4)
+		ctx.fillText(v.fadeSpeed > 0 ? 'Off: Fade speed applies. Drag a point to use a curve' : 'Off. Drag a point to use a curve', l + 6, t + 4)
 	}
 }
 
-/** Pointer on the speed curve -> the nearest point and the gain at the pointer. */
-export function speedCurveHit(canvas: HTMLCanvasElement, clientX: number, clientY: number, n: number) {
+/**
+ * Pointer on the speed curve: the point within reach (null: none) and where the
+ * pointer is, [rad/s, gain].
+ */
+export function speedCurveHit(canvas: HTMLCanvasElement, clientX: number, clientY: number, b: SpeedBezier, xMax: number) {
 	const rect = canvas.getBoundingClientRect()
-	const {l, r, t, b} = CURVE_PAD
-	const fx = (clientX - rect.left - l) / (rect.width - l - r) / CURVE_SPAN
-	const fy = (clientY - rect.top - t) / (rect.height - t - b)
-	return {
-		index: Math.max(0, Math.min(n - 1, Math.round(fx * (n - 1)))),
-		value: Math.max(0, Math.min(1, 1 - fy)),
+	const P = curvePlot(rect.width, rect.height, xMax)
+	const px = clientX - rect.left
+	const py = clientY - rect.top
+	let index: number | null = null
+	let best = 14
+	// Anchors win over handles sitting on them.
+	for (const i of [0, 3, 1, 2]) {
+		const d = Math.hypot(P.X(b[i][0]) - px, P.Y(b[i][1]) - py)
+		if (d < best - (i === 1 || i === 2 ? 2 : 0)) {
+			best = d
+			index = i
+		}
 	}
+	const at: CurvePoint = [Math.max(0, Math.min(xMax, P.speed(px))), Math.max(0, Math.min(1, P.gain(py)))]
+	return {index, at}
 }
 
 // ---------------------------------------------------------------- film

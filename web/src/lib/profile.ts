@@ -95,8 +95,8 @@ export interface Profile {
 	assist: number
 	/**
 	 * Speed curve: the strength of the detents and clicks at evenly spaced knob speeds
-	 * from 0 to `fadeCurveSpeed` (0..1 each, up to 8 points, linear in between, the last
-	 * one held beyond). The speed is the knob's, smoothed over about 80 ms, also on a
+	 * from 0 to `fadeCurveSpeed` (0..1 each, resampled to 32 points, linear in between,
+	 * the last one held beyond). `sampleSpeedBezier` makes one from a Bezier. The speed is the knob's, smoothed over about 80 ms, also on a
 	 * jog. Used instead of `fadeSpeed` when `fadeCurveSpeed` > 0. Needs protocol 10.
 	 */
 	fadeCurve: number[] | null

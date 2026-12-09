@@ -3,6 +3,7 @@ import {Engine} from '../src/lib/engine'
 import {makeProfile, toWire, energyToTorque, torqueToEnergy} from '../src/lib/profile'
 import {Global, PF, SF, TF} from '../src/lib/protocol'
 import {shapeEnergy, shapes} from '../src/lib/shapes'
+import {sampleSpeedBezier, speedBezierGain, type SpeedBezier} from '../src/lib/speedCurve'
 
 const DT = 0.001
 
@@ -322,12 +323,15 @@ describe('engine', () => {
 			}
 			return peak
 		}
-		// 1 up to 1 rad/s, 0 from 2 rad/s (points every rad/s up to 7).
-		const curve = {...base, fadeCurveSpeed: 7, fadeCurve: [1, 1, 0, 0, 0, 0, 0, 0]}
+		// 1 up to 1 rad/s, 0 from 2 rad/s.
+		const curve = {...base, ...sampleSpeedBezier([[1, 1], [1, 1], [2, 0], [2, 0]])}
 		expect(peakAt(curve, 0.5)).toBeGreaterThan(0.9 * peakAt(base, 0.5))
 		expect(peakAt(curve, 5)).toBeLessThan(0.1 * peakAt(base, 5))
-		// Fewer points are resampled to eight; none means no curve.
-		expect(toWire(makeProfile({fadeCurve: [1, 0], fadeCurveSpeed: 7})).fadeCurve).toEqual([255, 219, 182, 146, 109, 73, 36, 0])
+		// Fewer points are resampled to 32; none means no curve.
+		const two = toWire(makeProfile({fadeCurve: [1, 0], fadeCurveSpeed: 7})).fadeCurve
+		expect(two.length).toBe(32)
+		expect([two[0], two[31]]).toEqual([255, 0])
+		expect(two[15]).toBeCloseTo(255 * (16 / 31), -1)
 		expect(toWire(makeProfile({fadeCurveSpeed: 7})).fadeCurveSpeed).toBe(0)
 	})
 
@@ -812,4 +816,56 @@ describe('reverse', () => {
 			expect(rev(0.9)).toBeLessThan(rev(0.1))
 		})
 	}
+})
+
+describe('speed Bezier', () => {
+	const b: SpeedBezier = [
+		[2, 1],
+		[4, 1],
+		[5, 0.2],
+		[8, 0],
+	]
+	it('passes through its anchors and keeps its gain 0..1', () => {
+		expect(speedBezierGain(b, 2)).toBeCloseTo(1, 5)
+		expect(speedBezierGain(b, 8)).toBeCloseTo(0, 5)
+		for (let s = 0; s < 20; s += 0.25) {
+			const g = speedBezierGain(b, s)
+			expect(g).toBeGreaterThanOrEqual(0)
+			expect(g).toBeLessThanOrEqual(1)
+		}
+		// Falls all the way between the anchors.
+		let prev = 1
+		for (let s = 2; s <= 8; s += 0.1) {
+			const g = speedBezierGain(b, s)
+			expect(g).toBeLessThanOrEqual(prev + 1e-9)
+			prev = g
+		}
+	})
+	it('goes on in straight lines past its ends, along the end tangents', () => {
+		// Start: the handle is level, so it holds 1 down to 0 rad/s.
+		expect(speedBezierGain(b, 0)).toBeCloseTo(1, 5)
+		// A curve whose end still rises keeps rising past it, up to 1.
+		const up: SpeedBezier = [
+			[0, 0],
+			[1, 0.1],
+			[2, 0.3],
+			[3, 0.5],
+		]
+		expect(speedBezierGain(up, 4)).toBeCloseTo(0.7, 5)
+		expect(speedBezierGain(up, 10)).toBe(1)
+	})
+	it('the table covers the line past the end until it stops changing', () => {
+		const up: SpeedBezier = [
+			[0, 0],
+			[1, 0.1],
+			[2, 0.3],
+			[3, 0.5],
+		]
+		const t = sampleSpeedBezier(up)
+		expect(t.fadeCurveSpeed).toBeCloseTo(5.5, 5) // 0.5 + 0.2 per rad/s reaches 1 at 5.5
+		expect(t.fadeCurve.length).toBe(32)
+		expect(t.fadeCurve[31]).toBeCloseTo(1, 5)
+		// One that ends level stops at its end.
+		expect(sampleSpeedBezier(b).fadeCurveSpeed).toBeCloseTo(8, 5)
+	})
 })

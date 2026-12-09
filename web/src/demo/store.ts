@@ -16,9 +16,11 @@ import {
 	SIMULATOR_HARDWARE,
 	SimulatorTransport,
 	WebSerialTransport,
+	normalizeSpeedBezier,
 	shapeValues,
 	toWire,
 	type AutoConnectState,
+	type CurvePoint,
 	type Info,
 	type PortId,
 	type Profile,
@@ -29,7 +31,8 @@ import {
 import {
 	autoOffsetDeg,
 	build,
-	DEFAULT_CURVE_SPEED,
+	copyCurve,
+	DEFAULT_SPEED_CURVE,
 	feelOf,
 	fromPreset,
 	presets,
@@ -290,10 +293,25 @@ export function setFeel(key: FeelKey, display: number, scale = 1, step = 1e-9) {
 	apply(false)
 }
 
-/** Move a point of the speed curve (0..1). The first edit turns the curve on. */
-export function setSpeedCurvePoint(i: number, value: number) {
-	composer.speedCurve[i] = Math.max(0, Math.min(1, value))
-	if (!(composer.feel.fadeCurveSpeed > 0)) composer.feel.fadeCurveSpeed = DEFAULT_CURVE_SPEED
+/**
+ * Move a point of the speed curve (0, 3: anchors, which carry their handle along;
+ * 1, 2: handles) to [rad/s, gain]. The first edit turns the curve on.
+ */
+export function setSpeedCurvePoint(i: number, to: CurvePoint) {
+	const b = copyCurve(composer.speedCurve ?? DEFAULT_SPEED_CURVE)
+	if (i === 0 || i === 3) {
+		const h = i === 0 ? 1 : 2
+		b[h] = [b[h][0] + to[0] - b[i][0], b[h][1] + to[1] - b[i][1]]
+	}
+	b[i] = to
+	composer.speedCurve = normalizeSpeedBezier(b)
+	activePreset.value = null
+	apply(false)
+}
+
+/** Speed curve off: Fade speed applies again. */
+export function clearSpeedCurve() {
+	composer.speedCurve = null
 	activePreset.value = null
 	apply(false)
 }

@@ -6,16 +6,16 @@
 // above), torques as ratios (-1..1) of the available torque.
 
 /**
- * 10: speed curve, ProfileHeader is 136 bytes. 9: jog and assist fields, 124 bytes. 5: drive (turntable) fields, ProfileHeader is 112 bytes. 4: free-wheel
+ * 10: speed curve, ProfileHeader is 160 bytes. 9: jog and assist fields, 124 bytes. 5: drive (turntable) fields, ProfileHeader is 112 bytes. 4: free-wheel
  * (flyEngage replaces the flywheel inertia of version 3). 3: flywheel, speed
  * fade and buzz, 104 bytes. 1: 80 bytes, none of these.
  */
-export const PROTOCOL_VERSION = 10 // 10: speed curve, ProfileHeader 136 bytes. 9: jog gain, assist, ProfileHeader 124 bytes. 8: profile color (PF.COLOR). 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
+export const PROTOCOL_VERSION = 10 // 10: speed curve, ProfileHeader 160 bytes. 9: jog gain, assist, ProfileHeader 124 bytes. 8: profile color (PF.COLOR). 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
 export const MAX_TRIGGERS = 16
 /** Largest torque (ratio) Msg.SET_FORCE adds. */
 export const MAX_HOST_FORCE = 0.4
 export const MAX_TABLE = 256
-export const MAX_FRAME = 400
+export const MAX_FRAME = 448 // fits the 160-byte header with a 256-entry table
 export const MAX_STREAM_HZ = 400
 
 export const Msg = {
@@ -125,9 +125,9 @@ export const Calibrate = {
 	ROTOR_STORE: 5,
 } as const
 
-export const PROFILE_HEADER_SIZE = 136
+export const PROFILE_HEADER_SIZE = 160
 /** Points of the speed curve (protocol 10). */
-export const FADE_CURVE_POINTS = 8
+export const FADE_CURVE_POINTS = 32
 const PROFILE_HEADER_SIZE_V9 = 124
 const PROFILE_HEADER_SIZE_V5 = 112 // up to version 8
 /** Header size of protocol version 1 (no flywheel, fade or buzz fields). */

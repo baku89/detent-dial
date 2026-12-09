@@ -59,12 +59,12 @@ def profile(nonce=1, flags=0, table=(), initial=math.nan, period=0, strength=0, 
             backlash=0, click_amp=0, click_ms=4, min_angle=0, max_angle=0, end_stiffness=6, end_damping=0.05,
             end_impact=0.03, clutch=0, warn_range=0, warn_gain=0, press_click=0.5, pid=0,
             fly_engage=0, fly_coupling=0, fly_decay=0, fade_speed=0, buzz_amp=0, buzz_hz=0, drive_speed=0, drive_torque=0,
-            jog_gain=0, jog_speed=0, assist=0, fade_curve_speed=0, fade_curve=(255,) * 8):
-    head = struct.pack('<BBH18fB3x12f8B', nonce, flags, len(table), initial, period, strength, viscous, coulomb, inertia,
+            jog_gain=0, jog_speed=0, assist=0, fade_curve_speed=0, fade_curve=(255,) * 32):
+    head = struct.pack('<BBH18fB3x12f32B', nonce, flags, len(table), initial, period, strength, viscous, coulomb, inertia,
                        backlash, click_amp, click_ms, min_angle, max_angle, end_stiffness, end_damping, end_impact,
                        clutch, warn_range, warn_gain, press_click, pid, fly_engage, fly_coupling, fly_decay, fade_speed, buzz_amp, buzz_hz, drive_speed, drive_torque,
                        jog_gain, jog_speed, assist, fade_curve_speed, *fade_curve)
-    assert len(head) == 136
+    assert len(head) == 160
     return head + struct.pack('<%db' % len(table), *table)
 
 

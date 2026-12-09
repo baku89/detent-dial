@@ -11,11 +11,11 @@
 
 namespace dd {
 
-static const uint8_t PROTOCOL_VERSION = 10;  // 10: speed curve (ProfileHeader 136 bytes). 9: jog gain, assist (ProfileHeader 124 bytes). 8: profile color (PF_COLOR), MSG_PERSIST. 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
+static const uint8_t PROTOCOL_VERSION = 10;  // 10: speed curve (ProfileHeader 160 bytes). 9: jog gain, assist (ProfileHeader 124 bytes). 8: profile color (PF_COLOR), MSG_PERSIST. 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
 static const size_t MAX_TABLE = 256;
 static const size_t MAX_TRIGGERS = 16;
 static const float MAX_HOST_FORCE = 0.4f;
-static const size_t MAX_FRAME = 400;  // decoded bytes: type + payload + crc
+static const size_t MAX_FRAME = 448;  // decoded bytes: type + payload + crc. Fits the 160-byte header with a 256-entry table
 
 // Device -> host
 enum : uint8_t {
@@ -142,10 +142,11 @@ struct ProfileHeader {      // MSG_SET_PROFILE payload, followed by int8 table[t
     // speed. fade_curve[i] is the gain (0..255 for 0..1) at i/(FADE_CURVE_POINTS-1) of
     // fade_curve_speed, linear in between and held past the last point. Knob speed, not
     // value speed, also on a jog. Used instead of fade_speed when fade_curve_speed > 0.
+    // The page draws it as a Bezier and sends it sampled: the firmware only looks it up.
     float fade_curve_speed; // rad/s of the knob at the last point. 0 = no curve
-    uint8_t fade_curve[8];
+    uint8_t fade_curve[32];
 };
-static const uint8_t FADE_CURVE_POINTS = 8;
+static const uint8_t FADE_CURVE_POINTS = 32;
 struct Trigger {            // MSG_SET_TRIGGERS item
     float angle;            // rad, raw angle (same frame as State.raw_angle)
     float period;           // rad. > 0: repeats every period from angle; 0: this one angle
@@ -186,7 +187,7 @@ struct Info {
 };
 #pragma pack(pop)
 
-static_assert(sizeof(ProfileHeader) == 136, "ProfileHeader layout");
+static_assert(sizeof(ProfileHeader) == 160, "ProfileHeader layout");
 static_assert(sizeof(Info) == 8 + 4 * G_COUNT, "Info layout");
 
 uint16_t crc16(const uint8_t* data, size_t len);

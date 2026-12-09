@@ -14,11 +14,11 @@ import {
 } from 'tweeq'
 import {computed, ref} from 'vue'
 
-import {curveGain, Global, PF, SPEED_SMOOTHING, shapeParams, shapes, type ShapeName} from '../lib'
+import {curveGain, Global, PF, SPEED_SMOOTHING, shapeParams, shapes, type CurvePoint, type ShapeName} from '../lib'
 import CanvasView from './CanvasView.vue'
 import {
 	EDITOR_SAMPLES,
-	SPEED_CURVE_POINTS,
+	DEFAULT_SPEED_CURVE,
 	feelFields,
 	feelGroups,
 	typeFields,
@@ -27,7 +27,7 @@ import {
 	type FeelKey,
 	type ParamType,
 } from './composer'
-import {drawEditor, drawSpeedCurve, editorHit, speedCurveHit} from './draw'
+import {drawEditor, drawSpeedCurve, editorHit, speedCurveAxis, speedCurveHit} from './draw'
 import {
 	built,
 	composer,
@@ -41,6 +41,7 @@ import {
 	setShape,
 	setShapeOpt,
 	setSpeedCurvePoint,
+	clearSpeedCurve,
 	setType,
 	shapeEdited,
 	shown,
@@ -108,43 +109,55 @@ function onUp() {
 // the gain it gets there.
 let speed = 0
 let lastPaint = 0
+const curveActive = ref<number | null>(null)
+// The axis holds still while a point is dragged.
+let heldAxis: number | null = null
+const curveShown = () => composer.speedCurve ?? DEFAULT_SPEED_CURVE
+const curveAxis = () => heldAxis ?? speedCurveAxis(curveShown())
 function paintCurve(c: HTMLCanvasElement) {
 	const now = performance.now()
 	const dt = Math.min(0.1, (now - lastPaint) / 1000)
 	lastPaint = now
 	speed += (Math.abs(dial.state?.velocity ?? 0) - speed) * (dt / (SPEED_SMOOTHING + dt))
 	const w = wire.value
-	const on = composer.feel.fadeCurveSpeed > 0
 	let gain = 1
-	if (w && on) gain = curveGain(w, speed)
+	if (w && w.fadeCurveSpeed > 0) gain = curveGain(w, speed)
 	else if (composer.feel.fadeSpeed > 0) gain = 1 / (1 + (speed / composer.feel.fadeSpeed) ** 2)
-	drawSpeedCurve(c, {points: composer.speedCurve, range: composer.feel.fadeCurveSpeed, fadeSpeed: composer.feel.fadeSpeed, speed, gain})
+	drawSpeedCurve(c, {
+		bezier: curveShown(),
+		on: !!composer.speedCurve,
+		fadeSpeed: composer.feel.fadeSpeed,
+		xMax: curveAxis(),
+		speed,
+		gain,
+		active: curveActive.value,
+	})
 }
-const curving = ref(false)
-let lastPoint: {index: number; value: number} | null = null
-function curveAt(e: PointerEvent) {
-	const hit = speedCurveHit(e.currentTarget as HTMLCanvasElement, e.clientX, e.clientY, SPEED_CURVE_POINTS)
-	// A sweep across the plot sets every point it passes.
-	const from = lastPoint ?? hit
-	const steps = Math.max(1, Math.abs(hit.index - from.index))
-	for (let k = 0; k <= steps; k++) {
-		const i = Math.round(from.index + ((hit.index - from.index) * k) / steps)
-		setSpeedCurvePoint(i, from.value + ((hit.value - from.value) * k) / steps)
-	}
-	lastPoint = hit
+let dragging: number | null = null
+function curveHit(e: PointerEvent) {
+	return speedCurveHit(e.currentTarget as HTMLCanvasElement, e.clientX, e.clientY, curveShown(), curveAxis())
 }
 function onCurveDown(e: PointerEvent) {
+	const {index} = curveHit(e)
+	if (index === null) return
 	;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
-	curving.value = true
-	lastPoint = null
-	curveAt(e)
+	heldAxis = curveAxis()
+	dragging = index
+	curveActive.value = index
+	setSpeedCurvePoint(index, curveHit(e).at)
 }
 function onCurveMove(e: PointerEvent) {
-	if (curving.value) curveAt(e)
+	const hit = curveHit(e)
+	if (dragging === null) curveActive.value = hit.index
+	else setSpeedCurvePoint(dragging, hit.at)
 }
 function onCurveUp() {
-	curving.value = false
-	lastPoint = null
+	dragging = null
+	heldAxis = null
+}
+function setSpeedCurveOn(on: boolean) {
+	if (on) setSpeedCurvePoint(0, [...(composer.speedCurve ?? DEFAULT_SPEED_CURVE)[0]] as CurvePoint)
+	else clearSpeedCurve()
 }
 </script>
 
@@ -307,17 +320,26 @@ function onCurveUp() {
 					@update:model-value="setFeel(f.key as FeelKey, $event, f.scale, f.step)"
 				/>
 			</Parameter>
+			<Parameter
+				v-if="g.id === 'detent'"
+				label="Speed curve"
+				icon="mdi:chart-bell-curve-cumulative"
+				hint="Strength of the detents and clicks against the knob's speed, drawn as a Bezier with straight lines past its ends. Replaces Fade speed while on"
+			>
+				<InputSwitch id="speed-curve-on" :model-value="!!composer.speedCurve" @update:model-value="setSpeedCurveOn($event)" />
+			</Parameter>
 			<li v-if="g.id === 'detent'" class="wide">
 				<CanvasView
 					id="speed-curve"
 					class="editor"
 					:draw="paintCurve"
-					v-tooltip="'Strength of the detents and clicks against the knob\'s speed (smoothed over 80 ms). Drag the points; the orange line is the knob now'"
+					v-tooltip="'Strength of the detents and clicks against the knob\'s speed (smoothed over 80 ms). Drag the anchors (filled) and their handles (hollow); past the ends the line goes straight on. The dots are the table the knob gets, and the orange line is the knob now'"
 					aria-label="Speed curve: strength of the detents against speed"
 					@pointerdown="onCurveDown"
 					@pointermove="onCurveMove"
 					@pointerup="onCurveUp"
 					@pointercancel="onCurveUp"
+					@pointerleave="curveActive = dragging === null ? null : curveActive"
 				/>
 			</li>
 			<li v-if="g.id === 'ends' && wallCap" id="wall-cap" class="wide cap">
