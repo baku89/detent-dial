@@ -211,6 +211,49 @@ int main() {
         e.update(0.15f, 0, dt);
         CHECK(fabsf(a - 0.15f) < 1e-5f && fabsf(e.angle() - a) < 1e-6f, "play absorbs reversal: %g %g", a, e.angle());
     }
+    // --- heavy virtual inertia: spun and let go, then left alone, it does not shake
+    // (a torque against the measured acceleration rang at about 30 Hz, 2026-12-09)
+    for (float inertia : {0.005f, 0.05f, 0.5f}) {
+        Engine e;
+        Profile p;
+        memset(&p, 0, sizeof(p));
+        p.h.initial_angle = NAN;
+        p.h.inertia = inertia;
+        CHECK(e.setProfile(p, 0), "set");
+        Rotor r;
+        const float dt = 0.00025f;
+        // A hand (a spring on the knob) spins it up to 15 rad/s.
+        float target = 0;
+        auto hand = [&](float to) { return fmaxf(-0.05f, fminf(0.05f, 0.2f * (to - r.th) - 0.002f * r.w)); };
+        for (int i = 0; i < 4000; i++) {
+            target += 15 * fminf(1.0f, i / 2000.0f) * dt;
+            r.step(e, hand(target), dt);
+        }
+        // Let go: it coasts without the torque slamming back and forth.
+        int flips = 0, last = 0;
+        for (int i = 0; i < 8000; i++) {
+            float out = r.step(e, 0, dt);
+            int sign = out > 0.02f ? 1 : (out < -0.02f ? -1 : 0);
+            if (sign != 0 && sign != last) {
+                if (last != 0) flips++;
+                last = sign;
+            }
+        }
+        CHECK(flips < 4, "inertia %g: no shaking while it coasts: %d flips", inertia, flips);
+        // Held still for a while, then left alone: it rests and the motor is quiet.
+        float hold = r.th;
+        for (int i = 0; i < 8000; i++) r.step(e, hand(hold), dt);
+        // (this rotor's friction has no sticking, so a heavy wheel may still creep a little)
+        float peak = 0, wmax = 0;
+        for (int i = 0; i < 16000; i++) {
+            float out = r.step(e, 0, dt);
+            if (i > 12000) {
+                peak = fmaxf(peak, fabsf(out));
+                wmax = fmaxf(wmax, fabsf(r.w));
+            }
+        }
+        CHECK(peak < 0.03f && wmax < 0.1f, "inertia %g: quiet when left alone: torque %g, speed %g", inertia, peak, wmax);
+    }
     // --- stiffness cap and invalid profiles
     {
         Engine e;

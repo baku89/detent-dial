@@ -159,6 +159,48 @@ describe('DetentDial over the simulator', () => {
 		})
 	}
 
+	// A torque against the measured acceleration shook the knob at about 30 Hz once the virtual
+	// mass was a few times the rotor's, spinning and left alone alike (2026-12-09).
+	for (const inertia of [0.005, 0.05, 0.5]) {
+		it(`heavy virtual inertia spins and comes to rest without shaking: ${inertia}`, async () => {
+			const {sim, dial} = await setup()
+			await dial.setProfile(makeProfile({inertia, flyEngage: 5, flyCoupling: 0.05, flyDecay: 0.6}))
+			// Spin it up to about 15 rad/s by hand, then let go.
+			sim.grab()
+			let target = sim.rotorAngle
+			for (let i = 0; i < 600; i++) {
+				target += (15 * Math.min(1, i / 300)) / 1000
+				sim.drag(target)
+				sim.step(1)
+			}
+			sim.release()
+			// While it coasts, the torque does not slam back and forth.
+			let flips = 0
+			let last = 0
+			let off = dial.on('state', s => {
+				const sign = s.torque > 0.05 ? 1 : s.torque < -0.05 ? -1 : 0
+				if (sign !== 0 && sign !== last) {
+					if (last !== 0) flips++
+					last = sign
+				}
+			})
+			sim.step(1500)
+			off()
+			expect(flips).toBeLessThan(4)
+			// Held still, then left alone: it rests, and the motor stays quiet.
+			sim.grab()
+			sim.step(1500)
+			sim.release()
+			sim.step(3000)
+			let peak = 0
+			off = dial.on('state', s => (peak = Math.max(peak, Math.abs(s.torque))))
+			const late = swing(sim, dial, 500)
+			off()
+			expect(late).toBeLessThan(0.01)
+			expect(peak).toBeLessThan(0.05)
+		})
+	}
+
 	it('hard wall stops a thrown knob without ringing forever', async () => {
 		const {sim, dial} = await setup()
 		const b = params.number({min: 0, max: 100, value: 90})

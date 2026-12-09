@@ -79,6 +79,11 @@ static const float GUARD_VELOCITY = 1.0f;     // rad/s, reversal hysteresis
 static const float GUARD_WINDOW = 0.4f;       // s
 static const int GUARD_REVERSALS = 9;         // reversals per window (about 11 Hz and up, for the whole window)
 static const float GUARD_RECOVER_TAU = 8.0f;  // s
+// Virtual inertia: a wheel tied to the knob by a spring and a damper.
+static const float MASS_STIFFNESS = 0.5f;     // share of max_slope: the tie is softer than the steepest detent
+static const float MASS_DAMPING = 0.05f;      // ratio per rad/s across the tie, at least
+static const float MASS_ZETA = 0.7f;          // damping ratio of the wheel on the tie (the share the knob does not carry is the wheel's own)
+static const float MASS_MAX_TORQUE = 0.5f;    // ratio, the most the tie pulls; beyond it the wheel slips
 
 static inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
@@ -150,6 +155,7 @@ bool Engine::setProfile(const Profile& p, float raw_angle) {
     flags_ = 0;
     fly_w_ = 0;
     fly_lag_ = 0;
+    mass_on_ = false;
     drive_i_ = 0;
     friction_anchor_ = theta;
     guard_scale_ = 1;
@@ -476,7 +482,48 @@ float Engine::update(float raw_angle, float velocity, float dt) {
     float a = (feel_velocity_ - last_velocity_) / dt;
     last_velocity_ = feel_velocity_;
     accel_ += (a - accel_) * (dt / (ACCEL_TF + dt));
-    if (h.inertia != 0) torque -= clampf(h.inertia * accel_, -0.5f, 0.5f);
+    // Virtual inertia. A torque against the measured acceleration rang as soon as the mass
+    // was a few times the rotor's: the acceleration comes from a filtered velocity, too late,
+    // and the knob shook at 30 Hz both while spinning and when left alone. Instead a virtual
+    // wheel turns alongside the knob, tied to it by a spring and a damper no stiffer than a
+    // detent. Slow motions carry the whole wheel (the same feel as before); fast ones only
+    // meet the tie, which is stable for any mass. A wall stops the wheel dead.
+    if (h.inertia > 0 && wall == 0) {
+        const float J = h.inertia;
+        if (!mass_on_) {
+            mass_x_ = raw_angle;
+            mass_w_ = feel_velocity_;
+            mass_on_ = true;
+        }
+        float k = g_[G_MAX_SLOPE] * MASS_STIFFNESS * guard_scale_;
+        float b = clampf(k * g_[G_DELAY_COMP], MASS_DAMPING, WALL_DAMP_MAX);
+        // The wheel's own drag relative to the knob: it settles on the tie without the knob
+        // having to carry more damping than is stable, and is nothing while they turn together.
+        float c = fmaxf(0.0f, 2 * MASS_ZETA * sqrtf(k * J) - b);
+        // Implicit step, stable however light the wheel.
+        float w = (J * mass_w_ + dt * (k * (raw_angle - mass_x_) + (b + c) * velocity)) / (J + dt * (b + c) + dt * dt * k);
+        // Across the tie the knob feels the same soft threshold as the other damping, so the
+        // velocity noise of a knob at rest is not turned into hiss.
+        float rel = velocity - w;
+        rel = rel > DAMP_DEADBAND ? rel - DAMP_DEADBAND : (rel < -DAMP_DEADBAND ? rel + DAMP_DEADBAND : 0);
+        float f = k * (raw_angle - mass_x_ - dt * w) + b * rel;
+        if (fabsf(f) > MASS_MAX_TORQUE) {
+            f = clampf(f, -MASS_MAX_TORQUE, MASS_MAX_TORQUE);
+            w = (J * mass_w_ + dt * (f + c * velocity)) / (J + dt * c);
+        }
+        mass_w_ = w;
+        mass_x_ += dt * w;
+        // The tie slips rather than winding up: stretched any further than it can pull,
+        // it would later drag the knob all the way back.
+        float reach = MASS_MAX_TORQUE / k, d = raw_angle - mass_x_;
+        if (d > reach) mass_x_ = raw_angle - reach;
+        else if (d < -reach) mass_x_ = raw_angle + reach;
+        torque -= f;
+    } else {
+        mass_on_ = false;
+        // A lighter knob (negative inertia) still works from the acceleration; it only takes away.
+        if (h.inertia < 0) torque -= clampf(h.inertia * accel_, -0.5f, 0.5f);
+    }
 
     // Buzz.
     if (h.buzz_amp > 0 && h.buzz_hz > 0) {

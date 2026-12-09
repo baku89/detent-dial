@@ -87,6 +87,8 @@ class Engine {
     float friction_anchor_ = 0;
     float fly_w_ = 0;        // free-wheel speed, rad/s
     float fly_lag_ = 0;      // time the knob has been held back
+    float mass_x_ = 0, mass_w_ = 0;  // virtual inertia: the wheel's angle (raw) and speed
+    bool mass_on_ = false;
     float press_ = 0;        // normalized press from the strain gauge
     float drive_i_ = 0;      // integral of the drive
     float buzz_phase_ = 0;

@@ -77,6 +77,11 @@ const GUARD_VELOCITY = 1.0 // rad/s, reversal hysteresis
 const GUARD_WINDOW = 0.4 // s
 const GUARD_REVERSALS = 9 // reversals per window (about 11 Hz and up, for the whole window)
 const GUARD_RECOVER_TAU = 8.0 // s
+// Virtual inertia: a wheel tied to the knob by a spring and a damper.
+const MASS_STIFFNESS = 0.5 // share of max_slope: the tie is softer than the steepest detent
+const MASS_DAMPING = 0.05 // ratio per rad/s across the tie, at least
+const MASS_ZETA = 0.7 // damping ratio of the wheel on the tie (the share the knob does not carry is the wheel's own)
+const MASS_MAX_TORQUE = 0.5 // ratio, the most the tie pulls; beyond it the wheel slips
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v)
 /** C lroundf: halves round away from zero. */
@@ -170,6 +175,9 @@ export class Engine {
 	private frictionAnchor = 0
 	private flyW = 0 // free-wheel speed, rad/s
 	private flyLag = 0 // time the knob has been held back
+	private massX = 0 // virtual inertia: the wheel's angle (raw) and speed
+	private massW = 0
+	private massOn = false
 	private press = 0 // normalized press from the strain gauge
 	private driveI = 0 // integral of the drive
 	private buzzPhase = 0
@@ -284,6 +292,7 @@ export class Engine {
 		this.frictionAnchor = theta
 		this.flyW = 0
 		this.flyLag = 0
+		this.massOn = false
 		this.driveI = 0
 		this.resting_ = false
 		this.restTime = this.restOffset = 0
@@ -658,7 +667,53 @@ export class Engine {
 		const a = (fv - this.lastVelocity) / dt
 		this.lastVelocity = fv
 		this.accel += (a - this.accel) * (dt / (ACCEL_TF + dt))
-		if (h.inertia !== 0) torque -= clamp(h.inertia * this.accel, -0.5, 0.5)
+		// Virtual inertia. A torque against the measured acceleration rang as soon as the
+		// mass was a few times the rotor's: the acceleration comes from a filtered velocity,
+		// too late, and the knob shook at 30 Hz both while spinning and when left alone.
+		// Instead a virtual wheel turns alongside the knob, tied to it by a spring and a
+		// damper no stiffer than a detent. Slow motions carry the whole wheel (the same feel
+		// as before); fast ones only meet the tie, which is stable for any mass. A wall
+		// stops the wheel dead.
+		if (h.inertia > 0 && wall === 0) {
+			const J = h.inertia
+			if (!this.massOn) {
+				this.massX = rawAngle
+				this.massW = fv
+				this.massOn = true
+			}
+			const k = g[Global.MAX_SLOPE] * MASS_STIFFNESS * this.guardScale_
+			const b = clamp(k * g[Global.DELAY_COMP], MASS_DAMPING, WALL_DAMP_MAX)
+			// The wheel's own drag relative to the knob: it settles on the tie without the
+			// knob having to carry more damping than is stable, and is nothing while they
+			// turn together.
+			const c = Math.max(0, 2 * MASS_ZETA * Math.sqrt(k * J) - b)
+			// Implicit step, stable however light the wheel.
+			let w =
+				(J * this.massW + dt * (k * (rawAngle - this.massX) + (b + c) * velocity)) /
+				(J + dt * (b + c) + dt * dt * k)
+			// Across the tie the knob feels the same soft threshold as the other damping, so
+			// the velocity noise of a knob at rest is not turned into hiss.
+			let rel = velocity - w
+			rel = rel > DAMP_DEADBAND ? rel - DAMP_DEADBAND : rel < -DAMP_DEADBAND ? rel + DAMP_DEADBAND : 0
+			let f = k * (rawAngle - this.massX - dt * w) + b * rel
+			if (Math.abs(f) > MASS_MAX_TORQUE) {
+				f = clamp(f, -MASS_MAX_TORQUE, MASS_MAX_TORQUE)
+				w = (J * this.massW + dt * (f + c * velocity)) / (J + dt * c)
+			}
+			this.massW = w
+			this.massX += dt * w
+			// The tie slips rather than winding up: stretched any further than it can
+			// pull, it would later drag the knob all the way back.
+			const reach = MASS_MAX_TORQUE / k
+			const d = rawAngle - this.massX
+			if (d > reach) this.massX = rawAngle - reach
+			else if (d < -reach) this.massX = rawAngle + reach
+			torque -= f
+		} else {
+			this.massOn = false
+			// A lighter knob (negative inertia) still works from the acceleration; it only takes away.
+			if (h.inertia < 0) torque -= clamp(h.inertia * this.accel, -0.5, 0.5)
+		}
 
 		// Buzz.
 		if (h.buzzAmp > 0 && h.buzzHz > 0) {

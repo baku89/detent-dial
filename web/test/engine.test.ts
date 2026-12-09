@@ -314,6 +314,31 @@ describe('engine', () => {
 		expect(Math.abs(t)).toBeLessThan(held * 0.1)
 	})
 
+	it('virtual inertia: pushes back against acceleration, nothing at a steady speed, a wall stops it', () => {
+		// J * a, in ratio units: 0.01 * 20 rad/s^2 = 0.2 against the acceleration.
+		const e = engine({inertia: 0.01})
+		let t = 0
+		for (let i = 1; i <= 1000; i++) t = e.update(0.5 * 20 * (i * DT) ** 2, 20 * i * DT, DT)
+		expect(t).toBeCloseTo(-0.2, 1)
+		// Then at a steady 20 rad/s: the wheel turns along and pulls no more.
+		let raw = 0.5 * 20 * 1 ** 2
+		for (let i = 0; i < 2000; i++) t = e.update((raw += 20 * DT), 20, DT)
+		expect(Math.abs(t)).toBeLessThan(0.01)
+		// The knob stopped dead: the wheel's momentum pushes it on, at most 0.5.
+		let peak = 0
+		for (let i = 0; i < 300; i++) peak = Math.max(peak, e.update(raw, 0, DT))
+		expect(peak).toBeGreaterThan(0.3)
+		expect(peak).toBeLessThanOrEqual(0.5 + 1e-6)
+		// A wall stops the wheel dead: no push from it.
+		const w = engine({inertia: 0.01, bounded: true, minAngle: -1, maxAngle: 1})
+		raw = 0
+		for (let i = 0; i < 100; i++) w.update((raw += 10 * DT), 10, DT)
+		raw = 1.05
+		let wallPush = 0
+		for (let i = 0; i < 200; i++) wallPush = Math.max(wallPush, w.update(raw, 0, DT))
+		expect(wallPush).toBeLessThanOrEqual(0)
+	})
+
 	it('free-wheel latches a flick, drives the knob while it runs down, lets go when held or at a wall', () => {
 		const fly = {flyEngage: 6, flyCoupling: 0.05, flyDecay: 0.4}
 		const run = (e: Engine, v: number, n: number, a = 0) => {
