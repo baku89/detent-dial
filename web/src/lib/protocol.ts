@@ -6,11 +6,11 @@
 // above), torques as ratios (-1..1) of the available torque.
 
 /**
- * 5: drive (turntable) fields, ProfileHeader is 112 bytes. 4: free-wheel
+ * 9: jog and assist fields, ProfileHeader is 124 bytes. 5: drive (turntable) fields, ProfileHeader is 112 bytes. 4: free-wheel
  * (flyEngage replaces the flywheel inertia of version 3). 3: flywheel, speed
  * fade and buzz, 104 bytes. 1: 80 bytes, none of these.
  */
-export const PROTOCOL_VERSION = 8 // 8: profile color (PF.COLOR). 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
+export const PROTOCOL_VERSION = 9 // 9: jog gain, assist, ProfileHeader 124 bytes. 8: profile color (PF.COLOR). 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
 export const MAX_TRIGGERS = 16
 /** Largest torque (ratio) Msg.SET_FORCE adds. */
 export const MAX_HOST_FORCE = 0.4
@@ -125,13 +125,14 @@ export const Calibrate = {
 	ROTOR_STORE: 5,
 } as const
 
-export const PROFILE_HEADER_SIZE = 112
+export const PROFILE_HEADER_SIZE = 124
+const PROFILE_HEADER_SIZE_V5 = 112 // up to version 8
 /** Header size of protocol version 1 (no flywheel, fade or buzz fields). */
 export const PROFILE_HEADER_SIZE_V1 = 80
 const PROFILE_HEADER_SIZE_V2 = 92
 const PROFILE_HEADER_SIZE_V3 = 104 // also version 4
 const headerSize = (version: number) =>
-	version >= 5 ? PROFILE_HEADER_SIZE : version >= 3 ? PROFILE_HEADER_SIZE_V3 : version === 2 ? PROFILE_HEADER_SIZE_V2 : PROFILE_HEADER_SIZE_V1
+	version >= 9 ? PROFILE_HEADER_SIZE : version >= 5 ? PROFILE_HEADER_SIZE_V5 : version >= 3 ? PROFILE_HEADER_SIZE_V3 : version === 2 ? PROFILE_HEADER_SIZE_V2 : PROFILE_HEADER_SIZE_V1
 export const STATE_SIZE = 36
 /** Protocol 5 and older: no `hand`. */
 export const STATE_SIZE_V5 = 32
@@ -151,7 +152,7 @@ export interface WireProfile {
 	coulomb: number
 	/** ratio per rad/s^2 */
 	inertia: number
-	/** rad of play before the landscape follows a reversal */
+	/** rad of play before the landscape follows a reversal; inside it the landscape lets go */
 	backlash: number
 	clickAmp: number
 	clickMs: number
@@ -185,6 +186,16 @@ export interface WireProfile {
 	driveSpeed: number
 	/** ratio (capped at 0.4). The most the drive's slipping clutch transmits */
 	driveTorque: number
+	/**
+	 * Jog (protocol 9): value per knob angle at full speed; <= 1 = off. Turned slowly the
+	 * value follows the knob one to one, spun faster it covers more per turn. The
+	 * landscape, index, clicks and triggers sit on the value. Unbounded profiles only.
+	 */
+	jogGain: number
+	/** rad/s of the knob where the jog gain is halfway up */
+	jogSpeed: number
+	/** Friction assist (protocol 9): share of the rotor's own drag given back in the way the knob turns, 0..1 (used up to 0.9) */
+	assist: number
 	/** Body color, 0..255 each. Sent with PF.COLOR (protocol 8). */
 	color: RGB
 	/** Torque samples, ratio * 127, before strength. Length 0 or 2..256. */
@@ -391,6 +402,11 @@ export function encodeProfile(p: WireProfile, nonce: number, version = PROTOCOL_
 		v.setFloat32(104, p.driveSpeed, true)
 		v.setFloat32(108, p.driveTorque, true)
 	}
+	if (version >= 9) {
+		v.setFloat32(112, p.jogGain, true)
+		v.setFloat32(116, p.jogSpeed, true)
+		v.setFloat32(120, p.assist, true)
+	}
 	buf.set(new Uint8Array(p.table.buffer, p.table.byteOffset, n), header)
 	return buf
 }
@@ -401,7 +417,7 @@ export function decodeProfile(payload: Uint8Array): {nonce: number; profile: Wir
 	const n = v.getUint16(2, true)
 	// The payload length tells the two header versions apart.
 	const version =
-		payload.length >= PROFILE_HEADER_SIZE + n ? 5 : payload.length >= PROFILE_HEADER_SIZE_V3 + n ? 3 : payload.length >= PROFILE_HEADER_SIZE_V2 + n ? 2 : 1
+		payload.length >= PROFILE_HEADER_SIZE + n ? 9 : payload.length >= PROFILE_HEADER_SIZE_V5 + n ? 5 : payload.length >= PROFILE_HEADER_SIZE_V3 + n ? 3 : payload.length >= PROFILE_HEADER_SIZE_V2 + n ? 2 : 1
 	const v2 = version >= 2
 	const v3 = version >= 3
 	const header = headerSize(version)
@@ -440,6 +456,9 @@ export function decodeProfile(payload: Uint8Array): {nonce: number; profile: Wir
 			buzzHz: v3 ? v.getFloat32(100, true) : 0,
 			driveSpeed: version >= 5 ? v.getFloat32(104, true) : 0,
 			driveTorque: version >= 5 ? v.getFloat32(108, true) : 0,
+			jogGain: version >= 9 ? v.getFloat32(112, true) : 0,
+			jogSpeed: version >= 9 ? v.getFloat32(116, true) : 0,
+			assist: version >= 9 ? v.getFloat32(120, true) : 0,
 			color: [v.getUint8(77), v.getUint8(78), v.getUint8(79)],
 			table,
 		},

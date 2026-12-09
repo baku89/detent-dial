@@ -36,10 +36,27 @@ inline bool loadFeel(FeelFile& out) {
     if (!guard.mounted_) return false;
     File f = FFat.open(FEEL_PATH);
     if (!f) return false;
-    size_t n = f.read((uint8_t*)&out, sizeof(out));
+    static uint8_t buf[sizeof(FeelFile) + 64];
+    size_t n = f.read(buf, sizeof(buf));
     f.close();
-    return n == sizeof(out) && out.magic == FEEL_MAGIC && out.header_size == sizeof(dd::ProfileHeader) &&
-           out.globals_count == FEEL_GLOBALS && out.checksum == feelChecksum(out);
+    if (n < offsetof(FeelFile, profile) + 4) return false;
+    memset(&out, 0, sizeof(out));
+    memcpy(&out, buf, offsetof(FeelFile, profile));
+    if (out.magic != FEEL_MAGIC || out.globals_count != FEEL_GLOBALS) return false;
+    if (n == sizeof(out) && out.header_size == sizeof(dd::ProfileHeader)) {
+        memcpy(&out, buf, sizeof(out));
+        return out.checksum == feelChecksum(out);
+    }
+    // A file from another ProfileHeader layout (an older firmware): its profile cannot be
+    // read, but the globals sit in the same place, so the tuning of the knob survives.
+    if (n != offsetof(FeelFile, profile) + out.header_size + dd::MAX_TABLE + 4) return false;
+    uint32_t h = 2166136261u, sum;
+    for (size_t i = 0; i < n - 4; i++) h = (h ^ buf[i]) * 16777619u;
+    memcpy(&sum, buf + n - 4, 4);
+    if (sum != h) return false;
+    out.has_profile = 0;
+    out.header_size = sizeof(dd::ProfileHeader);
+    return true;
 }
 
 inline bool saveFeel(FeelFile& feel) {

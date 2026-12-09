@@ -247,6 +247,84 @@ describe('engine', () => {
 		expect(e.angle).toBeCloseTo(0.35)
 	})
 
+	it('backlash: the landscape lets go inside the play and takes hold again smoothly', () => {
+		// Sine detents, 0.5 rad period, 0.2 rad of play. Push up the slope of a detent.
+		const p = {period: 0.5, strength: 0.5, energy: shapes.sine, backlash: 0.2}
+		const e = engine(p)
+		const bare = engine({...p, backlash: 0})
+		let t = 0
+		for (let a = 0; a <= 0.25; a += 0.001) t = e.update(a, 0, DT)
+		// In contact: the landscape at the lagging angle, 0.15.
+		expect(t).toBeCloseTo(bare.update(0.15, 0, DT), 2)
+		expect(t).toBeLessThan(-0.1)
+		// Back into the play: nothing pushes in the middle of it.
+		let prev = t
+		let step = 0
+		let mid = 1
+		for (let a = 0.25; a >= 0; a -= 0.0005) {
+			const x = e.update(a, 0, DT)
+			step = Math.max(step, Math.abs(x - prev))
+			prev = x
+			if (Math.abs(a - 0.15) < 0.0003) mid = x
+		}
+		expect(Math.abs(mid)).toBeLessThan(1e-6)
+		// Through to the other side: the landscape at the leading angle, and no jump on the way.
+		expect(prev).toBeCloseTo(bare.update(0.1, 0, DT), 2)
+		expect(step).toBeLessThan(0.01)
+	})
+
+	it('jog: slow turns go a detent at a time, fast ones cover more, and the value never jumps', () => {
+		const period = (2 * Math.PI) / 36
+		const e = engine({period, strength: 0.3, energy: shapes.sine, jogGain: 10, jogSpeed: 4, fadeSpeed: 3})
+		let raw = 0
+		let last = e.angle
+		let jump = 0
+		const turn = (speed: number, ms: number) => {
+			for (let i = 0; i < ms; i++) {
+				e.update((raw += speed * DT), speed, DT)
+				jump = Math.max(jump, Math.abs(e.angle - last))
+				last = e.angle
+			}
+		}
+		// Slowly, half a rad/s for 2 s: about one to one.
+		turn(0.5, 2000)
+		expect(e.angle).toBeGreaterThan(0.95)
+		expect(e.angle).toBeLessThan(1.05)
+		// Fast, 12 rad/s for half a second: 6 rad of knob, far more of value.
+		const before = e.angle
+		turn(12, 500)
+		expect(e.angle - before).toBeGreaterThan(6 * 6)
+		expect(e.angle - before).toBeLessThan(6 * 10)
+		// Slow again: one to one, and the detents are back.
+		turn(0.5, 1000)
+		const slow = e.angle
+		turn(0.5, 1000)
+		expect(e.angle - slow).toBeCloseTo(0.5, 1)
+		// The value went up in small steps all along (at most 10 x 12 rad/s for one ms, plus the rest snap).
+		expect(jump).toBeLessThan(0.15)
+		// Bounded profiles keep one to one.
+		const b = engine({bounded: true, minAngle: -100, maxAngle: 100, jogGain: 10, jogSpeed: 4})
+		raw = 0
+		for (let i = 0; i < 500; i++) b.update((raw += 12 * DT), 12, DT)
+		expect(b.rawAngle).toBeCloseTo(6, 3)
+	})
+
+	it('assist: gives back part of the rotor drag in the way the knob turns, nothing at rest', () => {
+		const e = engine({assist: 0.75})
+		const drag = e.rotorDrag(3)
+		let t = 0
+		for (let i = 0; i < 100; i++) t = e.update(i * 3 * DT, 3, DT)
+		expect(t).toBeCloseTo(0.75 * drag, 3)
+		for (let i = 0; i < 100; i++) t = e.update(0.3 - i * 3 * DT, -3, DT)
+		expect(t).toBeCloseTo(-0.75 * drag, 3)
+		for (let i = 0; i < 100; i++) t = e.update(0, 0.2, DT) // velocity noise at rest
+		expect(t).toBe(0)
+		// Capped at 0.9 of the drag.
+		const full = engine({assist: 1})
+		for (let i = 0; i < 100; i++) t = full.update(i * 3 * DT, 3, DT)
+		expect(t).toBeCloseTo(0.9 * drag, 3)
+	})
+
 	it('span table maps the range and holds at the ends', () => {
 		const e = engine({
 			bounded: true,

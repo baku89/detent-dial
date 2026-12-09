@@ -224,6 +224,34 @@ Protocol 6 adds:
   `Calibrate.ROTOR_STORE` stores them as they are set now. Both are in the
   Device tab under "Rotor"
 
+Protocol 9 (124-byte profile header) adds:
+
+- jog (`jogGain`, `jogSpeed`): turned slowly the value follows the knob one to
+  one; spun faster it covers up to `jogGain` times more per turn, half of that
+  at `jogSpeed` rad/s of the knob, like pointer acceleration. The landscape,
+  index, clicks and triggers sit on the value, so a jog wheel for a timeline
+  clicks frame by frame when turned slowly and glides when spun (`fadeSpeed` is
+  then the speed of the value: detents going by per second). The value read at
+  one knob angle is not the same after a fast turn, so this is for scrubbing,
+  not for values kept at a knob position. A profile with `initialAngle` sets the
+  value, e.g. to follow a playhead moved elsewhere. Unbounded profiles only; the
+  backlash stays in knob angle. The "Timecode jog" preset reads 24 fps timecode
+- friction assist (`assist`, 0..1): the motor gives back that share of the
+  rotor's own measured drag (the rotor globals) in the way the knob turns, so it
+  turns lighter than the bare motor ("Feather"). Used up to 0.9, and it fades in
+  above the velocity noise, so a knob let go still stops and one at rest is left
+  alone. It does not tell a hand from a coasting knob; the stop relies on the
+  part of the drag that is left
+- backlash now lets go inside the play: the force is the slope of E(θe(θ)), so
+  with the teeth apart nothing pushes, and at the edge of the play the landscape
+  takes hold again over a ramp no stiffer than `MAX_SLOPE` (a short play under a
+  strong landscape only lets go partly)
+- virtual inertia is a wheel tied to the knob by a spring and a damper instead
+  of a torque against the measured acceleration, which shook the knob at about
+  30 Hz once the mass was a few times the rotor's
+
+Firmware older than 9 gets the 112-byte header without these.
+
 Firmware that still speaks version 1 gets the old 80-byte header without these
 fields, and the demo shows a notice that the firmware is older (or newer) than
 the page.

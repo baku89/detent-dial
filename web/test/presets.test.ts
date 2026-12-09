@@ -452,13 +452,92 @@ describe('speed fade on a steep shape', () => {
 		// fade = 1 / (1 + (v / 5)^2): 0.99 and 0.148
 		expect(fast / slow).toBeCloseTo(0.148 / 0.99, 1)
 	})
-	for (const p of presets.filter(p => (p.feel?.fadeSpeed ?? 0) > 0 && (p.feel?.strength ?? 0.5) > 0 && p.type === 'endless')) {
+	// (on a jog the fade follows the value, see below)
+	for (const p of presets.filter(p => (p.feel?.fadeSpeed ?? 0) > 0 && (p.feel?.strength ?? 0.5) > 0 && p.type === 'endless' && !((p.feel?.jogGain ?? 0) > 1))) {
 		it(`${p.name} fades by its fade speed`, () => {
 			const f = p.feel!.fadeSpeed!
 			const ratio = landscapePeak(p.name, 12) / landscapePeak(p.name, 0.3)
 			expect(ratio).toBeCloseTo((1 + (0.3 / f) ** 2) / (1 + (12 / f) ** 2), 1)
 		})
 	}
+})
+
+describe('Timecode jog', () => {
+	const run = (speed: number, ms: number) => {
+		const p = presets.find(p => p.name === 'Timecode jog')!
+		const c = fromPreset(p)
+		Object.assign(c.feel, {clickAmp: 0, viscous: 0})
+		const e = new Engine() // device defaults
+		e.setGlobal(Global.IDLE_CORRECTION, 0)
+		e.setGlobal(Global.DELAY_COMP, 0)
+		const w = toWire(build(c, true, true).binding.profile)
+		expect(e.setProfile(w, 0)).toBe(true)
+		let peak = 0
+		let a = 0
+		const dt = 0.00025
+		const n = Math.round(ms / 1000 / dt)
+		for (let i = 0; i < n; i++) {
+			const t = Math.abs(e.update((a += speed * dt), speed, dt))
+			if (i > n / 4) peak = Math.max(peak, t)
+		}
+		return {peak, frames: e.index, knobFrames: a / w.period}
+	}
+	it('turned slowly it goes a frame per detent with the full landscape', () => {
+		const r = run(0.5, 2000)
+		expect(Math.abs(r.frames - r.knobFrames)).toBeLessThan(1.5)
+		expect(r.peak).toBeGreaterThan(0.1)
+	})
+	it('spun fast it covers many times more, and the detents are gone', () => {
+		const slow = run(0.5, 2000)
+		const fast = run(12, 2000)
+		expect(fast.frames / fast.knobFrames).toBeGreaterThan(8)
+		expect(fast.peak / slow.peak).toBeLessThan(0.05)
+	})
+})
+
+describe('Feather', () => {
+	const p = () => presets.find(p => p.name === 'Feather')!
+	it('turned by hand, the motor pushes along with most of its own friction', async () => {
+		const sim = new SimulatorTransport({autoRun: false})
+		const dial = new DetentDial({streamHz: 400})
+		await dial.connect(sim)
+		await dial.setProfile(build(fromPreset(p()), true, true).binding.profile)
+		const torque: number[] = []
+		dial.on('state', s => torque.push(s.torque))
+		sim.grab()
+		let target = sim.rotorAngle
+		for (let i = 0; i < 1500; i++) {
+			sim.drag((target += 0.003))
+			sim.step(1)
+			if (i === 500) torque.length = 0
+		}
+		const mean = torque.reduce((x, y) => x + y, 0) / torque.length
+		// 0.7 of the rotor drag at 3 rad/s, in output units: 0.7 * (0.032 + 0.0038 * 3)
+		expect(mean).toBeCloseTo(0.7 * (0.032 + 0.0038 * 3), 2)
+		// Let go: nothing pushes once it has stopped.
+		sim.release()
+		sim.step(2000)
+		torque.length = 0
+		sim.step(500)
+		expect(Math.max(...torque.map(Math.abs))).toBeLessThan(0.01)
+	})
+	it('with the drag globals 30% too high it still comes to a stop by itself', async () => {
+		const sim = new SimulatorTransport({autoRun: false})
+		const dial = new DetentDial({streamHz: 400})
+		await dial.connect(sim)
+		sim.engine.setGlobal(Global.ROTOR_DRAG, 0.032 * 1.3)
+		sim.engine.setGlobal(Global.ROTOR_DRAG_SPEED, 0.0038 * 1.3)
+		await dial.setProfile(build(fromPreset(p()), true, true).binding.profile)
+		sim.grab()
+		const s0 = sim.rotorAngle
+		for (let i = 0; i <= 300; i++) {
+			sim.drag(s0 + (3 * i) / 300)
+			sim.step(1)
+		}
+		sim.release()
+		sim.step(3000)
+		expect(Math.abs(sim.rotorSpeed)).toBeLessThan(0.05)
+	})
 })
 
 // A free-wheel that coasts towards the end of its range slows down ahead of it

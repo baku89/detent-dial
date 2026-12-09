@@ -157,11 +157,14 @@ describe('structs', () => {
 			buzzHz: 40,
 			driveSpeed: 3.5,
 			driveTorque: 0.25,
+			jogGain: 12,
+			jogSpeed: 4,
+			assist: 0.75,
 			table: Int8Array.from([127, -127, 0]),
 		})
 		const b = encodeProfile(p, 0xab)
 		expect(b.length).toBe(PROFILE_HEADER_SIZE + 3)
-		expect(PROFILE_HEADER_SIZE).toBe(112)
+		expect(PROFILE_HEADER_SIZE).toBe(124)
 		expect([...b.subarray(0, 4)]).toEqual([0xab, 5, 3, 0])
 		const v = new DataView(b.buffer)
 		expect(Number.isNaN(v.getFloat32(4, true))).toBe(true)
@@ -179,7 +182,15 @@ describe('structs', () => {
 		expect(v.getFloat32(100, true)).toBe(40) // buzz_hz
 		expect(v.getFloat32(104, true)).toBe(3.5) // drive_speed
 		expect(v.getFloat32(108, true)).toBe(0.25) // drive_torque
-		expect([...b.subarray(112)]).toEqual([127, 129, 0])
+		expect(v.getFloat32(112, true)).toBe(12) // jog_gain
+		expect(v.getFloat32(116, true)).toBe(4) // jog_speed
+		expect(v.getFloat32(120, true)).toBe(0.75) // assist
+		expect([...b.subarray(124)]).toEqual([127, 129, 0])
+		// Version 8 firmware gets the 112-byte header without them.
+		const v8 = encodeProfile(p, 0xab, 8)
+		expect(v8.length).toBe(112 + 3)
+		expect(decodeProfile(v8)?.profile.jogGain).toBe(0)
+		expect(decodeProfile(b)?.profile.assist).toBe(0.75)
 		// Protocol 1: 80-byte header, same leading layout, no flywheel.
 		const old = encodeProfile(p, 0xab, 1)
 		expect(old.length).toBe(80 + 3)

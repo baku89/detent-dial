@@ -89,6 +89,10 @@ class Engine {
     float fly_lag_ = 0;      // time the knob has been held back
     float mass_x_ = 0, mass_w_ = 0;  // virtual inertia: the wheel's angle (raw) and speed
     bool mass_on_ = false;
+    float jog_v_ = 0;        // smoothed speed of the knob that sets the jog gain
+    float jog_g_ = 1;        // value per knob angle now
+    float last_raw_ = 0;
+    bool engaged_ = true;    // the backlash play is taken up (the landscape pushes in full)
     float press_ = 0;        // normalized press from the strain gauge
     float drive_i_ = 0;      // integral of the drive
     float buzz_phase_ = 0;

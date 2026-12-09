@@ -79,6 +79,14 @@ static const float GUARD_VELOCITY = 1.0f;     // rad/s, reversal hysteresis
 static const float GUARD_WINDOW = 0.4f;       // s
 static const int GUARD_REVERSALS = 9;         // reversals per window (about 11 Hz and up, for the whole window)
 static const float GUARD_RECOVER_TAU = 8.0f;  // s
+// Jog: the value covers more per turn as the knob spins faster.
+static const float JOG_TF = 0.08f;            // s, smoothing of the speed behind the gain: the detents' own jolts must not flicker it
+static const float JOG_GAIN_MAX = 200.0f;
+// Backlash: inside the play the landscape lets go, and takes hold again over a short ramp.
+static const float BACKLASH_RAMP = 0.0035f;   // rad (0.2 deg), at least; longer where the landscape pushes hard
+// Friction assist.
+static const float ASSIST_MAX = 0.9f;         // share of the rotor drag
+static const float ASSIST_V0 = 0.5f;          // rad/s above the noise floor over which it fades in
 // Virtual inertia: a wheel tied to the knob by a spring and a damper.
 static const float MASS_STIFFNESS = 0.5f;     // share of max_slope: the tie is softer than the steepest detent
 static const float MASS_DAMPING = 0.05f;      // ratio per rad/s across the tie, at least
@@ -131,6 +139,8 @@ bool Engine::setProfile(const Profile& p, float raw_angle) {
     if (!__builtin_isfinite(h.fade_speed) || !__builtin_isfinite(h.buzz_amp) || !__builtin_isfinite(h.buzz_hz)) return false;
     if (h.fade_speed < 0 || h.buzz_amp < 0 || h.buzz_hz < 0) return false;
     if (!__builtin_isfinite(h.drive_speed) || !__builtin_isfinite(h.drive_torque) || h.drive_torque < 0) return false;
+    if (!__builtin_isfinite(h.jog_gain) || !__builtin_isfinite(h.jog_speed) || !__builtin_isfinite(h.assist)) return false;
+    if (h.jog_gain < 0 || h.jog_speed < 0 || h.assist < 0 || h.assist > 1) return false;
     bool bounded = h.flags & PF_BOUNDED;
     if (bounded && !(h.max_angle >= h.min_angle)) return false;
     if ((h.flags & PF_TABLE_SPAN) && (!bounded || h.max_angle <= h.min_angle)) return false;
@@ -156,6 +166,8 @@ bool Engine::setProfile(const Profile& p, float raw_angle) {
     fly_w_ = 0;
     fly_lag_ = 0;
     mass_on_ = false;
+    jog_g_ = 1;
+    last_raw_ = raw_angle;
     drive_i_ = 0;
     friction_anchor_ = theta;
     guard_scale_ = 1;
@@ -245,6 +257,23 @@ float Engine::update(float raw_angle, float velocity, float dt) {
     }
     if (!(dt > 0)) dt = 0.001f;
     const bool bounded = h.flags & PF_BOUNDED;
+
+    // Jog: the value runs ahead of the knob by the gain. The coordinate slips under the
+    // knob like the clutch below, and everything that follows works on the value. The
+    // backlash and the friction bristle move along, so their play stays in knob angle.
+    jog_v_ += (fabsf(velocity) - jog_v_) * (dt / (JOG_TF + dt));
+    jog_g_ = 1;
+    if (h.jog_gain > 1 && h.jog_speed > 0 && !bounded) {
+        // Flat while slow (a detent per frame stays a detent per frame), half at jog_speed.
+        float r2 = jog_v_ / h.jog_speed;
+        r2 *= r2;
+        jog_g_ = 1 + (fminf(h.jog_gain, JOG_GAIN_MAX) - 1) * r2 * r2 / (1 + r2 * r2);
+        float extra = (jog_g_ - 1) * (raw_angle - last_raw_);
+        origin_ -= extra;
+        theta_e_ += extra;
+        friction_anchor_ += extra;
+    }
+    last_raw_ = raw_angle;
     float theta = raw_angle - origin_;
 
     // Slip clutch: past the limit the wall travels with the knob.
@@ -265,10 +294,11 @@ float Engine::update(float raw_angle, float velocity, float dt) {
 
     float tv = bounded ? clampf(theta_e_, h.min_angle, h.max_angle) : theta_e_;
 
-    // Speed fade: 1 at rest, 0.5 at fade_speed, towards 0 when spun fast.
+    // Speed fade: 1 at rest, 0.5 at fade_speed, towards 0 when spun fast. On a jog it is
+    // the speed of the value: how many detents go by each second.
     float fade = 1;
     if (h.fade_speed > 0) {
-        float r = feel_velocity_ / h.fade_speed;
+        float r = feel_velocity_ * jog_g_ / h.fade_speed;
         fade = 1 / (1 + r * r);
     }
 
@@ -277,6 +307,7 @@ float Engine::update(float raw_angle, float velocity, float dt) {
     float stiffness = 0;  // local restoring stiffness, for the automatic damping
     float land = 0, land_slope = 0;
 
+    engaged_ = true;
     // Energy landscape (the table already holds -dE/dtheta).
     if (h.table_len >= 2 && h.strength > 0) {
         float gain = h.strength * guard_scale_;
@@ -284,15 +315,32 @@ float Engine::update(float raw_angle, float velocity, float dt) {
             float d = fminf(tv - h.min_angle, h.max_angle - tv);
             if (d < h.warn_range) gain *= 1 + h.warn_gain * (1 - d / h.warn_range);
         }
-        if (max_table_slope_ > 0 && max_table_slope_ * gain > g_[G_MAX_SLOPE]) gain = g_[G_MAX_SLOPE] / max_table_slope_;
+        // On a jog the knob turns the landscape faster by the gain: so much stiffer.
+        if (max_table_slope_ > 0 && max_table_slope_ * gain * jog_g_ > g_[G_MAX_SLOPE]) gain = g_[G_MAX_SLOPE] / (max_table_slope_ * jog_g_);
         // The speed fade comes after the stiffness cap. Before it, a steep shape (ratchet)
         // that was already cut down by the cap did not fade until far higher speeds.
         gain *= fade;
         float s;
         land = gain * tableTorque(tv, &s);
         land_slope = gain * s;
-        torque += land;
-        if (land_slope < 0) stiffness -= land_slope;
+        // Backlash: inside the play the landscape lets go (the teeth are apart), and takes
+        // hold again over a ramp at the edge, soft enough to stay under the stiffness cap.
+        // The force is the slope of E(theta_e(theta)): E'(theta_e) times dtheta_e/dtheta.
+        float engage = 1, engage_slope = 0;
+        if (half > 0) {
+            float kmax = g_[G_MAX_SLOPE] * guard_scale_;
+            float need = fmaxf(BACKLASH_RAMP, fabsf(land) / kmax);
+            float ramp = fminf(half, need);
+            float depth = fminf(1.0f, half / need);  // a play shorter than the ramp only lets go partly
+            float x = clampf((fabsf(theta - theta_e_) - (half - ramp)) / ramp, 0, 1);
+            engage = 1 - depth * (1 - x);
+            engage_slope = x > 0 && x < 1 ? depth / ramp : 0;
+        }
+        torque += land * engage;
+        stiffness += fabsf(land) * engage_slope;
+        land_slope *= engage;
+        if (land_slope < 0) stiffness -= land_slope * jog_g_;
+        engaged_ = engage > 0.99f;
     }
 
     // Index and the click when it changes.
@@ -383,6 +431,14 @@ float Engine::update(float raw_angle, float velocity, float dt) {
     float dv = velocity > DAMP_DEADBAND ? velocity - DAMP_DEADBAND : (velocity < -DAMP_DEADBAND ? velocity + DAMP_DEADBAND : 0);
     torque -= stiffness * g_[G_DELAY_COMP] * dv;
     torque -= h.viscous * feel_velocity_;
+    // Friction assist: give back part of the rotor's own drag in the way the knob turns.
+    // It fades in above the velocity noise, so a knob at rest is left alone, and it is
+    // never all of it, so a knob let go still comes to a stop by itself.
+    if (h.assist > 0 && fly_w_ == 0 && h.drive_speed == 0 && wall == 0) {
+        float v = feel_velocity_, av = fabsf(v);
+        float s = clampf((av - DAMP_DEADBAND) / ASSIST_V0, 0, 1);
+        torque += (v > 0 ? 1 : -1) * s * fminf(h.assist, ASSIST_MAX) * rotorDrag(av);
+    }
     // Free-wheel. While the hand turns the knob faster than the wheel, the wheel just takes
     // that speed (no torque, so a flick feels light). Otherwise the wheel runs down on its
     // own and pulls the knob along. If the knob falls well behind (a hand holds it, or a
@@ -661,7 +717,7 @@ float Engine::update(float raw_angle, float velocity, float dt) {
     // At rest, let the friction bristle relax too so no torque is held for nothing.
     if (g_[G_IDLE_CORRECTION] > 0 && idle_time_ > IDLE_DELAY)
         friction_anchor_ += (theta_ - friction_anchor_) * fminf(1.0f, IDLE_RATE * 4 * dt);
-    if (g_[G_IDLE_CORRECTION] > 0 && idle_time_ > IDLE_DELAY && wall == 0 && land_slope < 0 && land != 0) {
+    if (g_[G_IDLE_CORRECTION] > 0 && idle_time_ > IDLE_DELAY && wall == 0 && engaged_ && land_slope < 0 && land != 0) {
         float delta = -land / land_slope;  // distance to the equilibrium
         if (fabsf(delta) < IDLE_MAX_SHIFT) {
             float shift = delta * fminf(1.0f, IDLE_RATE * dt);

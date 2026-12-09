@@ -77,6 +77,14 @@ const GUARD_VELOCITY = 1.0 // rad/s, reversal hysteresis
 const GUARD_WINDOW = 0.4 // s
 const GUARD_REVERSALS = 9 // reversals per window (about 11 Hz and up, for the whole window)
 const GUARD_RECOVER_TAU = 8.0 // s
+// Jog: the value covers more per turn as the knob spins faster.
+const JOG_TF = 0.08 // s, smoothing of the speed behind the gain: the detents' own jolts must not flicker it
+const JOG_GAIN_MAX = 200
+// Backlash: inside the play the landscape lets go, and takes hold again over a short ramp.
+const BACKLASH_RAMP = 0.0035 // rad (0.2 deg), at least; longer where the landscape pushes hard
+// Friction assist.
+const ASSIST_MAX = 0.9 // share of the rotor drag
+const ASSIST_V0 = 0.5 // rad/s above the noise floor over which it fades in
 // Virtual inertia: a wheel tied to the knob by a spring and a damper.
 const MASS_STIFFNESS = 0.5 // share of max_slope: the tie is softer than the steepest detent
 const MASS_DAMPING = 0.05 // ratio per rad/s across the tie, at least
@@ -117,6 +125,9 @@ export function emptyWireProfile(): WireProfile {
 		buzzHz: 0,
 		driveSpeed: 0,
 		driveTorque: 0,
+		jogGain: 0,
+		jogSpeed: 0,
+		assist: 0,
 		color: [0, 0, 0],
 		table: new Int8Array(0),
 	}
@@ -178,6 +189,10 @@ export class Engine {
 	private massX = 0 // virtual inertia: the wheel's angle (raw) and speed
 	private massW = 0
 	private massOn = false
+	private jogV = 0 // smoothed speed of the knob that sets the jog gain
+	private jogG = 1 // value per knob angle now
+	private lastRaw = 0
+	private engaged = true // the backlash play is taken up (the landscape pushes in full)
 	private press = 0 // normalized press from the strain gauge
 	private driveI = 0 // integral of the drive
 	private buzzPhase = 0
@@ -260,6 +275,9 @@ export class Engine {
 			p.buzzHz,
 			p.driveSpeed,
 			p.driveTorque,
+			p.jogGain,
+			p.jogSpeed,
+			p.assist,
 		]
 		for (const x of f) if (!Number.isFinite(x)) return false
 		const n = p.table.length
@@ -271,6 +289,7 @@ export class Engine {
 		if (p.flyEngage < 0 || p.flyCoupling < 0 || p.flyDecay < 0) return false
 		if (p.fadeSpeed < 0 || p.buzzAmp < 0 || p.buzzHz < 0) return false
 		if (p.driveTorque < 0) return false
+		if (p.jogGain < 0 || p.jogSpeed < 0 || p.assist < 0 || p.assist > 1) return false
 		const bounded = (p.flags & PF.BOUNDED) !== 0
 		if (bounded && !(p.maxAngle >= p.minAngle)) return false
 		if (p.flags & PF.TABLE_SPAN && (!bounded || p.maxAngle <= p.minAngle)) return false
@@ -293,6 +312,8 @@ export class Engine {
 		this.flyW = 0
 		this.flyLag = 0
 		this.massOn = false
+		this.jogG = 1
+		this.lastRaw = rawAngle
 		this.driveI = 0
 		this.resting_ = false
 		this.restTime = this.restOffset = 0
@@ -414,6 +435,23 @@ export class Engine {
 		}
 		if (!(dt > 0)) dt = 0.001
 		const bounded = (h.flags & PF.BOUNDED) !== 0
+
+		// Jog: the value runs ahead of the knob by the gain. The coordinate slips under
+		// the knob like the clutch below, and everything that follows works on the value.
+		// The backlash and the friction bristle move along, so their play stays in knob angle.
+		this.jogV += (Math.abs(velocity) - this.jogV) * (dt / (JOG_TF + dt))
+		this.jogG = 1
+		if (h.jogGain > 1 && h.jogSpeed > 0 && !bounded) {
+			// Flat while slow (a detent per frame stays a detent per frame), half at jogSpeed.
+			const r = this.jogV / h.jogSpeed
+			const r4 = r * r * r * r
+			this.jogG = 1 + ((Math.min(h.jogGain, JOG_GAIN_MAX) - 1) * r4) / (1 + r4)
+			const extra = (this.jogG - 1) * (rawAngle - this.lastRaw)
+			this.origin -= extra
+			this.thetaE += extra
+			this.frictionAnchor += extra
+		}
+		this.lastRaw = rawAngle
 		let theta = rawAngle - this.origin
 
 		// Slip clutch: past the limit the wall travels with the knob.
@@ -434,10 +472,11 @@ export class Engine {
 
 		const tv = bounded ? clamp(this.thetaE, h.minAngle, h.maxAngle) : this.thetaE
 
-		// Speed fade: 1 at rest, 0.5 at fade_speed, towards 0 when spun fast.
+		// Speed fade: 1 at rest, 0.5 at fade_speed, towards 0 when spun fast. On a jog it
+		// is the speed of the value: how many detents go by each second.
 		let fade = 1
 		if (h.fadeSpeed > 0) {
-			const r = this.feelVelocity / h.fadeSpeed
+			const r = (this.feelVelocity * this.jogG) / h.fadeSpeed
 			fade = 1 / (1 + r * r)
 		}
 
@@ -447,6 +486,7 @@ export class Engine {
 		let land = 0
 		let landSlope = 0
 
+		this.engaged = true
 		// Energy landscape (the table already holds -dE/dtheta).
 		if (h.table.length >= 2 && h.strength > 0) {
 			let gain = h.strength * this.guardScale_
@@ -454,8 +494,9 @@ export class Engine {
 				const d = Math.min(tv - h.minAngle, h.maxAngle - tv)
 				if (d < h.warnRange) gain *= 1 + h.warnGain * (1 - d / h.warnRange)
 			}
-			if (this.maxTableSlope > 0 && this.maxTableSlope * gain > g[Global.MAX_SLOPE])
-				gain = g[Global.MAX_SLOPE] / this.maxTableSlope
+			// On a jog the knob turns the landscape faster by the gain: so much stiffer.
+			if (this.maxTableSlope > 0 && this.maxTableSlope * gain * this.jogG > g[Global.MAX_SLOPE])
+				gain = g[Global.MAX_SLOPE] / (this.maxTableSlope * this.jogG)
 			// The speed fade comes after the stiffness cap. Before it, a steep shape
 			// (ratchet) that was already cut down by the cap did not fade until far
 			// higher speeds.
@@ -463,8 +504,26 @@ export class Engine {
 			const s = {slope: 0}
 			land = gain * this.tableTorque(tv, s)
 			landSlope = gain * s.slope
-			torque += land
-			if (landSlope < 0) stiffness -= landSlope
+			// Backlash: inside the play the landscape lets go (the teeth are apart), and
+			// takes hold again over a ramp at the edge, soft enough to stay under the
+			// stiffness cap. The force is the slope of E(theta_e(theta)): E'(theta_e)
+			// times dtheta_e/dtheta.
+			let engage = 1
+			let engageSlope = 0
+			if (half > 0) {
+				const kmax = g[Global.MAX_SLOPE] * this.guardScale_
+				const need = Math.max(BACKLASH_RAMP, Math.abs(land) / kmax)
+				const ramp = Math.min(half, need)
+				const depth = Math.min(1, half / need) // a play shorter than the ramp only lets go partly
+				const x = clamp((Math.abs(theta - this.thetaE) - (half - ramp)) / ramp, 0, 1)
+				engage = 1 - depth * (1 - x)
+				engageSlope = x > 0 && x < 1 ? depth / ramp : 0
+			}
+			torque += land * engage
+			stiffness += Math.abs(land) * engageSlope
+			landSlope *= engage
+			if (landSlope < 0) stiffness -= landSlope * this.jogG
+			this.engaged = engage > 0.99
 		}
 
 		// Index and the click when it changes.
@@ -561,6 +620,14 @@ export class Engine {
 			velocity > DAMP_DEADBAND ? velocity - DAMP_DEADBAND : velocity < -DAMP_DEADBAND ? velocity + DAMP_DEADBAND : 0
 		torque -= stiffness * g[Global.DELAY_COMP] * dv
 		torque -= h.viscous * fv
+		// Friction assist: give back part of the rotor's own drag in the way the knob
+		// turns. It fades in above the velocity noise, so a knob at rest is left alone,
+		// and it is never all of it, so a knob let go still comes to a stop by itself.
+		if (h.assist > 0 && this.flyW === 0 && h.driveSpeed === 0 && wall === 0) {
+			const av = Math.abs(fv)
+			const s = clamp((av - DAMP_DEADBAND) / ASSIST_V0, 0, 1)
+			torque += (fv > 0 ? 1 : -1) * s * Math.min(h.assist, ASSIST_MAX) * this.rotorDrag(av)
+		}
 		// Free-wheel. While the hand turns the knob faster than the wheel, the wheel
 		// just takes that speed (no torque, so a flick feels light). Otherwise the
 		// wheel runs down on its own and pulls the knob along. If the knob falls well
@@ -869,6 +936,7 @@ export class Engine {
 			g[Global.IDLE_CORRECTION] > 0 &&
 			this.idleTime > IDLE_DELAY &&
 			wall === 0 &&
+			this.engaged &&
 			landSlope < 0 &&
 			land !== 0
 		) {

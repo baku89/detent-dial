@@ -122,8 +122,8 @@ export const typeFields: Record<ParamType, Field[]> = {
 			key: 'readout',
 			label: 'Readout',
 			kind: 'dropdown',
-			options: ['angle', 'wrapped', 'value'],
-			labels: ['Angle, accumulating', 'Angle, 0 to 360', 'Number, accumulating'],
+			options: ['angle', 'wrapped', 'value', 'timecode'],
+			labels: ['Angle, accumulating', 'Angle, 0 to 360', 'Number, accumulating', 'Timecode, a frame per detent (24 fps)'],
 		},
 		{key: 'perTurn', label: 'Per turn', kind: 'num', precision: 3, hint: 'For the number readout: how much one turn adds'},
 	],
@@ -166,10 +166,11 @@ export const typeDefaults: Record<ParamType, Opts> = {
 	span: {curve: 'bowl', sweep: 180, notchWidth: 10, readout: 'bipolar', labels: 'A, B', ends: 'hard'},
 }
 
-export type FeelGroup = 'detent' | 'motion' | 'flywheel' | 'drive' | 'buzz' | 'click' | 'ends'
+export type FeelGroup = 'detent' | 'motion' | 'jog' | 'flywheel' | 'drive' | 'buzz' | 'click' | 'ends'
 export const feelGroups: {id: FeelGroup; label: string; icon: string}[] = [
 	{id: 'detent', label: 'Detents', icon: 'mdi:sine-wave'},
 	{id: 'motion', label: 'Friction and inertia', icon: 'mdi:water-outline'},
+	{id: 'jog', label: 'Jog (faster turns cover more)', icon: 'mdi:fast-forward'},
 	{id: 'flywheel', label: 'Free-wheel (inertial scroll)', icon: 'mdi:ship-wheel'},
 	{id: 'drive', label: 'Drive (turntable)', icon: 'mdi:album'},
 	{id: 'buzz', label: 'Buzz and texture', icon: 'mdi:vibrate'},
@@ -189,11 +190,14 @@ const PER_DEG = (100 * Math.PI) / 180 // ratio per rad -> % per degree
  */
 export const feelFields = [
 	{key: 'strength', group: 'detent', label: 'Strength', min: 0, max: 100, step: 1, precision: 0, scale: PCT, suffix: '%', deg: false, hint: 'Peak torque of the detent landscape'},
-	{key: 'backlash', group: 'detent', label: 'Backlash', min: 0, max: 20, step: 0.1, precision: 1, scale: 1, suffix: '°', deg: true, hint: 'Free play before the landscape follows the knob'},
+	{key: 'backlash', group: 'detent', label: 'Backlash', min: 0, max: 20, step: 0.1, precision: 1, scale: 1, suffix: '°', deg: true, hint: 'Free play: inside it the detents let go, like gear teeth apart, and they bite again at its edge'},
 	{key: 'fadeSpeed', group: 'detent', label: 'Fade speed', min: 0, max: 30, step: 0.5, precision: 1, scale: 1, suffix: ' rad/s', deg: false, hint: 'Detents and clicks fade out when spun faster than this (half strength here). 0 = never'},
 	{key: 'viscous', group: 'motion', label: 'Viscosity', min: 0, max: 10, step: 0.1, precision: 1, scale: PCT, suffix: ' %·s/rad', deg: false, hint: 'Drag proportional to speed'},
 	{key: 'coulomb', group: 'motion', label: 'Dry friction', min: 0, max: 50, step: 0.5, precision: 1, scale: PCT, suffix: '%', deg: false, hint: 'Constant drag against the motion'},
-	{key: 'inertia', group: 'motion', label: 'Virtual inertia', min: 0, max: 0.5, step: 0.005, precision: 3, scale: PCT, suffix: ' %·s²/rad', deg: false, hint: 'Torque against acceleration: a heavier knob'},
+	{key: 'inertia', group: 'motion', label: 'Virtual inertia', min: 0, max: 0.5, step: 0.005, precision: 3, scale: PCT, suffix: ' %·s²/rad', deg: false, hint: 'A heavier knob: a virtual wheel turns with it, tied by a spring'},
+	{key: 'assist', group: 'motion', label: 'Friction assist', min: 0, max: 90, step: 5, precision: 0, scale: PCT, suffix: '%', deg: false, hint: "Gives back this share of the motor's own measured friction in the way the knob turns: lighter than the bare motor. Up to 90%, so it still stops"},
+	{key: 'jogGain', group: 'jog', label: 'Gain', min: 0, max: 50, step: 0.5, precision: 1, scale: 1, suffix: '×', deg: false, hint: 'Spun fast, the value covers this many times more per turn; turned slowly it stays one to one, a detent at a time. 1 or less = off. Unbounded feels only'},
+	{key: 'jogSpeed', group: 'jog', label: 'Gain speed', min: 0, max: 20, step: 0.5, precision: 1, scale: 1, suffix: ' rad/s', deg: false, hint: 'Knob speed where the gain is halfway up'},
 	{key: 'flyEngage', group: 'flywheel', label: 'Engage speed', min: 0, max: 30, step: 0.5, precision: 1, scale: 1, suffix: ' rad/s', deg: false, hint: 'A flick faster than this starts the free-wheel, which keeps the knob spinning. 0 = off'},
 	{key: 'flyCoupling', group: 'flywheel', label: 'Coupling', min: 0, max: 10, step: 0.1, precision: 1, scale: PCT, suffix: ' %·s/rad', deg: false, hint: 'How hard the wheel pulls the knob along while it coasts'},
 	{key: 'flyDecay', group: 'flywheel', label: 'Decay', min: 0, max: 3, step: 0.05, precision: 2, scale: 1, suffix: ' /s', deg: false, hint: 'How fast the wheel runs down on its own'},
@@ -372,7 +376,9 @@ export function build(c: Composer, withFeel: boolean, initial: boolean): Built {
 						}
 					: o.readout === 'value'
 						? s => (((binding.toValue(s) as number) / (2 * Math.PI)) * perTurn).toFixed(n > 0 ? 2 : 3)
-						: s => `${((binding.toValue(s) as number) / DEG).toFixed(places)}°`
+						: o.readout === 'timecode'
+							? s => timecode(Math.round(((binding.toValue(s) as number) / (2 * Math.PI)) * Math.max(1, n)))
+							: s => `${((binding.toValue(s) as number) / DEG).toFixed(places)}°`
 			break
 		}
 		case 'center': {
@@ -471,6 +477,16 @@ export function build(c: Composer, withFeel: boolean, initial: boolean): Built {
 	return {binding, format, usesShape}
 }
 
+/** Frames as HH:MM:SS:FF at 24 fps. */
+export function timecode(frames: number, fps = 24): string {
+	const sign = frames < 0 ? '-' : ''
+	let f = Math.abs(frames)
+	const ff = f % fps
+	f = (f - ff) / fps
+	const pad = (x: number) => String(x).padStart(2, '0')
+	return `${sign}${pad(Math.floor(f / 3600))}:${pad(Math.floor(f / 60) % 60)}:${pad(f % 60)}:${pad(ff)}`
+}
+
 /** Read the feel sliders back from a profile (profile units -> slider units). */
 export function feelOf(p: Profile): Feel {
 	return Object.fromEntries(feelFields.map(f => [f.key, f.deg ? Number(p[f.key]) / DEG : Number(p[f.key])])) as Feel
@@ -547,13 +563,14 @@ export const presets: Preset[] = [
 	{name: 'Two-scale', icon: 'mdi:ruler', note: 'big detents with three sub-ticks between', category: 'detents', type: 'endless', opts: {detentsPerRev: 8}, shape: 'twoScale', feel: {strength: 0.8, viscous: 0.006}, markOffset: 0},
 	{name: 'Cam', icon: 'mdi:chart-bell-curve-cumulative', note: 'slow climb, then it drops off the edge', category: 'detents', type: 'endless', opts: {detentsPerRev: 8}, shape: 'cam', feel: {strength: 0.8, viscous: 0.006}, markOffset: 0},
 	{name: 'Safe dial', icon: 'mdi:safe', note: 'sparse heavy stops, dry drag, faint ticks', category: 'detents', type: 'endless', opts: {detentsPerRev: 20}, shape: 'notch', feel: {strength: 0.9, coulomb: 0.08, clickAmp: 0.15, clickMs: 3, viscous: 0.006}, markOffset: 0},
-	{name: 'Loose gear', icon: 'mdi:cog-outline', note: 'backlash before it bites', category: 'detents', type: 'endless', opts: {detentsPerRev: 18}, shape: 'sine', feel: {backlash: 5, strength: 0.5, coulomb: 0.08, viscous: 0.02}, markOffset: 0},
+	{name: 'Loose gear', icon: 'mdi:cog-outline', note: 'backlash: rattles free in the play, then bites', category: 'detents', type: 'endless', opts: {detentsPerRev: 18}, shape: 'sine', feel: {backlash: 5, strength: 0.5, coulomb: 0.08, viscous: 0.02}, markOffset: 0},
 	{name: 'Washboard', icon: 'mdi:waves', note: '120 shallow ridges per turn', category: 'detents', type: 'endless', opts: {detentsPerRev: 120}, shape: 'sine', feel: {strength: 0.5, viscous: 0.004}, markOffset: 0},
 
 	// ---- Smooth and heavy. Every torque is halved by the torque limit and the
 	// motor has a few percent of friction of its own, so neighbours are at least
 	// a factor of two apart. Viscosity stays at or below 0.1.
-	{name: 'Light', icon: 'mdi:feather', note: 'nothing at all: the bare motor', category: 'smooth', type: 'endless', opts: freeEndless, feel: {viscous: 0}, markOffset: 0},
+	{name: 'Light', icon: 'mdi:circle-outline', note: 'nothing at all: the bare motor', category: 'smooth', type: 'endless', opts: freeEndless, feel: {viscous: 0}, markOffset: 0},
+	{name: 'Feather', icon: 'mdi:feather', note: 'lighter than the bare motor: it gives back most of its own friction as you turn', category: 'smooth', type: 'endless', opts: freeEndless, feel: {viscous: 0, assist: 0.7}, markOffset: 0},
 	{name: 'Silk', icon: 'mdi:water-outline', note: 'a light, even drag', category: 'smooth', type: 'endless', opts: freeEndless, feel: {viscous: 0.025}, markOffset: 0},
 	{name: 'Honey', icon: 'mdi:water', note: 'thick drag that grows with speed', category: 'smooth', type: 'endless', opts: freeEndless, feel: {viscous: 0.06}, markOffset: 0},
 	{name: 'Molasses', icon: 'mdi:beaker-outline', note: 'the thickest drag, and it holds on at rest', category: 'smooth', type: 'endless', opts: freeEndless, feel: {viscous: 0.1, coulomb: 0.06}, markOffset: 0},
@@ -570,6 +587,7 @@ export const presets: Preset[] = [
 	{name: 'List', icon: 'mdi:view-list-outline', note: 'a scrolling list: free spin, soft ends: the wheel stops at the wall. Press down to brake', category: 'scroll', type: 'number', opts: {min: 0, max: 100, step: 0, sweep: 3600, ends: 'soft'}, feel: {...fly, endStiffness: 8, endDamping: 0.06}, view: 'scroll', markOffset: 0},
 	{name: 'Smart scroll', icon: 'mdi:mouse', note: 'ratchet clicks when slow, a long ticking free spin when flicked. Press down to brake', category: 'scroll', type: 'endless', opts: {detentsPerRev: 40}, shape: 'ratchet', feel: {...fly, strength: 0.5, clickAmp: 0.25, clickMs: 3, fadeSpeed: 5}, view: 'scroll', markOffset: 0},
 	{name: 'Thumb wheel', icon: 'mdi:circle-slice-8', note: 'fine ticks, a short spin after a flick. Press down to brake', category: 'scroll', type: 'endless', opts: {detentsPerRev: 72}, shape: 'sine', feel: {strength: 0.25, clickAmp: 0.12, clickMs: 3, fadeSpeed: 10, flyEngage: 10, flyCoupling: 0.04, flyDecay: 1.5, viscous: 0}, view: 'scroll', markOffset: 0},
+	{name: 'Timecode jog', icon: 'mdi:filmstrip', note: 'a jog wheel for a timeline: turned slowly it clicks frame by frame, spun fast it glides through seconds', category: 'scroll', type: 'endless', opts: {detentsPerRev: 36, readout: 'timecode'}, shape: 'sine', feel: {strength: 0.35, clickAmp: 0.2, clickMs: 3, fadeSpeed: 4, jogGain: 12, jogSpeed: 5, viscous: 0.004}, view: 'scroll', markOffset: 0},
 	{name: 'Platter', icon: 'mdi:album', note: 'a vinyl platter: a push sets it turning, and it pulls your hand along. Press down to brake', category: 'scroll', type: 'endless', opts: freeEndless, feel: {flyEngage: 3, flyCoupling: 0.08, flyDecay: 0.2, viscous: 0.01}, markOffset: 0},
 
 	// ---- Motor driven. The clutch gain is the coupling (0.1, the most viscous

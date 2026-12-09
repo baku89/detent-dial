@@ -76,6 +76,23 @@ export interface Profile {
 	driveSpeed: number
 	/** ratio, capped at 0.4. The most the clutch transmits (how hard it pulls) */
 	driveTorque: number
+	/**
+	 * Jog: turned slowly the value follows the knob one to one (a detent per frame,
+	 * say); spun faster it covers up to this many times more per turn, like pointer
+	 * acceleration. Detents, index, clicks and triggers sit on the value, so with a
+	 * `fadeSpeed` slow turns meet every detent and fast ones glide. A value read at
+	 * the same knob angle is not the same after a fast turn. `initialAngle` sets the
+	 * value (to follow a playhead moved elsewhere). <= 1 = off. Unbounded only. Needs protocol 9.
+	 */
+	jogGain: number
+	/** rad/s of the knob where the jog gain is halfway up */
+	jogSpeed: number
+	/**
+	 * Friction assist: the motor gives back this share of the rotor's own measured drag
+	 * in the way the knob turns, so it turns lighter than the bare motor. 0..1, used up
+	 * to 0.9, so a knob let go still stops. Needs protocol 9.
+	 */
+	assist: number
 	/** Echoed in every State. */
 	profileId: number
 	/**
@@ -132,6 +149,9 @@ export const defaultProfile: Profile = {
 	buzzMoving: false,
 	driveSpeed: 0,
 	driveTorque: 0,
+	jogGain: 0,
+	jogSpeed: 0,
+	assist: 0,
 	profileId: 0,
 	color: null,
 	markOffset: NaN,
@@ -295,6 +315,9 @@ export function toWire(p: Profile): WireProfile {
 		buzzHz: p.buzzHz,
 		driveSpeed: p.driveSpeed,
 		driveTorque: p.driveTorque,
+		jogGain: p.jogGain,
+		jogSpeed: p.jogSpeed,
+		assist: p.assist,
 		color: color ?? [0, 0, 0],
 		table,
 	}

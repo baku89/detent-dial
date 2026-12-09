@@ -11,7 +11,7 @@
 
 namespace dd {
 
-static const uint8_t PROTOCOL_VERSION = 8;  // 8: profile color (PF_COLOR), MSG_PERSIST. 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
+static const uint8_t PROTOCOL_VERSION = 9;  // 9: jog gain, assist (ProfileHeader 124 bytes). 8: profile color (PF_COLOR), MSG_PERSIST. 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
 static const size_t MAX_TABLE = 256;
 static const size_t MAX_TRIGGERS = 16;
 static const float MAX_HOST_FORCE = 0.4f;
@@ -98,7 +98,7 @@ struct ProfileHeader {      // MSG_SET_PROFILE payload, followed by int8 table[t
     float viscous;          // ratio per rad/s
     float coulomb;          // ratio
     float inertia;          // ratio per rad/s^2
-    float backlash;         // rad of play before the landscape follows a reversal
+    float backlash;         // rad of play before the landscape follows a reversal; inside it the landscape lets go
     float click_amp;        // ratio. pulse when the index changes
     float click_ms;
     float min_angle;
@@ -126,6 +126,17 @@ struct ProfileHeader {      // MSG_SET_PROFILE payload, followed by int8 table[t
     // clutch. A hand can hold it or scratch it; when let go it spins back up.
     float drive_speed;      // rad/s, signed. 0 = off
     float drive_torque;     // ratio. the most the clutch transmits (how hard it pulls)
+    // Jog (protocol 9): turned slowly the value follows the knob one to one; spun faster
+    // it covers more per turn, like pointer acceleration. The landscape, the index, the
+    // clicks and the triggers all sit on the value, so slow turns meet every detent (a
+    // frame each) and fast ones fly over them (fade_speed is then in value rad/s).
+    // Unbounded profiles only. Backlash stays in knob angle.
+    float jog_gain;         // value per knob angle at full speed. <= 1 = off
+    float jog_speed;        // rad/s of the knob where the gain is halfway up
+    // Friction assist (protocol 9): the motor gives back this share of the rotor's own
+    // drag (G_ROTOR_DRAG, G_ROTOR_DRAG_SPEED) in the way the knob turns, so it turns
+    // lighter than the bare motor. 0..1, used up to 0.9: the knob still stops by itself.
+    float assist;
 };
 struct Trigger {            // MSG_SET_TRIGGERS item
     float angle;            // rad, raw angle (same frame as State.raw_angle)
@@ -167,7 +178,7 @@ struct Info {
 };
 #pragma pack(pop)
 
-static_assert(sizeof(ProfileHeader) == 112, "ProfileHeader layout");
+static_assert(sizeof(ProfileHeader) == 124, "ProfileHeader layout");
 static_assert(sizeof(Info) == 8 + 4 * G_COUNT, "Info layout");
 
 uint16_t crc16(const uint8_t* data, size_t len);

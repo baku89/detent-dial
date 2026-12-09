@@ -211,6 +211,63 @@ int main() {
         e.update(0.15f, 0, dt);
         CHECK(fabsf(a - 0.15f) < 1e-5f && fabsf(e.angle() - a) < 1e-6f, "play absorbs reversal: %g %g", a, e.angle());
     }
+    // --- backlash lets go inside the play (sine, 0.5 rad period, 0.2 rad play)
+    {
+        Engine e, bare;
+        e.setGlobal(G_IDLE_CORRECTION, 0);
+        bare.setGlobal(G_IDLE_CORRECTION, 0);
+        Profile p = sine(0.5f, 0.5f);
+        p.h.initial_angle = 0;
+        bare.setProfile(p, 0);
+        p.h.backlash = 0.2f;
+        e.setProfile(p, 0);
+        float t = 0;
+        for (int i = 0; i <= 250; i++) t = e.update(i * 0.001f, 0, 0.001f);
+        float contact = bare.update(0.15f, 0, 0.001f);
+        CHECK(fabsf(t - contact) < 0.01f && t < -0.1f, "backlash in contact: %g vs %g", t, contact);
+        float prev = t, step = 0, mid = 1;
+        for (int i = 500; i >= 0; i--) {
+            float a = i * 0.0005f;
+            float x = e.update(a, 0, 0.001f);
+            step = fmaxf(step, fabsf(x - prev));
+            prev = x;
+            if (i == 300) mid = x;
+        }
+        CHECK(fabsf(mid) < 1e-6f, "backlash lets go inside the play: %g", mid);
+        CHECK(step < 0.01f, "backlash takes hold without a jump: %g", step);
+    }
+    // --- jog: one to one when slow, much more when fast
+    {
+        Engine e;
+        e.setGlobal(G_IDLE_CORRECTION, 0);
+        Profile p = sine(6.2831853f / 36, 0.3f);
+        p.h.initial_angle = 0;
+        p.h.jog_gain = 10;
+        p.h.jog_speed = 4;
+        e.setProfile(p, 0);
+        float raw = 0;
+        for (int i = 0; i < 2000; i++) e.update(raw += 0.5f * 0.001f, 0.5f, 0.001f);
+        CHECK(fabsf(e.rawAngle() - 1.0f) < 0.05f, "jog slow is one to one: %g", e.rawAngle());
+        float before = e.rawAngle();
+        for (int i = 0; i < 500; i++) e.update(raw += 12 * 0.001f, 12, 0.001f);
+        CHECK(e.rawAngle() - before > 36 && e.rawAngle() - before < 60, "jog fast covers more: %g", e.rawAngle() - before);
+    }
+    // --- friction assist
+    {
+        Engine e;
+        e.setGlobal(G_IDLE_CORRECTION, 0);
+        Profile p;
+        memset(&p, 0, sizeof(p));
+        p.h.initial_angle = 0;
+        p.h.assist = 0.75f;
+        e.setProfile(p, 0);
+        float t = 0;
+        for (int i = 0; i < 100; i++) t = e.update(i * 0.003f, 3, 0.001f);
+        float want = 0.75f * e.rotorDrag(3) * e.global(G_TORQUE_LIMIT);
+        CHECK(fabsf(t - want) < 0.002f, "assist pushes along: %g vs %g", t, want);
+        for (int i = 0; i < 100; i++) t = e.update(0.3f, 0.2f, 0.001f);
+        CHECK(t == 0, "assist leaves a knob at rest alone: %g", t);
+    }
     // --- heavy virtual inertia: spun and let go, then left alone, it does not shake
     // (a torque against the measured acceleration rang at about 30 Hz, 2026-12-09)
     for (float inertia : {0.005f, 0.05f, 0.5f}) {
