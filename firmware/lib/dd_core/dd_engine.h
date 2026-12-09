@@ -85,6 +85,9 @@ class Engine {
 
     float last_velocity_ = 0, accel_ = 0, feel_velocity_ = 0;
     float friction_anchor_ = 0;
+    float assist_anchor_ = 0;  // where the knob rested, for the assist from rest
+    float assist_dir_ = 0;
+    float assist_hold_ = 0;    // s the assist from rest stays on
     float fly_w_ = 0;        // free-wheel speed, rad/s
     float fly_lag_ = 0;      // time the knob has been held back
     float fly_land_ = 0;     // s the wheel has crawled on to a detent (0: not landing)

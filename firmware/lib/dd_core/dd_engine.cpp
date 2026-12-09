@@ -91,6 +91,8 @@ static const float BACKLASH_RAMP = 0.0035f;   // rad (0.2 deg), at least; longer
 // Friction assist.
 static const float ASSIST_MAX = 0.9f;         // share of the rotor drag
 static const float ASSIST_V0 = 0.5f;          // rad/s above the noise floor over which it fades in
+static const float ASSIST_START = 0.007f;     // rad (0.4 deg) from rest before the assist starts: above the angle noise (0.24 deg peak to peak at rest)
+static const float ASSIST_START_HOLD = 0.15f; // s it stays on after the knob last moved on
 // Virtual inertia: a wheel tied to the knob by a spring and a damper.
 static const float MASS_STIFFNESS = 0.5f;     // share of max_slope: the tie is softer than the steepest detent
 static const float MASS_DAMPING = 0.05f;      // ratio per rad/s across the tie, at least
@@ -176,6 +178,8 @@ bool Engine::setProfile(const Profile& p, float raw_angle) {
     last_raw_ = raw_angle;
     drive_i_ = 0;
     friction_anchor_ = theta;
+    assist_anchor_ = theta;
+    assist_hold_ = 0;
     guard_scale_ = 1;
     guard_count_ = 0;
 
@@ -454,10 +458,29 @@ float Engine::update(float raw_angle, float velocity, float dt) {
     // Friction assist: give back part of the rotor's own drag in the way the knob turns.
     // It fades in above the velocity noise, so a knob at rest is left alone, and it is
     // never all of it, so a knob let go still comes to a stop by itself.
+    // Starting from rest the speed says nothing yet: a knob moved ASSIST_START from where
+    // it rested is being turned, and gets the assist at once, for a moment after each
+    // step on (so a slow turn is light all along) and not after it turns back.
     if (h.assist > 0 && fly_w_ == 0 && h.drive_speed == 0 && wall == 0) {
+        float d = theta - assist_anchor_;
+        if (d > ASSIST_START || d < -ASSIST_START) {
+            assist_dir_ = d > 0 ? 1.0f : -1.0f;
+            assist_anchor_ = theta - assist_dir_ * ASSIST_START;
+            assist_hold_ = ASSIST_START_HOLD;
+        } else if (d * assist_dir_ < 0) {
+            assist_hold_ = 0;
+        } else {
+            assist_hold_ = fmaxf(0, assist_hold_ - dt);
+        }
+        float a = fminf(h.assist, ASSIST_MAX);
         float v = feel_velocity_, av = fabsf(v);
-        float s = clampf((av - DAMP_DEADBAND) / ASSIST_V0, 0, 1);
-        torque += (v > 0 ? 1 : -1) * s * fminf(h.assist, ASSIST_MAX) * rotorDrag(av);
+        float sv = clampf((av - DAMP_DEADBAND) / ASSIST_V0, 0, 1);
+        float ss = assist_hold_ / ASSIST_START_HOLD;
+        if (sv >= ss) torque += (v > 0 ? 1 : -1) * sv * a * rotorDrag(av);
+        else torque += assist_dir_ * ss * a * rotorDrag(0);
+    } else {
+        assist_anchor_ = theta;
+        assist_hold_ = 0;
     }
     // Free-wheel. While the hand turns the knob faster than the wheel, the wheel just takes
     // that speed (no torque, so a flick feels light). Otherwise the wheel runs down on its

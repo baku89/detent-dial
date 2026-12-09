@@ -293,8 +293,17 @@ int main() {
         for (int i = 0; i < 100; i++) t = e.update(i * 0.003f, 3, 0.001f);
         float want = 0.75f * e.rotorDrag(3) * e.global(G_TORQUE_LIMIT);
         CHECK(fabsf(t - want) < 0.002f, "assist pushes along: %g vs %g", t, want);
-        for (int i = 0; i < 100; i++) t = e.update(0.3f, 0.2f, 0.001f);
+        // Let go: the assist from rest lets go 0.15 s after the knob last moved on.
+        for (int i = 0; i < 200; i++) t = e.update(0.3f, 0.2f, 0.001f);
         CHECK(t == 0, "assist leaves a knob at rest alone: %g", t);
+        // Moved 0.4 deg from rest, slower than any speed shows: the assist is on.
+        float a = 0.3f, sum = 0;
+        for (int i = 0; i < 500; i++) {
+            t = e.update(a += 0.1f * 0.001f, 0.1f, 0.001f);
+            if (i > 100) sum += t;
+        }
+        float still = 0.75f * e.rotorDrag(0) * e.global(G_TORQUE_LIMIT);
+        CHECK(sum / 399 > 0.8f * still, "assist from rest on a slow turn: %g vs %g", sum / 399, still);
     }
     // --- heavy virtual inertia: spun and let go, then left alone, it does not shake
     // (a torque against the measured acceleration rang at about 30 Hz, 2026-12-09)

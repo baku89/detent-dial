@@ -89,6 +89,8 @@ const BACKLASH_RAMP = 0.0035 // rad (0.2 deg), at least; longer where the landsc
 // Friction assist.
 const ASSIST_MAX = 0.9 // share of the rotor drag
 const ASSIST_V0 = 0.5 // rad/s above the noise floor over which it fades in
+const ASSIST_START = 0.007 // rad (0.4 deg) from rest before the assist starts: above the angle noise (0.24 deg peak to peak at rest)
+const ASSIST_START_HOLD = 0.15 // s it stays on after the knob last moved on
 // Virtual inertia: a wheel tied to the knob by a spring and a damper.
 const MASS_STIFFNESS = 0.5 // share of max_slope: the tie is softer than the steepest detent
 const MASS_DAMPING = 0.05 // ratio per rad/s across the tie, at least
@@ -204,6 +206,9 @@ export class Engine {
 	private accel = 0
 	private feelVelocity = 0
 	private frictionAnchor = 0
+	private assistAnchor = 0 // where the knob rested, for the assist from rest
+	private assistDir = 0
+	private assistHold = 0 // s the assist from rest stays on
 	private flyW = 0 // free-wheel speed, rad/s
 	private flyLag = 0 // time the knob has been held back
 	private flyLand = 0 // s the wheel has crawled on to a detent (0: not landing)
@@ -333,6 +338,8 @@ export class Engine {
 		this.wall = 0
 		this.flags_ = 0
 		this.frictionAnchor = theta
+		this.assistAnchor = theta
+		this.assistHold = 0
 		this.flyW = 0
 		this.flyLag = 0
 		this.flyLand = 0
@@ -654,10 +661,27 @@ export class Engine {
 		// Friction assist: give back part of the rotor's own drag in the way the knob
 		// turns. It fades in above the velocity noise, so a knob at rest is left alone,
 		// and it is never all of it, so a knob let go still comes to a stop by itself.
+		// Starting from rest the speed says nothing yet: a knob moved ASSIST_START from
+		// where it rested is being turned, and gets the assist at once, for a moment
+		// after each step on (so a slow turn is light all along) and not after it
+		// turns back.
 		if (h.assist > 0 && this.flyW === 0 && h.driveSpeed === 0 && wall === 0) {
+			const d = theta - this.assistAnchor
+			if (d > ASSIST_START || d < -ASSIST_START) {
+				this.assistDir = d > 0 ? 1 : -1
+				this.assistAnchor = theta - this.assistDir * ASSIST_START
+				this.assistHold = ASSIST_START_HOLD
+			} else if (d * this.assistDir < 0) this.assistHold = 0
+			else this.assistHold = Math.max(0, this.assistHold - dt)
+			const a = Math.min(h.assist, ASSIST_MAX)
 			const av = Math.abs(fv)
-			const s = clamp((av - DAMP_DEADBAND) / ASSIST_V0, 0, 1)
-			torque += (fv > 0 ? 1 : -1) * s * Math.min(h.assist, ASSIST_MAX) * this.rotorDrag(av)
+			const sv = clamp((av - DAMP_DEADBAND) / ASSIST_V0, 0, 1)
+			const ss = this.assistHold / ASSIST_START_HOLD
+			if (sv >= ss) torque += (fv > 0 ? 1 : -1) * sv * a * this.rotorDrag(av)
+			else torque += this.assistDir * ss * a * this.rotorDrag(0)
+		} else {
+			this.assistAnchor = theta
+			this.assistHold = 0
 		}
 		// Free-wheel. While the hand turns the knob faster than the wheel, the wheel
 		// just takes that speed (no torque, so a flick feels light). Otherwise the

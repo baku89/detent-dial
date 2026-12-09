@@ -77,7 +77,7 @@ Twisting the knob hard against the motor reads on the strain gauge as a press, t
 - All torques are ratios from 0 to 1, multiplied by `torque_limit` (a global) before output
 - Velocity dependent terms: viscosity, Coulomb friction, virtual inertia (a virtual wheel tied to the knob by a spring and a damper, stable for any mass), backlash (the landscape follows late after a reversal, and lets go inside the play)
 - Jog (`jog_gain`, `jog_speed`, protocol 9): spun faster, the value covers more per turn, and the landscape, index, clicks and triggers follow the value. Unbounded profiles only
-- Friction assist (`assist`, protocol 9): gives back a share (up to 0.9) of the rotor's measured drag in the way the knob turns
+- Friction assist (`assist`, protocol 9): gives back a share (up to 0.9) of the rotor's measured drag in the way the knob turns. From rest it starts once the knob has moved 0.4 deg (above the angle noise, 0.24 to 0.27 deg at rest), before any speed shows, and lets go 0.15 s after the knob stops moving on
 - Speed curve (`fade_curve_speed`, `fade_curve[32]`, protocol 10): strength of the detents and clicks at 32 knob speeds up to `fade_curve_speed` (the page draws a Bezier and sends it sampled), read off the knob speed smoothed over 80 ms. Replaces `fade_speed` while set
 - A free-wheel coasting over detents: the landscape is off while it coasts, and run down to the stop speed it crawls on to the next detent and stops in its bottom (`FLY_LAND_*`), so a detent coming back as it slows does not catch it. With a speed curve the clicks follow the curve while coasting too
 - The round display's face is the profile's body color, the same as the LEDs, with black or white ink by its brightness

@@ -343,12 +343,35 @@ describe('engine', () => {
 		expect(t).toBeCloseTo(0.75 * drag, 3)
 		for (let i = 0; i < 100; i++) t = e.update(0.3 - i * 3 * DT, -3, DT)
 		expect(t).toBeCloseTo(-0.75 * drag, 3)
-		for (let i = 0; i < 100; i++) t = e.update(0, 0.2, DT) // velocity noise at rest
+		// Velocity noise at rest (the assist from rest lets go 0.15 s after the last move).
+		for (let i = 0; i < 200; i++) t = e.update(0, 0.2, DT)
 		expect(t).toBe(0)
 		// Capped at 0.9 of the drag.
 		const full = engine({assist: 1})
 		for (let i = 0; i < 100; i++) t = full.update(i * 3 * DT, 3, DT)
 		expect(t).toBeCloseTo(0.9 * drag, 3)
+	})
+
+	it('assist from rest: on as soon as the knob is moved 0.4 deg, before any speed shows, and not from angle noise', () => {
+		const e = engine({assist: 0.75})
+		const still = 0.75 * e.rotorDrag(0)
+		let t = 0
+		// Angle noise of 0.1 deg at rest: nothing.
+		for (let i = 0; i < 500; i++) t = e.update(0.0017 * Math.sin(i), 0, DT)
+		expect(t).toBe(0)
+		// Turned very slowly (0.1 rad/s, under the speed the assist fades in from).
+		let a = 0
+		let sum = 0
+		for (let i = 0; i < 500; i++) {
+			t = e.update((a += 0.1 * DT), 0.1, DT)
+			if (i > 100) sum += t
+		}
+		expect(sum / 399).toBeGreaterThan(0.8 * still)
+		// Let go: gone within 0.2 s, and a turn back gets none the old way.
+		for (let i = 0; i < 200; i++) t = e.update(a, 0, DT)
+		expect(t).toBe(0)
+		for (let i = 0; i < 20; i++) t = e.update((a -= 0.1 * DT), -0.1, DT)
+		expect(t).toBeLessThanOrEqual(0)
 	})
 
 	it('span table maps the range and holds at the ends', () => {
