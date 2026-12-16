@@ -93,6 +93,8 @@ Twisting the knob hard against the motor reads on the strain gauge as a press, t
 - Press brake: in profiles with free-wheel or drive, pressing down on the knob (strain) brakes it
 - Detents that fade with speed (`fade_speed`), vibration (`buzz_amp`, `buzz_hz`)
 - Brake derate (`brake_derate`): torque that opposes the motion is limited more the faster the knob turns. Braking a spinning motor adds its back-EMF to the drive voltage, and the current spike browns out the USB supply. The default 0.006 is provisional
+- Supply budget (`supply_rms`, protocol 11): the motor current, estimated as the output less the back-EMF (`rotor_drag_speed`), is held to this rms over about a second (`SF_SUPPLY` while it acts). Detents and clicks are short and stay whole; a hand holding the knob against a wall, or a strong landscape spun hard, draws current for seconds and the USB host cuts the power. From the incident logs: 0.36 rms over 1 s (2026-12-08, Stove pushed against its stop) and 0.29 (2026-12-10, Hooke at 0.8 spun at 20 rad/s) browned it out; nothing went wrong up to 0.14. The default is 0.2. Held against for seconds, a stop then gives a little. 0 turns it off
+- Value play: the reported angle follows the knob with `VALUE_PLAY` (0.008 rad, 0.46 deg) of play, so the angle noise does not move it while a hand rests on the knob, and after a profile it reads the given `initial_angle` until the knob is turned. A profile's `backlash` counts towards it. The torque does not use it
 - Reported value: when nobody is turning the knob the reported angle is held still and velocity reads 0 (`SF_RESTING`); on a detent it reads the exact detent angle. The torque keeps using the live angle
 - Calibration and diagnosis drive the motor open loop at 40% of the voltage limit. The original used the full limit, which browned out the USB supply together with the backlight
 - `Reset reason` is logged at boot. `BROWNOUT` means the supply dropped
@@ -109,3 +111,5 @@ Before flashing for the first time, take a full backup of the flash (it is speci
 ~/.platformio/penv/bin/python ~/.platformio/packages/tool-esptoolpy/esptool.py -p /dev/cu.usbserial-410 -b 230400 read_flash 0 0x800000 backup/view_base_stock_8MB.bin
 ~/.platformio/penv/bin/python ~/.platformio/packages/tool-esptoolpy/esptool.py -p /dev/cu.usbserial-410 -b 230400 write_flash 0 backup/view_base_stock_8MB.bin
 ```
+
+The second unit (ESP32-PICO-V3-02, MAC 64:b7:08:85:33:3c, flashed 2026-12-10) is backed up in `backup/view_base_unit2_stock_8MB.bin`; use that file for it. At 921600 bps the read fails on macOS (CH340), so keep 230400.

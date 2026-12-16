@@ -254,7 +254,7 @@ describe('structs', () => {
 		expect(brakingForce({hand: 0.08, velocity: 0}, 0.1, -3)).toBeCloseTo(0.8, 6)
 	})
 	it('round-trips info', () => {
-		expect(INFO_SIZE).toBe(52) // 8 + 11 globals
+		expect(INFO_SIZE).toBe(56) // 8 + 12 globals
 		const info = {
 			protocolVersion: 1,
 			hardware: 0,
@@ -263,7 +263,7 @@ describe('structs', () => {
 			flags: 8,
 			numLeds: 8,
 			loopHz: 1000,
-			globals: [1, 8, 0.5, 1, 0, 0.25, 1, 0.5, 0.0625, 0.03125, 0.00390625],
+			globals: [1, 8, 0.5, 1, 0, 0.25, 1, 0.5, 0.0625, 0.03125, 0.00390625, 0.25],
 		}
 		const b = encodeInfo(info)
 		expect([...b.subarray(0, 8)]).toEqual([1, 0, 0, 1, 8, 8, 0xe8, 0x03])

@@ -11,7 +11,7 @@
 
 namespace dd {
 
-static const uint8_t PROTOCOL_VERSION = 10;  // 10: speed curve (ProfileHeader 160 bytes). 9: jog gain, assist (ProfileHeader 124 bytes). 8: profile color (PF_COLOR), MSG_PERSIST. 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
+static const uint8_t PROTOCOL_VERSION = 11;  // 11: supply budget global (G_SUPPLY_RMS, Info 56 bytes). 10: speed curve (ProfileHeader 160 bytes). 9: jog gain, assist (ProfileHeader 124 bytes). 8: profile color (PF_COLOR), MSG_PERSIST. 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
 static const size_t MAX_TABLE = 256;
 static const size_t MAX_TRIGGERS = 16;
 static const float MAX_HOST_FORCE = 0.4f;
@@ -49,6 +49,7 @@ enum : uint8_t {  // Profile.flags
     PF_TABLE_SPAN = 1 << 2,  // table maps [min_angle, max_angle] instead of one period
     PF_BUZZ_MOVING = 1 << 3, // the buzz only sounds while the knob turns (a texture)
     PF_COLOR = 1 << 4,       // color[] is the body color: the LEDs take it when the profile is set (protocol 8)
+    PF_TEXTURE = 1 << 5,     // the landscape is a texture: a knob left on it stays put (no rest target, no idle correction)
 };
 
 enum : uint8_t {  // Trigger.flags
@@ -67,6 +68,7 @@ enum : uint8_t {  // State.flags
     SF_RUNAWAY = 1 << 5,     // over speed, or the oscillation guard has cut the gains
     SF_RESTING = 1 << 7,     // the knob is at rest: angle is held still (and snapped to the detent), velocity reads 0
     SF_DISPLAY = 1 << 6,     // Info.flags only: the board has a display and takes MSG_SET_LABEL
+    SF_SUPPLY = 1 << 6,      // State.flags only: the supply budget (G_SUPPLY_RMS) is holding the torque down (protocol 11)
 };
 
 enum : uint8_t {  // MSG_SET_GLOBAL ids
@@ -84,6 +86,8 @@ enum : uint8_t {  // MSG_SET_GLOBAL ids
     G_ROTOR_INERTIA = 8,    // ratio per rad/s^2
     G_ROTOR_DRAG = 9,       // ratio: torque to keep the rotor just turning
     G_ROTOR_DRAG_SPEED = 10,// ratio per rad/s: growth of that torque with speed
+    G_SUPPLY_RMS = 11,      // ratio, 0 = off: the estimated motor current is held to this rms over about a second
+                            // (a hand holding the knob against a strong torque for seconds browns out the USB supply). Protocol 11
     G_COUNT
 };
 
@@ -158,7 +162,7 @@ struct Trigger {            // MSG_SET_TRIGGERS item
 static_assert(sizeof(Trigger) == 18, "Trigger layout");
 struct State {              // MSG_STATE payload
     uint32_t millis;
-    float angle;            // value angle: backlash applied, clamped to the range
+    float angle;            // value angle: backlash and the value play applied, clamped to the range
     float raw_angle;        // unclamped (shows overscroll past a wall)
     float velocity;         // rad/s
     float torque;           // commanded ratio

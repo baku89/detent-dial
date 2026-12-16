@@ -910,14 +910,19 @@ describe('the rough shape', () => {
 		const crossings = (s: number[]) => s.filter((v, i) => (v - s[(i + s.length - 1) % s.length]) * (s[(i + 1) % s.length] - v) < 0).length
 		expect(crossings(at(14))).toBeGreaterThan(crossings(at(4)))
 		// Out of range values are clamped to the shape's parameter range.
-		expect(shapeValues('rough', {grain: 99}).grain).toBe(16)
+		expect(shapeValues('rough', {grain: 99}).grain).toBe(64)
+		// Finer than 16 grains the table grows to keep 4 samples a bump, up to the whole table.
+		expect(at(16).length).toBe(64)
+		expect(at(16.5).length).toBe(68)
+		expect(at(64).length).toBe(256)
+		expect(crossings(at(64))).toBeGreaterThan(crossings(at(16)))
 		expect(shapeValues('rough')).toEqual({grain: 7, seed: 11})
-		expect(shapeValues('notch')).toEqual({width: 0.11})
-		expect(shapeValues('sine')).toEqual({})
+		expect(shapeValues('sine')).toEqual({bottom: 0, top: 0, gamma: 0})
 		expect(c.shapeOpts).toEqual({grain: 7, seed: 11})
-		// The notch width works the same way: the default is the old notch.
-		expect(shapeSamples('notch')).toEqual(shapeSamples('notch', {width: 0.11}))
-		expect(shapeSamples('notch', {width: 0.2})).not.toEqual(shapeSamples('notch'))
+		// Sine without flats is the plain sine; the flats change it.
+		expect(shapeSamples('sine', {bottom: 0, top: 0})).toEqual(shapeSamples('sine'))
+		expect(shapeSamples('sine', {top: 0.62})).not.toEqual(shapeSamples('sine'))
+		expect(shapeSamples('sine', {gamma: 0})).toEqual(shapeSamples('sine'))
 	})
 })
 

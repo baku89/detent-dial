@@ -40,6 +40,7 @@ const globalFields = [
 	{id: Global.MAX_SLOPE, label: 'Max stiffness', icon: 'mdi:angle-acute', min: 1, max: 70, step: 0.1, precision: 1, scale: PER_DEG, suffix: ' %/°', hint: 'Steepest spring the loop may render. Too high and the knob rings.'},
 	{id: Global.DELAY_COMP, label: 'Delay comp.', icon: 'mdi:timer-outline', min: 0, max: 10, step: 0.1, precision: 1, scale: 1000, suffix: ' ms', hint: 'Loop delay compensated by automatic damping'},
 	{id: Global.BRAKE_DERATE, label: 'Brake derate', icon: 'mdi:flash-alert-outline', min: 0, max: 10, step: 0.1, precision: 1, scale: 100, suffix: ' %·s/rad', hint: 'Power guard: torque that opposes the motion is cut by this much per rad/s, because braking a spinning motor spikes the supply current'},
+	{id: Global.SUPPLY_RMS, label: 'Supply budget', icon: 'mdi:power-plug-outline', min: 0, max: 100, step: 1, precision: 0, scale: 100, suffix: '%', hint: 'Power guard: the motor current is held to this rms over about a second, so holding the knob against a strong torque does not brown out the USB supply. Detents and clicks are short and stay whole. 0 turns it off.'},
 	{id: Global.PRESS_THRESHOLD, label: 'Press threshold', icon: 'mdi:arrow-collapse-down', min: 20, max: 300, step: 5, precision: 0, scale: 100, suffix: '%', hint: 'Press level that counts as a press. 100% = calibrated press.'},
 	{id: Global.STRAIN_TWIST, label: 'Twist reject', icon: 'mdi:rotate-3d-variant', min: 0, max: 500, step: 5, precision: 0, scale: 100, suffix: '%', hint: 'Twisting against the motor reads as a press. This much press per unit of torque is taken out (measured: 160%). 0 turns it off.'},
 	{id: Global.LED_BRIGHTNESS, label: 'LED brightness', icon: 'mdi:brightness-6', min: 0, max: 100, step: 1, precision: 0, scale: 100, suffix: '%', hint: undefined},
@@ -51,6 +52,8 @@ const rotorFields = [
 	{id: Global.ROTOR_DRAG, label: 'Drag', icon: 'mdi:hand-back-right-outline', min: 0, max: 30, step: 0.1, precision: 1, scale: 100, suffix: '%', hint: 'Torque that keeps the rotor just turning: its own friction. Free-wheel, turntable and the finger meter all cancel or subtract it.'},
 	{id: Global.ROTOR_DRAG_SPEED, label: 'Drag per speed', icon: 'mdi:speedometer', min: 0, max: 3, step: 0.01, precision: 2, scale: 100, suffix: ' %·s/rad', hint: 'How much that torque grows per rad/s of speed (mostly the motor acting as a generator)'},
 ]
+// Globals newer than the connected firmware are left out (it would refuse them).
+const shownGlobals = computed(() => globalFields.filter(g => !info.value || g.id < info.value.globals.length))
 const hasRotor = computed(() => (info.value?.globals.length ?? 0) > Global.ROTOR_DRAG_SPEED)
 const rates = [30, 60, 100, 200, 400]
 const autoText = computed(
@@ -141,7 +144,7 @@ onBeforeUnmount(() => {
 		</ParameterGroup>
 
 		<ParameterGroup name="globals" label="Limits and tuning" icon="mdi:tune">
-			<Parameter v-for="g in globalFields" :key="g.id" :label="g.label" :icon="g.icon" :hint="g.hint">
+			<Parameter v-for="g in shownGlobals" :key="g.id" :label="g.label" :icon="g.icon" :hint="g.hint">
 				<InputNumber
 					:data-global="g.id"
 					:model-value="shown(globals[g.id], g.scale, g.step)"

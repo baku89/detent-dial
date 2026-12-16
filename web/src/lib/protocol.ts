@@ -10,7 +10,7 @@
  * (flyEngage replaces the flywheel inertia of version 3). 3: flywheel, speed
  * fade and buzz, 104 bytes. 1: 80 bytes, none of these.
  */
-export const PROTOCOL_VERSION = 10 // 10: speed curve, ProfileHeader 160 bytes. 9: jog gain, assist, ProfileHeader 124 bytes. 8: profile color (PF.COLOR). 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
+export const PROTOCOL_VERSION = 11 // 11: supply budget global (Global.SUPPLY_RMS, Info 56 bytes). 10: speed curve, ProfileHeader 160 bytes. 9: jog gain, assist, ProfileHeader 124 bytes. 8: profile color (PF.COLOR). 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
 export const MAX_TRIGGERS = 16
 /** Largest torque (ratio) Msg.SET_FORCE adds. */
 export const MAX_HOST_FORCE = 0.4
@@ -71,7 +71,7 @@ export const MAX_LABEL = 31
 /** Profile.flags */
 /** BUZZ_MOVING: the buzz only sounds while the knob turns (a texture). */
 /** Profile flags. COLOR (protocol 8): `color` is the body color, and the LEDs take it when the profile is set. */
-export const PF = {BOUNDED: 1, END_SOFT: 2, TABLE_SPAN: 4, BUZZ_MOVING: 8, COLOR: 16} as const
+export const PF = {BOUNDED: 1, END_SOFT: 2, TABLE_SPAN: 4, BUZZ_MOVING: 8, COLOR: 16, TEXTURE: 32} as const
 
 /** State.flags */
 export const SF = {
@@ -83,6 +83,8 @@ export const SF = {
 	RUNAWAY: 32,
 	/** Info.flags only: the board has a display and takes Msg.SET_LABEL. */
 	DISPLAY: 64,
+	/** State.flags only (protocol 11): the supply budget (Global.SUPPLY_RMS) is holding the torque down. */
+	SUPPLY: 64,
 	/** The knob is at rest: angle is held still (and snapped to the detent), velocity reads 0. */
 	RESTING: 128,
 } as const
@@ -107,7 +109,13 @@ export const Global = {
 	ROTOR_DRAG: 9,
 	/** ratio per rad/s: growth of that torque with speed */
 	ROTOR_DRAG_SPEED: 10,
-	COUNT: 11,
+	/**
+	 * ratio, 0 = off (protocol 11): the estimated motor current is held to this rms
+	 * over about a second. A hand holding the knob against a strong torque for
+	 * seconds browns out the USB supply.
+	 */
+	SUPPLY_RMS: 11,
+	COUNT: 12,
 } as const
 
 /**
@@ -218,7 +226,7 @@ export interface WireProfile {
 
 export interface State {
 	millis: number
-	/** Value angle: backlash applied, clamped to the range. */
+	/** Value angle: backlash and the value play (0.008 rad, see the engine) applied, clamped to the range. */
 	angle: number
 	/** Unclamped angle (shows overscroll past a wall). */
 	rawAngle: number

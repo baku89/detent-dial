@@ -1,9 +1,11 @@
 import {describe, expect, it} from 'vitest'
 import {Engine} from '../src/lib/engine'
+import * as params from '../src/lib/params'
 import {makeProfile, toWire, energyToTorque, torqueToEnergy} from '../src/lib/profile'
 import {Global, PF, SF, TF} from '../src/lib/protocol'
-import {shapeEnergy, shapes} from '../src/lib/shapes'
+import {bias, shapeEnergy, shapes, type ShapeName, type ShapeValues} from '../src/lib/shapes'
 import {sampleSpeedBezier, speedBezierGain, type SpeedBezier} from '../src/lib/speedCurve'
+import {build, fromPreset, presets} from '../src/demo/composer'
 
 const DT = 0.001
 
@@ -65,13 +67,18 @@ describe('engine', () => {
 		expect(e.update(0.25 * period, 0, DT)).toBeCloseTo(-0.5, 2) // peak = strength
 	})
 
-	it('caps the stiffness at G_MAX_SLOPE', () => {
+	it('caps the stiffness at G_MAX_SLOPE where the landscape is steeper, not the whole landscape', () => {
 		const period = 0.05
 		const e = engine({period, strength: 1, energy: shapes.sine})
-		// Uncapped peak would be 1; the cap leaves max_slope / (2 pi / period).
+		expect(e.effectiveGain(0)).toBeCloseTo(1, 4)
+		// Near the detent the spring is the cap (3 per rad), not the sine's 2 pi / period.
+		const x = 0.02 * period
+		expect(Math.abs(e.tableTorque(x)) / x).toBeCloseTo(3, 1)
+		// A quarter period out the capped ramp has reached 3 x a quarter period. Scaling the
+		// whole table down left only 3 / (2 pi / period) there, 0.64 of it.
 		const peak = Math.abs(e.update(0.25 * period, 0, DT))
-		expect(peak).toBeLessThan(0.03)
-		expect(peak).toBeCloseTo(3 / ((2 * Math.PI) / period), 2)
+		expect(peak).toBeLessThanOrEqual(3 * 0.25 * period * 1.01)
+		expect(peak).toBeGreaterThan(0.95 * 3 * 0.25 * period)
 	})
 
 	it('ignores non-restoring steps when capping the stiffness', () => {
@@ -81,8 +88,20 @@ describe('engine', () => {
 		const e = engine({period: 2, strength: 0.5, torque})
 		// Restoring slope is 2 per period = 1 ratio/rad at strength 1: under the cap of 3.
 		expect(e.effectiveGain(0)).toBeCloseTo(0.5, 2)
+		expect(e.tableTorque(0.5)).toBeCloseTo(-0.5, 2)
+		// Here the jump itself is restoring: only it is cut down to the cap (3 / 0.5 = 6 per rad
+		// of table), and the gentle rest keeps its torque.
 		const mirrored = engine({period: 2, strength: 0.5, torque: torque.map(t => -t)})
-		expect(mirrored.effectiveGain(0)).toBeLessThan(0.1) // here the jump itself is restoring, so it is capped
+		expect(mirrored.effectiveGain(0)).toBeCloseTo(0.5, 2)
+		expect(mirrored.tableTorque(0.5)).toBeCloseTo(0.5, 2)
+		let steepest = 0
+		for (let a = 0; a < 2; a += 0.001) {
+			const s = {slope: 0}
+			mirrored.tableTorque(a, s)
+			steepest = Math.max(steepest, -s.slope)
+		}
+		expect(steepest * 0.5).toBeLessThanOrEqual(3 * 1.001)
+		expect(steepest * 0.5).toBeGreaterThan(2.9)
 	})
 
 	it('sums overlapping pulses', () => {
@@ -207,7 +226,7 @@ describe('engine', () => {
 		// follows once the knob is further away than 0.1 rad.
 		expect(e.angle).toBe(1)
 		for (let i = 0; i < 4000; i++) e.update(1.2, 0, DT)
-		expect(e.angle).toBeCloseTo(0.8, 4)
+		expect(e.angle).toBeCloseTo(0.804, 4) // behind the knob by half the value play
 	})
 
 	it('index changes with hysteresis', () => {
@@ -250,7 +269,8 @@ describe('engine', () => {
 
 	it('backlash: the landscape lets go inside the play and takes hold again smoothly', () => {
 		// Sine detents, 0.5 rad period, 0.2 rad of play. Push up the slope of a detent.
-		const p = {period: 0.5, strength: 0.5, energy: shapes.sine, backlash: 0.2}
+		// (Under the stiffness cap of 3: a stiffer landscape needs a longer ramp to take hold.)
+		const p = {period: 0.5, strength: 0.2, energy: shapes.sine, backlash: 0.2}
 		const e = engine(p)
 		const bare = engine({...p, backlash: 0})
 		let t = 0
@@ -419,6 +439,7 @@ describe('engine', () => {
 	it('dry friction is a position-based bristle', () => {
 		// Helper sets max slope 3 and torque limit 1: reach = 0.3 / 3 = 0.1 rad.
 		const e = engine({coulomb: 0.3})
+		e.setGlobal(Global.SUPPLY_RMS, 0) // dragged for seconds at full friction: the supply budget would cut it
 		// Held still inside the reach: a restoring torque below the friction level.
 		expect(e.update(0.05, 0, DT)).toBeCloseTo(-0.15)
 		expect(e.update(-0.05, 0, DT)).toBeCloseTo(0.15)
@@ -566,6 +587,7 @@ describe('engine', () => {
 			return t
 		}
 		const e = engine({driveSpeed: 3.5, driveTorque: 0.2})
+		e.setGlobal(Global.SUPPLY_RMS, 0) // held still for seconds against the clutch: the supply budget would cut it
 		// The rotor's own drag (0.032 + 0.0038 per rad/s) is cancelled by 85% in the
 		// direction the knob moves, towards the target at a standstill.
 		const drag = (v: number) => 0.032 + 0.0038 * v
@@ -581,6 +603,7 @@ describe('engine', () => {
 		expect(Math.abs(run(engine({driveSpeed: 3.5, driveTorque: 0.2}), 3.5) - cancel(3.5))).toBeLessThan(0.02)
 		// What the drag model misses the integral makes up, inside the limit.
 		const worn = engine({driveSpeed: 3.5, driveTorque: 0.2})
+		worn.setGlobal(Global.SUPPLY_RMS, 0)
 		expect(run(worn, 3.3, 8000)).toBeCloseTo(limit + cancel(3.3), 2)
 		// Scratched backwards hard: the clutch limit, and the drag is cancelled the
 		// way the hand moves it, so the hand does not also fight the rotor.
@@ -617,6 +640,7 @@ describe('engine', () => {
 	it('power guard: torque that opposes the motion is cut as the speed rises', () => {
 		const e = new Engine()
 		expect(e.global(Global.BRAKE_DERATE)).toBeCloseTo(0.006)
+		e.setGlobal(Global.SUPPLY_RMS, 0) // full braking for seconds: the supply budget would cut it
 		expect(e.setProfile(toWire(makeProfile({viscous: 1, initialAngle: 0})), 0)).toBe(true)
 		const run = (v: number) => {
 			let t = 0
@@ -802,36 +826,52 @@ describe('the hooke shape', () => {
 			expect(Math.abs(w.table[n / 2])).toBeLessThanOrEqual(2)
 		}
 	})
-	it('at tip 0.5 it is the crest shape', () => {
+	it('at tip 0.5 it is a triangle-wave torque (piecewise parabolic energy)', () => {
+		const crest = (p: number) => {
+			const d = Math.min(p - Math.floor(p), Math.ceil(p) - p)
+			return d < 0.25 ? 2 * d * d : 0.25 - 2 * (0.5 - d) ** 2
+		}
+		const crestSlope = (p: number) => {
+			const f = p - Math.floor(p)
+			const d = Math.min(f, 1 - f)
+			return (d < 0.25 ? 4 * d : 4 * (0.5 - d)) * (f < 0.5 ? 1 : -1)
+		}
 		const a = toWire(makeProfile({period: 0.5, strength: 1, energy: shapeEnergy('hooke', {tip: 0.5})}))
-		const b = toWire(makeProfile({period: 0.5, strength: 1, energy: shapes.crest}))
+		const b = toWire(makeProfile({period: 0.5, strength: 1, energy: crest, energySlope: crestSlope}))
 		expect(Math.max(...Array.from(a.table, (v, i) => Math.abs(v - b.table[i])))).toBeLessThanOrEqual(1)
 	})
-	it('under the stiffness cap it takes more strength than crest: only its restoring slope counts', () => {
-		// Usable strength = cap / steepest restoring slope. Crest peaks a quarter period
-		// out (slope 4 / period), hooke at (1 - tip) / 2 of it (slope 2 / (1 - tip) / period).
-		const usable = (detents: number, energy: (p: number) => number) => {
+	it('under the stiffness cap the steep stretches are cut, not the whole landscape: hooke keeps the most torque', () => {
+		const peak = (detents: number, energy: (p: number) => number) => {
 			const e = new Engine() // device defaults: stiffness cap 8, torque limit 0.5
-			e.setProfile(toWire(makeProfile({period: (2 * Math.PI) / detents, strength: 1, energy, initialAngle: 0})), 0)
-			return e.effectiveGain(0)
+			const period = (2 * Math.PI) / detents
+			e.setProfile(toWire(makeProfile({period, strength: 1, energy, initialAngle: 0})), 0)
+			let pk = 0
+			for (let i = 0; i <= 1000; i++) {
+				const a = (i / 1000) * period
+				pk = Math.max(pk, Math.abs(e.effectiveGain(a) * e.tableTorque(a)))
+			}
+			return {pk, gain: e.effectiveGain(0)}
 		}
-		const got = [24, 12].map(n => [usable(n, shapes.crest), usable(n, shapeEnergy('hooke')), usable(n, shapeEnergy('hooke', {tip: 0}))])
-		// Measured: crest 0.46 and hooke 0.83 at 24 per turn, 0.92 and 1 at 12 (the same with tip 0).
-		// 24 per turn: crest is capped at about half strength, hooke at nearly all of it.
-		expect(got[0][0]).toBeGreaterThan(0.4)
-		expect(got[0][0]).toBeLessThan(0.56)
-		expect(got[0][1]).toBeGreaterThan(1.7 * got[0][0])
-		// 12 per turn: crest just touches the cap, hooke is not capped.
-		expect(got[1][0]).toBeGreaterThan(0.85)
-		expect(got[1][1]).toBeCloseTo(1, 2)
+		const got = [24, 12].map(n => [peak(n, shapeEnergy('hooke', {tip: 0.5})), peak(n, shapeEnergy('hooke')), peak(n, shapeEnergy('sine'))])
+		// Measured at 24 per turn: crest (tip 0.5) 0.69, hooke 0.92, sine 0.75 of full torque.
+		// Scaling the whole table down gave 0.46, 0.83 and 0.32. At 12 per turn all reach 1.
+		for (const row of got) for (const g of row) expect(g.gain).toBeCloseTo(1, 4)
+		expect(got[0][1].pk).toBeGreaterThan(got[0][0].pk)
+		expect(got[0][1].pk).toBeGreaterThan(got[0][2].pk)
+		expect(got[0][0].pk).toBeGreaterThan(0.6)
+		expect(got[0][2].pk).toBeGreaterThan(0.7)
+		for (const g of got[1]) expect(g.pk).toBeCloseTo(1, 2)
 	})
 })
 
 describe('reverse', () => {
-	for (const name of ['ratchet', 'cam'] as const) {
+	for (const [name, values] of [
+		['ratchet', {}],
+		['cam', {rise: 0.93, curve: 1.6}],
+	] as const) {
 		it(`${name} reversed is the mirror image, with the detent still at phase 0`, () => {
-			const fwd = shapeEnergy(name)
-			const rev = shapeEnergy(name, {reverse: 1})
+			const fwd = shapeEnergy('ratchet', values)
+			const rev = shapeEnergy('ratchet', {...values, reverse: 1})
 			for (let i = 0; i < 40; i++) expect(rev(i / 40)).toBeCloseTo(fwd(-i / 40), 12)
 			expect(rev(0)).toBeCloseTo(0, 12)
 			// Forward climbs slowly clockwise; reversed climbs slowly counterclockwise.
@@ -890,5 +930,247 @@ describe('speed Bezier', () => {
 		expect(t.fadeCurve[31]).toBeCloseTo(1, 5)
 		// One that ends level stops at its end.
 		expect(sampleSpeedBezier(b).fadeCurveSpeed).toBeCloseTo(8, 5)
+	})
+})
+
+describe('sine gamma', () => {
+	it('bias is a smooth gamma: through 0 and 1, identity at 0, +t and -t point symmetric, finite end slopes', () => {
+		for (let x = 0; x <= 1; x += 0.05) expect(bias(x, 0)).toBeCloseTo(x, 12)
+		for (const g of [-1, -0.5, 0.5, 1]) {
+			expect(bias(0, g)).toBeCloseTo(0, 12)
+			expect(bias(1, g)).toBeCloseTo(1, 12)
+			for (let x = 0; x <= 1; x += 0.05) expect(bias(x, -g)).toBeCloseTo(1 - bias(1 - x, g), 12)
+			if (g > 0) expect(bias(0.5, g)).toBeLessThan(0.5) // sags like a gamma above 1
+			const b = (1 - 0.9 * g) / 2
+			const h = 1e-6
+			expect(bias(h, g) / h / (b / (1 - b))).toBeCloseTo(1, 4)
+			expect((1 - bias(1 - h, g)) / h / ((1 - b) / b)).toBeCloseTo(1, 4)
+		}
+	})
+	it('the torque stays continuous and is zero at the detent and at the top', () => {
+		for (const gamma of [-1, -0.5, 0.5, 1])
+			for (const flats of [{}, {bottom: 0.3}, {top: 0.3}] as ShapeValues[]) {
+				const e = shapeEnergy('sine', {...flats, gamma})
+				const slope = (p: number, h = 1e-5) => (e(p + h) - e(p - h)) / (2 * h)
+				expect(Math.abs(slope(0))).toBeLessThan(1e-6)
+				expect(Math.abs(slope(0.5))).toBeLessThan(1e-6)
+				// No jump anywhere: the biggest step between neighbouring slopes halves with the step
+				// (a jump would not shrink), and is a small share of the steepest slope.
+				const jump = (n: number) => {
+					let worst = 0
+					for (let i = 0; i < n; i++) worst = Math.max(worst, Math.abs(slope((i + 1) / n) - slope(i / n)))
+					return worst
+				}
+				const coarse = jump(2000)
+				const fine = jump(4000)
+				expect(fine / coarse).toBeGreaterThan(0.4)
+				expect(fine / coarse).toBeLessThan(0.6)
+				let steepest = 0
+				for (let i = 0; i < 4000; i++) steepest = Math.max(steepest, Math.abs(slope(i / 4000)))
+				expect(fine / steepest).toBeLessThan(0.02)
+			}
+	})
+	it('above 0 the well rests wider, below 0 it is narrower, and -g is +g upside down', () => {
+		const at = (gamma: number, p = 0.15) => shapeEnergy('sine', {gamma})(p)
+		expect(at(0.5)).toBeLessThan(at(0))
+		expect(at(-0.5)).toBeGreaterThan(at(0))
+		for (let p = 0; p <= 0.5; p += 0.05) expect(at(-0.6, p)).toBeCloseTo(-at(0.6, 0.5 - p), 12)
+	})
+})
+
+describe('coming to rest', () => {
+	// The knob held still at `at` (friction holds it there): where the value settles.
+	const settle = (energy: (p: number) => number, at: number, period = 0.5) => {
+		const e = new Engine()
+		e.setProfile(toWire(makeProfile({period, strength: 0.05, energy, initialAngle: 0})), 0)
+		for (let t = 0; t < 3; t += DT) e.update(at, 0, DT)
+		return e.angle
+	}
+	const period = 0.5
+	it('without a flat bottom: the bottom of the valley, from either side', () => {
+		const sine = shapeEnergy('sine')
+		expect(settle(sine, 0.2 * period)).toBeCloseTo(0, 4)
+		expect(settle(sine, -0.2 * period)).toBeCloseTo(0, 4)
+		expect(settle(sine, 0.35 * period)).toBeCloseTo(0, 3)
+	})
+	it('with a flat bottom: nothing on the flat, the edge of the flat from a slope', () => {
+		const flat = shapeEnergy('sine', {bottom: 0.5}) // flat from -0.25 to 0.25 of the period
+		expect(settle(flat, 0.1 * period)).toBeCloseTo(0.1 * period, 4)
+		expect(settle(flat, -0.2 * period)).toBeCloseTo(-0.2 * period, 4)
+		// The edge as the table has it: within a sample (the torque is the energy's difference).
+		const sample = period / 64
+		expect(Math.abs(settle(flat, 0.3 * period) - 0.25 * period)).toBeLessThanOrEqual(sample + 1e-6)
+		expect(Math.abs(settle(flat, -0.3 * period) + 0.25 * period)).toBeLessThanOrEqual(sample + 1e-6)
+		// Short of the edge, still on the slope: it does not go on into the flat.
+		expect(Math.abs(settle(flat, 0.3 * period))).toBeGreaterThan(0.2 * period)
+	})
+	it('a ratchet still reads the exact detent', () => {
+		expect(settle(shapeEnergy('ratchet'), 0.1 * period)).toBeCloseTo(0, 6)
+	})
+})
+
+describe('shape slopes', () => {
+	const cases: [ShapeName, ShapeValues][] = [
+		['sine', {}],
+		['sine', {bottom: 0.3}],
+		['sine', {top: 0.5, gamma: -0.6}],
+		['sine', {bottom: 0.2, top: 0.2, gamma: 0.8}],
+		['hooke', {}],
+		['hooke', {tip: 0.5}],
+		['ratchet', {}],
+		['ratchet', {rise: 0.93, curve: 1.6, reverse: 1}],
+		['rough', {grain: 7, seed: 11}],
+		['rough', {grain: 20.5, seed: 3}],
+	]
+	it('match the difference of the energy everywhere but at kinks', () => {
+		for (const [name, values] of cases) {
+			const e = shapeEnergy(name, values)
+			const h = 1e-6
+			let worst = 0
+			let scale = 0
+			for (let i = 0; i < 997; i++) {
+				const p = (i + 0.37) / 997
+				const num = (e(p + h) - e(p - h)) / (2 * h)
+				if (Math.abs(num - (e(p + 1e-4) - e(p - 1e-4)) / 2e-4) > 0.01 * (1 + Math.abs(num))) continue // a kink nearby
+				worst = Math.max(worst, Math.abs(e.slope(p) - num))
+				scale = Math.max(scale, Math.abs(num))
+			}
+			expect(worst / scale, `${name} ${JSON.stringify(values)}`).toBeLessThan(1e-4)
+		}
+	})
+	it('give the table the difference gave, and a flat bottom that ends where the shape says', () => {
+		const wire = (energy: (p: number) => number) => toWire(makeProfile({period: 0.5, strength: 1, energy}))
+		// A smooth shape: the same table within a step of rounding.
+		const sine = shapeEnergy('sine', {gamma: 0.5})
+		const a = wire(sine).table
+		const b = wire((p: number) => sine(p)).table // no slope: differenced
+		expect(Math.max(...Array.from(a, (v, i) => Math.abs(v - b[i])))).toBeLessThanOrEqual(2)
+		// Flat from -0.25 to 0.25 of the period: samples 0..16 are zero and 17 is not.
+		const flat = wire(shapeEnergy('sine', {bottom: 0.5})).table
+		for (let i = 0; i <= 16; i++) expect(flat[i]).toBe(0)
+		expect(flat[17]).not.toBe(0)
+	})
+})
+
+describe('texture', () => {
+	it('a knob let go on a texture stays where it is: no rest target, no idle correction', () => {
+		const settle = (texture: boolean) => {
+			const e = new Engine()
+			e.setProfile(toWire(makeProfile({period: 0.5, strength: 0.05, energy: shapeEnergy('sine'), initialAngle: 0, texture})), 0)
+			for (let t = 0; t < 3; t += DT) e.update(0.1, 0, DT)
+			return [e.angle, e.rawAngle]
+		}
+		expect(settle(false)[0]).toBeCloseTo(0, 4) // a detent: to the bottom
+		const [angle, raw] = settle(true)
+		expect(angle).toBeCloseTo(0.096, 4) // where the knob is, within the value play
+		expect(raw).toBeCloseTo(0.1, 6) // the coordinate did not move under it either
+	})
+	it('the composer marks rough as a texture', () => {
+		const flags = (name: string) => toWire(build(fromPreset(presets.find(p => p.name === name)!), true, true).binding.profile).flags
+		expect(flags('Sandpaper') & PF.TEXTURE).toBe(PF.TEXTURE)
+		expect(flags('Gravel') & PF.TEXTURE).toBe(PF.TEXTURE)
+		expect(flags('Coarse') & PF.TEXTURE).toBe(0)
+	})
+})
+
+describe('supply budget', () => {
+	// A hand holding the knob against the torque: angle fixed, the engine pushes back.
+	const hold = (e: Engine, at: number, seconds: number, v = 0) => {
+		let t = 0
+		let flags = 0
+		for (let s = 0; s < seconds; s += DT) {
+			t = e.update(at, v, DT)
+			flags |= e.flags
+		}
+		return {t, flags}
+	}
+	const wall = () => {
+		const e = new Engine()
+		e.setProfile(toWire(makeProfile({bounded: true, minAngle: 0, maxAngle: 1, endStiffness: 12, initialAngle: 0.5})), 0)
+		return e
+	}
+	it('a push held against a wall comes down to the budget, and comes back after', () => {
+		const e = wall()
+		expect(e.global(Global.SUPPLY_RMS)).toBeCloseTo(0.2)
+		// Pressed well past the end: the wall asks for the full 0.5.
+		const first = hold(e, 1.3, 0.03)
+		expect(Math.abs(first.t)).toBeGreaterThan(0.45) // a short push stays whole
+		expect(first.flags & SF.SUPPLY).toBe(0)
+		const later = hold(e, 1.3, 5)
+		expect(Math.abs(later.t)).toBeCloseTo(0.2, 2)
+		expect(later.flags & SF.SUPPLY).toBe(SF.SUPPLY)
+		// Let go: after a few seconds the full torque is back.
+		hold(e, 0.5, 4)
+		expect(Math.abs(hold(e, 1.3, 0.05).t)).toBeGreaterThan(0.45)
+	})
+	it('counts the back-EMF: driving with the motion draws less than braking against it', () => {
+		const ke = new Engine().global(Global.ROTOR_DRAG_SPEED)
+		const run = (sign: number) => {
+			const e = new Engine()
+			e.setProfile(toWire(makeProfile({driveSpeed: 20 * sign, driveTorque: 0.3, initialAngle: 0})), 0)
+			let t = 0
+			for (let s = 0; s < 3; s += DT) t = e.update(0, 20, DT)
+			return Math.abs(t)
+		}
+		// Pushing along at 20 rad/s the current is the torque less ke * 20; against it, plus.
+		expect(run(1)).toBeGreaterThan(run(-1))
+		expect(run(1) - ke * 20).toBeLessThanOrEqual(0.2 + 1e-3)
+	})
+	it('0 turns it off', () => {
+		const e = wall()
+		e.setGlobal(Global.SUPPLY_RMS, 0)
+		expect(Math.abs(hold(e, 1.3, 3).t)).toBeGreaterThan(0.45)
+	})
+})
+
+describe('value play: a value read from the angle only moves when the knob is turned', () => {
+	// Angle noise of 0.0042 rad peak to peak (0.24 deg), and a velocity reading that keeps
+	// the rest hold from coming in: a hand lying on the knob.
+	const noisy = (e: Engine, at: number, ms: number, seed = 1) => {
+		const seen = new Set<number>()
+		let r = seed
+		for (let i = 0; i < ms; i++) {
+			r = (r * 1664525 + 1013904223) >>> 0
+			const n = (r / 2 ** 32 - 0.5) * 0.0042
+			e.update(at + n, 0.6, DT)
+			seen.add(e.angle)
+		}
+		return seen
+	}
+	for (const lib of [true, false]) {
+		it(`a held knob with sensor noise reports one angle, the one it was given (${lib ? 'binding default' : 'engine alone'})`, () => {
+			const b = params.number({min: 1, max: 20000, step: 0, sweep: (2 * Math.PI) / 3, value: 1234, feel: lib ? {} : {backlash: 0}})
+			const wire = toWire(b.profile)
+			const e = new Engine()
+			e.setProfile(wire, 517.3) // a raw angle far from 0, where float32 is coarse
+			const seen = noisy(e, 517.3, 3000)
+			expect(e.resting).toBe(false)
+			expect([...seen]).toEqual([wire.initialAngle])
+			expect(b.toValue({angle: e.angle, index: e.index})).toBe(1234)
+		})
+	}
+	it('follows a real turn, half the play behind, and gives the play back on a reversal', () => {
+		const e = engine({})
+		e.update(0.1, 0.6, DT)
+		expect(e.angle).toBeCloseTo(0.096, 6)
+		e.update(0.095, -0.6, DT)
+		expect(e.angle).toBeCloseTo(0.096, 6) // inside the play
+		e.update(0.05, -0.6, DT)
+		expect(e.angle).toBeCloseTo(0.054, 6)
+	})
+	it('coming to rest does not move the value, and neither does the noise after it', () => {
+		const e = engine({})
+		e.update(0.1, 0.6, DT)
+		const a = e.angle
+		for (let i = 0; i < 500; i++) e.update(0.1, 0, DT)
+		expect(e.resting).toBe(true)
+		expect(e.angle).toBe(a)
+		const seen = noisy(e, 0.1, 2000)
+		expect([...seen]).toEqual([a])
+	})
+	it('a smooth endless binding carries the play, one with detents does not', () => {
+		expect(params.endless().profile.backlash).toBe(0.008)
+		expect(params.endless({detentsPerRev: 24}).profile.backlash).toBe(0)
+		expect(params.number({min: 0, max: 1, step: 0.1}).profile.backlash).toBe(0)
 	})
 })

@@ -26,7 +26,7 @@ CommTask::CommTask(const uint8_t task_core, MotorTask& motor_task, Configuration
     tx_mutex_ = xSemaphoreCreateMutex();
     log_queue_ = xQueueCreate(16, sizeof(LogLine));
     assert(tx_mutex_ != NULL && log_queue_ != NULL);
-    Engine defaults;
+    static Engine defaults;  // static: too big for a stack
     for (uint8_t i = 0; i < G_COUNT; i++) globals_[i] = defaults.global(i);
     // memset, not assignment: the structs are compared and checksummed byte by byte, padding included.
     memset(&feel_, 0, sizeof(feel_));
@@ -271,7 +271,8 @@ void CommTask::handleFrame(uint8_t type, const uint8_t* p, size_t len) {
             memcpy(&v, p + 2, 4);
             uint8_t status = 1;
             if (id < G_COUNT && std::isfinite(v)) {
-                Engine check;  // reuse the engine's clamping rules
+                // Reuse the engine's clamping rules. Static: an Engine (tables and all) is too big for this task's stack.
+                static Engine check;
                 check.setGlobal(id, v);
                 globals_[id] = check.global(id);
                 motor_task_.setGlobal(id, v);

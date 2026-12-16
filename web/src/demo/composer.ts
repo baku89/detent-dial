@@ -3,7 +3,7 @@
 // Copyright 2026 Baku Hashimoto. MIT.
 
 import type {ToyId} from './toys'
-import {autoMarkOffset, makeProfile, sampleSpeedBezier, params, shapeEnergy, shapeValues, well, type Binding, type Profile, type ShapeName, type ShapeValues, type SpeedBezier, type State} from '../lib'
+import {autoMarkOffset, makeProfile, MAX_TABLE, sampleSpeedBezier, params, shapeEnergy, shapeValues, well, type Binding, type Profile, type ShapeName, type ShapeValues, type SpeedBezier, type State} from '../lib'
 
 export type ParamType =
 	| 'number'
@@ -223,6 +223,16 @@ export type Feel = Record<FeelKey, number>
 export type HostPattern = 'metronome' | 'heartbeat' | 'morse' | ToyId
 
 export const EDITOR_SAMPLES = 64
+/**
+ * Samples per period of a shape: EDITOR_SAMPLES, but a `rough` finer than 16
+ * grains gets 4 samples a bump, up to the whole table (MAX_TABLE). Up to 16 the
+ * table stays what it was: more samples would resolve steeper bumps, which the
+ * stiffness cap answers by weakening the whole texture.
+ */
+export function shapeSampleCount(name: ShapeName, values: ShapeValues = {}): number {
+	if (name !== 'rough') return EDITOR_SAMPLES
+	return Math.min(MAX_TABLE, Math.max(EDITOR_SAMPLES, 4 * Math.ceil(shapeValues(name, values).grain)))
+}
 
 export interface Composer {
 	type: ParamType
@@ -230,7 +240,7 @@ export interface Composer {
 	shape: ShapeName | 'custom'
 	/** Coefficients of the shape (grain of `rough`, width of `notch`), by key. */
 	shapeOpts: ShapeValues
-	/** One period of energy, EDITOR_SAMPLES values in -1..1, detent at index 0. */
+	/** One period of energy in -1..1 (shapeSampleCount values, or EDITOR_SAMPLES once drawn by hand), detent at index 0. */
 	samples: number[]
 	feel: Feel
 	/** Pulses sent by the page on a timer (dial.pulse). */
@@ -269,13 +279,30 @@ export const copyCurve = (b: SpeedBezier): SpeedBezier => b.map(p => [p[0], p[1]
 
 const DEG = Math.PI / 180
 
-export function shapeSamples(name: ShapeName, values: ShapeValues = {}): number[] {
+/** A shape sampled for the composer, and the 2 / (hi - lo) that scaled it into -1..1. */
+function sampleShape(name: ShapeName, values: ShapeValues) {
 	const energy = shapeEnergy(name, values)
-	const raw = Array.from({length: EDITOR_SAMPLES}, (_, i) => energy(i / EDITOR_SAMPLES))
+	const n = shapeSampleCount(name, values)
+	const raw = Array.from({length: n}, (_, i) => energy(i / n))
 	const lo = Math.min(...raw)
 	const hi = Math.max(...raw)
-	if (hi - lo < 1e-9) return raw.map(() => 0)
-	return raw.map(v => ((v - lo) / (hi - lo)) * 2 - 1)
+	return {energy, raw, lo, scale: hi - lo < 1e-9 ? 0 : 2 / (hi - lo)}
+}
+
+export function shapeSamples(name: ShapeName, values: ShapeValues = {}): number[] {
+	const {raw, lo, scale} = sampleShape(name, values)
+	return raw.map(v => (scale === 0 ? 0 : (v - lo) * scale - 1))
+}
+
+/**
+ * dE/dphase of the composer's samples, written out. None for a shape drawn by
+ * hand, and none for rough: at 4 samples a bump the difference of its samples
+ * smooths it, and Gravel and Sandpaper were tuned on that table.
+ */
+export function composerSlope(c: Composer): ((p: number) => number) | null {
+	if (c.shape === 'custom' || c.shape === 'rough') return null
+	const {energy, scale} = sampleShape(c.shape, c.shapeOpts)
+	return (p: number) => energy.slope(p) * scale
 }
 
 const num = (v: unknown, fallback: number) => {
@@ -495,6 +522,10 @@ export function build(c: Composer, withFeel: boolean, initial: boolean): Built {
 	}
 	binding.profile.color = c.color
 	binding.profile.markOffset = c.markOffset * DEG
+	// Rough is a texture: a knob let go on it stays where it is.
+	if (usesShape && c.shape === 'rough') binding.profile.texture = true
+	// The table from the shape's own derivative, where the binding took the composer's samples as they are.
+	if (binding.profile.energy === energy) binding.profile.energySlope = composerSlope(c) ?? undefined
 	return {binding, format, usesShape, frame}
 }
 
@@ -580,12 +611,11 @@ export const presets: Preset[] = [
 	// ---- Detents
 	{name: 'Coarse', icon: 'mdi:sine-wave', note: 'coarse detents: 12 per turn, firm', category: 'detents', type: 'endless', opts: {detentsPerRev: 12}, shape: 'sine', feel: {strength: 0.8, viscous: 0.006}, markOffset: 0},
 	{name: 'Fine clicks', icon: 'mdi:dots-horizontal', note: '72 per turn, ticks', category: 'detents', type: 'endless', opts: {detentsPerRev: 72}, shape: 'sine', feel: {strength: 0.6, clickAmp: 0.35, clickMs: 3, viscous: 0.004}, markOffset: 0},
-	{name: 'Notches', icon: 'mdi:square-wave', note: 'free travel, narrow wells', category: 'detents', type: 'endless', opts: {detentsPerRev: 10}, shape: 'notch', feel: {strength: 0.8, viscous: 0.008}, markOffset: 0},
+	{name: 'Notches', icon: 'mdi:square-wave', note: 'free travel, narrow wells', category: 'detents', type: 'endless', opts: {detentsPerRev: 10}, shape: 'sine', shapeOpts: {top: 0.62}, feel: {strength: 0.8, viscous: 0.008}, markOffset: 0},
 	{name: 'Hooke', icon: 'mdi:chart-line-variant', note: "Hooke's law: the pull grows in proportion to the distance from the detent, then snaps over the top", category: 'detents', type: 'endless', opts: {detentsPerRev: 12}, shape: 'hooke', feel: {strength: 0.8, viscous: 0.008}, markOffset: 0},
 	{name: 'Ratchet', icon: 'mdi:sawtooth-wave', note: 'easy one way, steep back', category: 'detents', type: 'endless', opts: {detentsPerRev: 16}, shape: 'ratchet', feel: {strength: 0.9, viscous: 0.004}, markOffset: 0},
-	{name: 'Two-scale', icon: 'mdi:ruler', note: 'big detents with three sub-ticks between', category: 'detents', type: 'endless', opts: {detentsPerRev: 8}, shape: 'twoScale', feel: {strength: 0.8, viscous: 0.006}, markOffset: 0},
-	{name: 'Cam', icon: 'mdi:chart-bell-curve-cumulative', note: 'slow climb, then it drops off the edge', category: 'detents', type: 'endless', opts: {detentsPerRev: 8}, shape: 'cam', feel: {strength: 0.8, viscous: 0.006}, markOffset: 0},
-	{name: 'Safe dial', icon: 'mdi:safe', note: 'sparse heavy stops, dry drag, faint ticks', category: 'detents', type: 'endless', opts: {detentsPerRev: 20}, shape: 'notch', feel: {strength: 0.9, coulomb: 0.08, clickAmp: 0.15, clickMs: 3, viscous: 0.006}, markOffset: 0},
+	{name: 'Cam', icon: 'mdi:chart-bell-curve-cumulative', note: 'slow climb, then it drops off the edge', category: 'detents', type: 'endless', opts: {detentsPerRev: 8}, shape: 'ratchet', shapeOpts: {rise: 0.93, curve: 1.6}, feel: {strength: 0.8, viscous: 0.006}, markOffset: 0},
+	{name: 'Safe dial', icon: 'mdi:safe', note: 'sparse heavy stops, dry drag, faint ticks', category: 'detents', type: 'endless', opts: {detentsPerRev: 20}, shape: 'sine', shapeOpts: {top: 0.62}, feel: {strength: 0.9, coulomb: 0.08, clickAmp: 0.15, clickMs: 3, viscous: 0.006}, markOffset: 0},
 	{name: 'Loose gear', icon: 'mdi:cog-outline', note: 'backlash: rattles free in the play, then bites', category: 'detents', type: 'endless', opts: {detentsPerRev: 18}, shape: 'sine', feel: {backlash: 5, strength: 0.5, coulomb: 0.08, viscous: 0.02}, markOffset: 0},
 	{name: 'Washboard', icon: 'mdi:waves', note: '120 shallow ridges per turn', category: 'detents', type: 'endless', opts: {detentsPerRev: 120}, shape: 'sine', feel: {strength: 0.5, viscous: 0.004}, markOffset: 0},
 
@@ -599,7 +629,7 @@ export const presets: Preset[] = [
 	{name: 'Molasses', icon: 'mdi:beaker-outline', note: 'the thickest drag, and it holds on at rest', category: 'smooth', type: 'endless', opts: freeEndless, feel: {viscous: 0.1, coulomb: 0.06}, markOffset: 0},
 	{name: 'Felt', icon: 'mdi:hand-back-right-outline', note: 'a light constant rub, the same at any speed', category: 'smooth', type: 'endless', opts: freeEndless, feel: {viscous: 0, coulomb: 0.1}, markOffset: 0},
 	{name: 'Dry friction', icon: 'mdi:hand-back-right', note: 'a heavy constant rub, stays put', category: 'smooth', type: 'number', opts: {min: 0, max: 100, step: 0, sweep: 270, ends: 'hard'}, feel: {coulomb: 0.25, viscous: 0}, markOffset: -135},
-	{name: 'Sticky', icon: 'mdi:sticker-outline', note: 'stick and slip: grips, lets go, grips', category: 'smooth', type: 'endless', opts: {detentsPerRev: 90}, shape: 'notch', feel: {strength: 0.3, coulomb: 0.26, viscous: 0.004}, markOffset: 0},
+	{name: 'Sticky', icon: 'mdi:sticker-outline', note: 'stick and slip: grips, lets go, grips', category: 'smooth', type: 'endless', opts: {detentsPerRev: 90}, shape: 'sine', shapeOpts: {top: 0.62}, feel: {strength: 0.3, coulomb: 0.26, viscous: 0.004}, markOffset: 0},
 	{name: 'Lead', icon: 'mdi:weight', note: 'heavy to start and to stop', category: 'smooth', type: 'endless', opts: freeEndless, feel: {viscous: 0.01, inertia: 0.0015}, markOffset: 0},
 	{name: 'Flywheel', icon: 'mdi:ship-wheel', note: 'very heavy, and a flick keeps it spinning', category: 'smooth', type: 'endless', opts: freeEndless, feel: {viscous: 0, inertia: 0.003, flyEngage: 5, flyCoupling: 0.05, flyDecay: 0.6}, markOffset: 0},
 	{name: 'Ice', icon: 'mdi:snowflake', note: 'a flick glides on and on. Press down to brake', category: 'smooth', type: 'endless', opts: freeEndless, feel: {flyEngage: 5, flyCoupling: 0.05, flyDecay: 0.05, viscous: 0}, view: 'scroll', markOffset: 0},
@@ -629,13 +659,13 @@ export const presets: Preset[] = [
 	{name: 'Gravel', icon: 'mdi:dots-grid', note: 'coarse irregular bumps', category: 'texture', type: 'endless', opts: {detentsPerRev: 4}, shape: 'rough', shapeOpts: {grain: 7, seed: 11}, feel: {strength: 0.6, viscous: 0.006}, markOffset: 0},
 
 	// ---- Switches
-	{name: 'Toggle', icon: 'mdi:toggle-switch-outline', note: 'a toggle switch: two positions, snap', category: 'switch', type: 'boolean', shape: 'crest', markOffset: -17},
-	{name: 'Selector', icon: 'mdi:format-list-bulleted', note: '5 options, plateau steps', category: 'switch', type: 'enum', shape: 'plateau', feel: {strength: 0.9}, markOffset: -60},
-	{name: 'Heavy rotary', icon: 'mdi:knob', note: 'a heavy rotary switch: four positions, wide rests, a big clunk', category: 'switch', type: 'enum', opts: {labels: 'Off, Low, Mid, High', pitch: 45}, shape: 'plateau', feel: {strength: 1, clickAmp: 0.5, clickMs: 8, viscous: 0.01}, markOffset: 0},
+	{name: 'Toggle', icon: 'mdi:toggle-switch-outline', note: 'a toggle switch: two positions, snap', category: 'switch', type: 'boolean', shape: 'hooke', shapeOpts: {tip: 0.5}, markOffset: -17},
+	{name: 'Selector', icon: 'mdi:format-list-bulleted', note: '5 options, plateau steps', category: 'switch', type: 'enum', shape: 'sine', shapeOpts: {bottom: 0.15, gamma: 0.7}, feel: {strength: 0.9}, markOffset: -60},
+	{name: 'Heavy rotary', icon: 'mdi:knob', note: 'a heavy rotary switch: four positions, wide rests, a big clunk', category: 'switch', type: 'enum', opts: {labels: 'Off, Low, Mid, High', pitch: 45}, shape: 'sine', shapeOpts: {bottom: 0.3, gamma: 0.8}, feel: {strength: 1, clickAmp: 0.5, clickMs: 8, viscous: 0.01}, markOffset: 0},
 	{name: 'Bistable', icon: 'mdi:swap-horizontal', note: 'two wells with a hump between', category: 'switch', type: 'span', opts: {curve: 'bistable', sweep: 90, readout: 'labels', labels: 'A, B', ends: 'hard'}, feel: {strength: 0.8}, markOffset: -45},
 	{name: 'Tristable', icon: 'mdi:dots-horizontal-circle-outline', note: 'three wells: left, middle, right', category: 'switch', type: 'span', opts: {curve: 'tristable', sweep: 120, readout: 'labels', labels: 'I, O, II', ends: 'hard'}, feel: {strength: 0.8}, markOffset: -60},
 	{name: 'Gear shifter', icon: 'mdi:car-shift-pattern', note: 'strong gates: 1, neutral, 2', category: 'switch', type: 'span', opts: {curve: 'tristable', sweep: 150, readout: 'labels', labels: '1, N, 2', ends: 'hard'}, feel: {strength: 1, coulomb: 0.05, viscous: 0.02}, markOffset: -75},
-	{name: 'Attenuator', icon: 'mdi:stairs-down', note: 'a stepped attenuator: 13 firm steps, -60 to 0 dB', category: 'switch', type: 'enum', opts: {labels: '-60 dB, -55 dB, -50 dB, -45 dB, -40 dB, -35 dB, -30 dB, -25 dB, -20 dB, -15 dB, -10 dB, -5 dB, 0 dB', pitch: 20}, shape: 'crest', feel: {strength: 0.9, clickAmp: 0.25, clickMs: 4}, markOffset: -120},
+	{name: 'Attenuator', icon: 'mdi:stairs-down', note: 'a stepped attenuator: 13 firm steps, -60 to 0 dB', category: 'switch', type: 'enum', opts: {labels: '-60 dB, -55 dB, -50 dB, -45 dB, -40 dB, -35 dB, -30 dB, -25 dB, -20 dB, -15 dB, -10 dB, -5 dB, 0 dB', pitch: 20}, shape: 'hooke', shapeOpts: {tip: 0.5}, feel: {strength: 0.9, clickAmp: 0.25, clickMs: 4}, markOffset: -120},
 
 	// ---- Springs and landscapes
 	{name: 'Jog shuttle', icon: 'mdi:arrow-collapse-horizontal', note: 'springs back to center', category: 'spring', type: 'center', markOffset: 0},

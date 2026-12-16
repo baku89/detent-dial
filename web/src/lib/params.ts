@@ -4,7 +4,7 @@
 
 import {makeProfile, type EnergyInput, type Profile} from './profile'
 import type {State} from './protocol'
-import {shapes} from './shapes'
+import {shapeEnergy} from './shapes'
 
 /**
  * Call `listener` with the binding's value whenever it changes (and once for the
@@ -57,6 +57,14 @@ const round = (v: number, places: number) => Number(v.toFixed(clamp(places, 0, 1
 /** Places for a continuous value over `range`: about four significant digits of the range. */
 const placesFor = (range: number) => clamp(Math.ceil(-Math.log10(Math.abs(range) || 1)) + 4, 0, 12)
 
+/**
+ * Play given to values read from the angle (no detents), rad: the angle noise stays
+ * inside it, so the value only changes when the knob is really turned, with a hand on
+ * it too. Firmware from protocol 11 on has the same play built in (the engine's
+ * VALUE_PLAY) and counts this one towards it; older firmware gets it from here.
+ */
+const SMOOTH_PLAY = 0.008
+
 function ends(kind: Ends): Partial<Profile> {
 	return kind === 'soft'
 		? {softEnds: true, endStiffness: 3, endDamping: 0.06, endImpact: 0, clutchAngle: 0}
@@ -103,9 +111,10 @@ export function number(o: NumberOptions): Binding<number> {
 		maxAngle: sweep,
 		period,
 		strength: detents ? (o.strength ?? 0.5) : 0,
-		energy: detents ? (o.energy ?? shapes.sine) : undefined,
+		energy: detents ? (o.energy ?? shapeEnergy('sine')) : undefined,
 		clickAmp: detents && period < 0.12 ? 0.25 : 0,
 		viscous: detents ? 0.005 : 0.01,
+		backlash: steps ? 0 : SMOOTH_PLAY,
 		...ends(o.ends ?? 'hard'),
 	})
 	return finish(
@@ -148,6 +157,7 @@ export function logNumber(o: LogNumberOptions): Binding<number> {
 		minAngle: 0,
 		maxAngle: sweep,
 		viscous: 0.01,
+		backlash: SMOOTH_PLAY,
 		...ends(o.ends ?? 'hard'),
 	})
 	return finish(
@@ -181,7 +191,7 @@ export function enumeration<T>(o: EnumOptions<T>): Binding<T> {
 		maxAngle: (n - 1) * a,
 		period: a,
 		strength: o.strength ?? 0.7,
-		energy: o.energy ?? shapes.sine,
+		energy: o.energy ?? shapeEnergy('sine'),
 		viscous: 0.005,
 		...ends('hard'),
 	})
@@ -212,7 +222,7 @@ export function boolean(o: BooleanOptions = {}): Binding<boolean> {
 		maxAngle: a,
 		period: a,
 		strength: o.strength ?? 0.9,
-		energy: o.energy ?? shapes.crest,
+		energy: o.energy ?? shapeEnergy('hooke', {tip: 0.5}),
 		clickAmp: 0.4,
 		clickMs: 6,
 		viscous: 0.004,
@@ -244,9 +254,10 @@ export function endless(o: EndlessOptions = {}): Binding<number> {
 		bounded: false,
 		period,
 		strength: n > 0 ? (o.strength ?? 0.5) : 0,
-		energy: n > 0 ? (o.energy ?? shapes.sine) : undefined,
+		energy: n > 0 ? (o.energy ?? shapeEnergy('sine')) : undefined,
 		clickAmp: n > 0 && period < 0.12 ? 0.25 : 0,
 		viscous: n > 0 ? 0.004 : 0.012,
+		backlash: n > 0 ? 0 : SMOOTH_PLAY,
 	})
 	return finish(
 		profile,

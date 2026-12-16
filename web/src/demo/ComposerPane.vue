@@ -17,7 +17,6 @@ import {computed, ref} from 'vue'
 import {curveGain, Global, PF, SPEED_SMOOTHING, shapeParams, shapes, type CurvePoint, type ShapeName} from '../lib'
 import CanvasView from './CanvasView.vue'
 import {
-	EDITOR_SAMPLES,
 	DEFAULT_SPEED_CURVE,
 	feelFields,
 	feelGroups,
@@ -54,17 +53,11 @@ const typeIconList = types.map(t => typeIcons[t])
 const shapeNames = (Object.keys(shapes) as ShapeName[]).filter(n => n !== 'flat')
 const shapeIcons: Record<string, string> = {
 	sine: 'mdi:sine-wave',
-	notch: 'mdi:square-wave',
-	plateau: 'mdi:stairs',
-	crest: 'mdi:triangle-wave',
 	hooke: 'mdi:chart-line-variant',
 	ratchet: 'mdi:sawtooth-wave',
-	twoScale: 'mdi:ruler',
-	cam: 'mdi:chart-bell-curve-cumulative',
 	rough: 'mdi:grain',
 }
-const shapeLabels: Record<string, string> = {twoScale: 'Coarse and fine'}
-const shapeLabel = (n: string) => shapeLabels[n] ?? n[0].toUpperCase() + n.slice(1)
+const shapeLabel = (n: string) => n[0].toUpperCase() + n.slice(1)
 const fields = computed(() => typeFields[composer.type])
 // The firmware clamps the wall spring to the max-stiffness global.
 const wallCap = computed(() => {
@@ -80,12 +73,13 @@ const paintEditor = (c: HTMLCanvasElement) => drawEditor(c, composer.samples)
 const drawing = ref(false)
 let last: {column: number; value: number} | null = null
 function editAt(e: PointerEvent) {
-	const hit = editorHit(e.currentTarget as HTMLCanvasElement, e.clientX, e.clientY, EDITOR_SAMPLES)
+	const n = composer.samples.length // 64, or the whole table for rough
+	const hit = editorHit(e.currentTarget as HTMLCanvasElement, e.clientX, e.clientY, n)
 	const from = last ?? hit
 	const steps = Math.max(1, Math.abs(hit.column - from.column))
 	for (let s = 0; s <= steps; s++) {
 		const col = Math.round(from.column + ((hit.column - from.column) * s) / steps)
-		composer.samples[(col + EDITOR_SAMPLES / 2) % EDITOR_SAMPLES] =
+		composer.samples[(col + n / 2) % n] =
 			from.value + ((hit.value - from.value) * s) / steps
 	}
 	last = hit

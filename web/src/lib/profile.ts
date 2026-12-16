@@ -69,6 +69,12 @@ export interface Profile {
 	/** The buzz only sounds while the knob turns: a texture (full strength at 5 rad/s) */
 	buzzMoving: boolean
 	/**
+	 * The landscape is a texture (rough): a knob left on it stays where it is. No
+	 * rest target downhill and no idle correction. Firmware older than this flag
+	 * ignores it.
+	 */
+	texture: boolean
+	/**
 	 * Drive (turntable): the motor turns the knob at this speed (rad/s, signed)
 	 * through a slipping clutch. A hand can hold it or scratch it, a press brakes
 	 * it, and it spins back up when let go. 0 = off. Needs protocol 5.
@@ -119,6 +125,12 @@ export interface Profile {
 
 	/** Energy landscape E(phase). Minima are detents; put one at phase 0. */
 	energy?: EnergyInput
+	/**
+	 * dE/dphase of `energy`. The torque table is then sampled from it instead of
+	 * differencing the energy samples, so it is exact at every sample. A function
+	 * from shapeEnergy() carries its own (`.slope`) and needs none here.
+	 */
+	energySlope?: (phase: number) => number
 	/** Torque samples (ratio, -1..1 before strength) given directly instead of `energy`. */
 	torque?: ArrayLike<number>
 	/** Samples in the table when `energy` is a function. Default 64 (256 with tableSpan). */
@@ -156,6 +168,7 @@ export const defaultProfile: Profile = {
 	buzzAmp: 0,
 	buzzHz: 0,
 	buzzMoving: false,
+	texture: false,
 	driveSpeed: 0,
 	driveTorque: 0,
 	jogGain: 0,
@@ -265,6 +278,7 @@ export function toWire(p: Profile): WireProfile {
 	if (p.softEnds) flags |= PF.END_SOFT
 	if (span) flags |= PF.TABLE_SPAN
 	if (p.buzzMoving) flags |= PF.BUZZ_MOVING
+	if (p.texture) flags |= PF.TEXTURE
 	const color = parseColor(p.color)
 	if (color) flags |= PF.COLOR
 
@@ -276,11 +290,20 @@ export function toWire(p: Profile): WireProfile {
 	if (p.torque && p.torque.length >= 2) {
 		torque = Float64Array.from(p.torque as ArrayLike<number>)
 	} else if (p.energy && length > 0) {
-		const n =
-			typeof p.energy === 'function'
-				? (p.tableLength ?? (span ? 256 : 64))
-				: Math.min(MAX_TABLE, p.tableLength ?? p.energy.length)
-		torque = energyToTorque(sampleEnergy(p.energy, Math.max(2, Math.min(MAX_TABLE, n)), span), length, span)
+		const n = Math.max(
+			2,
+			Math.min(
+				MAX_TABLE,
+				typeof p.energy === 'function' ? (p.tableLength ?? (span ? 256 : 64)) : (p.tableLength ?? p.energy.length)
+			)
+		)
+		const slope = p.energySlope ?? (p.energy as {slope?: (phase: number) => number}).slope
+		if (typeof slope === 'function') {
+			// tau = -dE/dtheta = -(dE/dphase) / length, at the same phases as the energy samples.
+			const denom = span ? n - 1 : n
+			torque = new Float64Array(n)
+			for (let i = 0; i < n; i++) torque[i] = -slope(i / denom) / length
+		} else torque = energyToTorque(sampleEnergy(p.energy, n, span), length, span)
 	}
 
 	if (torque) {

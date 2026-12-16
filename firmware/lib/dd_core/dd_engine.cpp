@@ -14,6 +14,12 @@ static const float REST_VELOCITY = 0.35f;    // rad/s of the smoothed velocity: 
 static const float REST_DELAY = 0.12f;       // s
 static const float REST_BAND = 0.006f;       // rad (0.34 deg): encoder jitter stays inside
 static const float REST_BAND_MAX = 0.03f;    // rad
+// Play of the reported angle: it follows the knob only once the knob has moved half of
+// this away from it, like a pointer pushed around inside a slot. The angle noise (0.24
+// to 0.27 deg peak to peak, with a hand on the knob too) stays inside, so a value read
+// from the angle only changes when the knob is really turned. The feel does not use it.
+// A profile's own backlash counts towards it (that play holds the value the same way).
+static const float VALUE_PLAY = 0.008f;      // rad (0.46 deg), the whole slot
 static const float REST_SNAP = 0.25f;        // share of the period around a detent that reads as the detent
 static const float REST_BLEND = 0.1f;        // s
 static const float IMPACT_DRIVEN_MARGIN = 1.0f;  // rad/s over the drive speed above which a hit counts as the hand's
@@ -50,6 +56,10 @@ static const float REST_DRAG_MARGIN = 1.0f;   // a resting knob counts as let go
 static const float HAND_V0 = 0.3f;            // rad/s
 static const float HAND_TF = 0.03f;           // s
 static const float BRAKE_MIN_TORQUE = 0.05f;  // ratio always available for braking
+// Supply budget (G_SUPPLY_RMS): the motor current, estimated as the output less the
+// back-EMF (the rotor's speed drag, measured), is held to an rms over about a second.
+// (0.3 s caught a push sooner, but then a stop no longer held against a light hand.)
+static const float SUPPLY_TAU = 1.0f;  // s
 static const float BUZZ_FULL_SPEED = 5.0f;    // rad/s where a PF_BUZZ_MOVING texture reaches full strength
 static const float DRIVE_MAX_TORQUE = 0.4f;   // ratio
 static const float DRIVE_KI = 6.0f;           // 1/s, integral rate of the drive relative to its coupling
@@ -117,6 +127,11 @@ Engine::Engine() {
     g_[G_ROTOR_DRAG] = 0.032f;
     g_[G_ROTOR_DRAG_SPEED] = 0.0038f;
     g_[G_BRAKE_DERATE] = 0.006f;  // a guess until incident logs say more
+    // Detents and clicks are short and stay whole; a hand holding the knob against a wall,
+    // or a strong landscape spun hard, draws current for seconds and the USB host cuts the
+    // power (incidents 2026-12-08 Stove at 0.36 rms over 1 s, 2026-12-10 Hooke at 0.29;
+    // nothing went wrong up to 0.14).
+    g_[G_SUPPLY_RMS] = 0.2f;
 }
 
 void Engine::setGlobal(uint8_t id, float value) {
@@ -129,7 +144,9 @@ void Engine::setGlobal(uint8_t id, float value) {
     if (id == G_ROTOR_INERTIA) value = clampf(value, 0, 0.02f);
     if (id == G_ROTOR_DRAG) value = clampf(value, 0, 0.3f);
     if (id == G_ROTOR_DRAG_SPEED) value = clampf(value, 0, 0.03f);
+    if (id == G_SUPPLY_RMS) value = clampf(value, 0, 1);
     g_[id] = value;
+    if (id == G_MAX_SLOPE) limitTable();
 }
 
 bool Engine::setProfile(const Profile& p, float raw_angle) {
@@ -183,20 +200,95 @@ bool Engine::setProfile(const Profile& p, float raw_angle) {
     guard_scale_ = 1;
     guard_count_ = 0;
 
-    // Steepest slope of the table, in ratio per rad at strength 1.
-    max_table_slope_ = 0;
+    limitTable();
+    return true;
+}
+
+// The stiffness cap, applied where it bites. Only restoring stretches (torque falling
+// with angle) act as a spring, and at the profile's strength none may be stiffer than
+// G_MAX_SLOPE. Where one is, its torque is pulled toward zero until the fall is just
+// that steep: the detents stay where they are (a zero stays zero, no value changes
+// sign) and the gentle rest of the landscape keeps its full torque. Scaling the whole
+// table down instead flattened the whole landscape for one steep stretch.
+// max_table_slope_ is the steepest restoring slope left (ratio per rad at strength 1):
+// only a gain above the strength (end warning, jog) can still go past the cap, and
+// update() scales that down.
+void Engine::limitTable() {
+    const ProfileHeader& h = p_.h;
     int n = h.table_len;
-    if (n >= 2) {
-        bool span = h.flags & PF_TABLE_SPAN;
-        float per_step = span ? (n - 1) / (h.max_angle - h.min_angle) : (h.period > 0 ? n / h.period : 0);
-        int steps = span ? n - 1 : n;
-        for (int i = 0; i < steps; i++) {
-            // Only restoring segments (torque falling with angle) act as a spring.
-            float d = -(float)(p.table[(i + 1) % n] - p.table[i]) / 127.0f * per_step;
-            if (d > max_table_slope_) max_table_slope_ = d;
+    float* v = lim_;
+    for (int i = 0; i < n; i++) v[i] = p_.table[i] / 127.0f;
+    max_table_slope_ = 0;
+    if (n < 2) return;
+    bool span = h.flags & PF_TABLE_SPAN;
+    float per_step = span ? (n - 1) / (h.max_angle - h.min_angle) : (h.period > 0 ? n / h.period : 0);
+    int steps = span ? n - 1 : n;
+    if (per_step > 0 && h.strength > 0) {
+        float drop = g_[G_MAX_SLOPE] / (h.strength * per_step);  // the steepest fall allowed per step
+        float over = drop * 1.0001f;
+        for (int round = 0; round < 16; round++) {
+            bool changed = false;
+            // Backward: a positive value comes down to what the next one allows.
+            for (int i = steps - 1; i >= 0; i--) {
+                int j = (i + 1) % n;
+                if (v[i] > 0 && v[i] - v[j] > over) {
+                    v[i] = fmaxf(0, v[j] + drop);
+                    changed = true;
+                }
+            }
+            // Forward: a negative value comes up to what the previous one allows.
+            for (int i = 0; i < steps; i++) {
+                int j = (i + 1) % n;
+                if (v[j] < 0 && v[i] - v[j] > over) {
+                    v[j] = fminf(0, v[i] - drop);
+                    changed = true;
+                }
+            }
+            if (!changed) break;
         }
     }
-    return true;
+    for (int i = 0; i < steps; i++) {
+        float d = -(v[(i + 1) % n] - v[i]) * per_step;
+        if (d > max_table_slope_) max_table_slope_ = d;
+    }
+    restMap();
+}
+
+// Where a knob left alone comes to rest, as a map made once per table: from each sample,
+// the distance (in samples) downhill to the first point where the landscape stops
+// pushing: the bottom of a valley, or the edge of a flat bottom. stop_right_ for a push
+// to the right (positive torque), stop_left_ for one to the left. The torque is linear
+// between samples, so the points are exact. Infinity where it never stops (a table that
+// pushes one way all round).
+void Engine::restMap() {
+    const float* v = lim_;
+    int n = p_.h.table_len;
+    bool span = p_.h.flags & PF_TABLE_SPAN;
+    float* right = stop_right_;
+    float* left = stop_left_;
+    // Twice round, so a chain that wraps past the start is filled in too.
+    for (int pass = 0; pass < (span ? 1 : 2); pass++) {
+        for (int k = n - 1; k >= 0; k--) {
+            if (!(v[k] > 0)) right[k] = 0;
+            else if (span && k == n - 1) right[k] = 0;  // pushed to the end of the range
+            else {
+                float b = v[(k + 1) % n];
+                right[k] = b <= 0 ? v[k] / (v[k] - b) : (pass == 0 && !span && k == n - 1) ? INFINITY : 1 + right[(k + 1) % n];
+            }
+        }
+        for (int k = 0; k < n; k++) {
+            if (!(v[k] < 0)) left[k] = 0;
+            else if (span && k == 0) left[k] = 0;
+            else {
+                float a = v[(k - 1 + n) % n];
+                left[k] = a >= 0 ? -v[k] / (a - v[k]) : (pass == 0 && !span && k == 0) ? INFINITY : 1 + left[(k - 1 + n) % n];
+            }
+        }
+    }
+    for (int k = 0; k < n; k++) {
+        if (right[k] > n) right[k] = INFINITY;
+        if (left[k] > n) left[k] = INFINITY;
+    }
 }
 
 void Engine::setForce(float torque, float hold_ms) {
@@ -231,6 +323,34 @@ float Engine::rotorDrag(float w) const {
     return (g_[G_ROTOR_DRAG] + g_[G_ROTOR_DRAG_SPEED] * w) / limit;
 }
 
+// Where the landscape lets a knob at `from` come to rest (see restMap): `from` itself
+// where nothing pushes, else downhill to the bottom or to the edge of a flat bottom.
+// False when that is further than REST_SNAP_MAX.
+bool Engine::restPoint(float from, float* out) const {
+    const ProfileHeader& h = p_.h;
+    int n = h.table_len;
+    bool span = h.flags & PF_TABLE_SPAN;
+    if (n < 2) return false;
+    float step = span ? (h.max_angle - h.min_angle) / (n - 1) : h.period / n;
+    if (!(step > 0)) return false;
+    float t = tableTorque(from);
+    if (t == 0) { *out = from; return true; }
+    float base = span ? h.min_angle : 0;
+    float u = (from - base) / step;
+    int32_t i0 = (int32_t)floorf(u);
+    if (span) i0 = i0 < 0 ? 0 : (i0 > n - 2 ? n - 2 : i0);
+    int k0 = (int)(((i0 % n) + n) % n);
+    int k1 = span ? (int)i0 + 1 : (k0 + 1) % n;
+    float a = lim_[k0], b = lim_[k1];
+    float x;  // in samples, unwrapped like u
+    if (t > 0) x = b <= 0 ? i0 + a / (a - b) : i0 + 1 + stop_right_[k1];
+    else x = a >= 0 ? i0 + a / (a - b) : i0 - stop_left_[k0];
+    x = base + x * step;
+    if (!__builtin_isfinite(x) || fabsf(x - from) > REST_SNAP_MAX) return false;
+    *out = x;
+    return true;
+}
+
 float Engine::tableTorque(float angle, float* slope) const {
     const ProfileHeader& h = p_.h;
     int n = h.table_len;
@@ -254,7 +374,7 @@ float Engine::tableTorque(float angle, float* slope) const {
         if (i0 >= n) i0 = n - 1;
         i1 = (i0 + 1) % n;
     }
-    float a = p_.table[i0] / 127.0f, b = p_.table[i1] / 127.0f;
+    float a = lim_[i0], b = lim_[i1];
     if (slope) *slope = (b - a) * per_step;
     return a + (b - a) * (u - i0);
 }
@@ -716,39 +836,38 @@ float Engine::update(float raw_angle, float velocity, float dt) {
         }
     }
     const float end_angle = end_latch_ > 0 ? h.max_angle : h.min_angle;
+    const float value_half = 0.5f * fmaxf(0, VALUE_PLAY - h.backlash);
     rest_time_ = fabsf(feel_velocity_) < REST_VELOCITY ? rest_time_ + dt : 0;
     if (!resting_ && rest_time_ > REST_DELAY) {
         resting_ = true;
         rest_tv_ = tv;
         rest_value_ = value_angle_;  // start from what was last reported and ease to the target
-        rest_target_ = tv;
+        // Nothing to snap to: keep what was reported (it is within the play of the knob),
+        // so coming to rest does not change the value.
+        rest_target_ = clampf(value_angle_, tv - value_half, tv + value_half);
         rest_ease_ = REST_EASE;
         rest_band_ = REST_BAND;
         if (end_latch_ != 0 && wall == 0) {
             rest_target_ = end_angle;
             rest_band_ = REST_BAND_MAX;
-        } else if (h.table_len >= 2 && h.strength > 0 && wall == 0) {
-            // Where the landscape says the knob should be: the bottom of the valley it is
-            // in. Friction leaves the real knob a little short of it, and pushing harder
-            // to close the gap would only make it ring, so the value is taken as arrived.
+        } else if (h.table_len >= 2 && h.strength > 0 && wall == 0 && !(h.flags & PF_TEXTURE)) {
+            // Where the landscape says the knob should be: downhill from where it stopped,
+            // the first point where the landscape stops pushing. Without a flat bottom that
+            // is the bottom of the valley; with one, the edge where the slope meets it; on
+            // the flat itself nothing pushes and the knob stays where it is. Friction leaves
+            // the real knob a little short of it, and pushing harder to close the gap would
+            // only make it ring, so the value is taken as arrived. Near a detent this holds
+            // with a hand on the knob too; further out only where the landscape pushes less
+            // than the motor's own friction (a stronger push means a hand is holding it).
+            bool near_detent = h.period > 0 && !(h.flags & PF_TABLE_SPAN) && fabsf(tv - index_ * h.period) < REST_SNAP * h.period;
             float x = tv;
             bool ok = false;
-            if (h.period > 0 && !(h.flags & PF_TABLE_SPAN) && fabsf(tv - index_ * h.period) < REST_SNAP * h.period) {
-                x = index_ * h.period;
-                ok = true;
-            } else if (fabsf(land) < REST_DRAG_MARGIN * rotorDrag(0) + h.coulomb) {
-                // Only where the landscape pushes less than the motor's own friction: there
-                // the knob may have been let go. A stronger push means a hand is holding it.
-                for (int i = 0; i < 4; i++) {  // Newton steps down to zero torque
-                    float sl, tq = tableTorque(x, &sl);
-                    ok = sl < 0;
-                    if (!ok) break;
-                    x -= tq / sl;
-                    if (fabsf(x - tv) > REST_SNAP_MAX) { ok = false; break; }
-                }
-                if (bounded) x = clampf(x, h.min_angle, h.max_angle);
-            }
+            if (near_detent || fabsf(land) < REST_DRAG_MARGIN * rotorDrag(0) + h.coulomb) ok = restPoint(tv, &x);
+            // A bottom within a sample of the detent is the detent (a ratchet's torque jumps
+            // across it, so its zero falls between two samples).
+            if (ok && near_detent && fabsf(x - index_ * h.period) < h.period / h.table_len) x = index_ * h.period;
             if (ok) {
+                if (bounded) x = clampf(x, h.min_angle, h.max_angle);
                 rest_target_ = x;
                 rest_ease_ = REST_EASE + REST_EASE_PER_RAD * fabsf(x - value_angle_);  // further away: glide longer
                 rest_band_ = fmaxf(REST_BAND, fminf(0.5f * fabsf(x - tv) + REST_BAND, REST_BAND_MAX));
@@ -768,7 +887,9 @@ float Engine::update(float raw_angle, float velocity, float dt) {
         value_angle_ = end_angle;  // during the rebound
     } else {
         rest_offset_ -= rest_offset_ * fminf(1.0f, dt / REST_BLEND);
-        value_angle_ = tv + rest_offset_;
+        // Turning: the reported angle follows with VALUE_PLAY of play.
+        float to = tv + rest_offset_;
+        value_angle_ = clampf(value_angle_, to - value_half, to + value_half);
     }
     if (bounded) value_angle_ = clampf(value_angle_, h.min_angle, h.max_angle);
     if (fabsf(idle_ewma_) > IDLE_VELOCITY || fabsf(velocity) > 1.0f) idle_time_ = 0;
@@ -776,7 +897,7 @@ float Engine::update(float raw_angle, float velocity, float dt) {
     // At rest, let the friction bristle relax too so no torque is held for nothing.
     if (g_[G_IDLE_CORRECTION] > 0 && idle_time_ > IDLE_DELAY)
         friction_anchor_ += (theta_ - friction_anchor_) * fminf(1.0f, IDLE_RATE * 4 * dt);
-    if (g_[G_IDLE_CORRECTION] > 0 && idle_time_ > IDLE_DELAY && wall == 0 && engaged_ && land_slope < 0 && land != 0) {
+    if (g_[G_IDLE_CORRECTION] > 0 && idle_time_ > IDLE_DELAY && wall == 0 && !(h.flags & PF_TEXTURE) && engaged_ && land_slope < 0 && land != 0) {
         float delta = -land / land_slope;  // distance to the equilibrium
         if (fabsf(delta) < IDLE_MAX_SHIFT) {
             float shift = delta * fminf(1.0f, IDLE_RATE * dt);
@@ -828,6 +949,18 @@ float Engine::update(float raw_angle, float velocity, float dt) {
     if (out * velocity < 0) {
         float room = fmaxf(BRAKE_MIN_TORQUE, g_[G_TORQUE_LIMIT] - g_[G_BRAKE_DERATE] * fabsf(velocity));
         out = clampf(out, -room, room);
+    }
+    // Supply budget (G_SUPPLY_RMS): the mean square of the current the torque asks for,
+    // and the output scaled by budget / rms while that is over it (so a steady push
+    // settles at the budget exactly).
+    {
+        float i = out - g_[G_ROTOR_DRAG_SPEED] * velocity;
+        supply_ms_ += (i * i - supply_ms_) * fminf(1.0f, dt / SUPPLY_TAU);
+        float b = g_[G_SUPPLY_RMS];
+        if (b > 0 && supply_ms_ > b * b) {
+            out *= b / sqrtf(supply_ms_);
+            if (supply_ms_ > 1.2f * b * b) flags_ |= SF_SUPPLY;
+        }
     }
     last_out_ = out;
     return out;

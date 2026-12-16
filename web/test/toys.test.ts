@@ -325,7 +325,10 @@ describe('page-driven feels', () => {
 			r.grab()
 			await r.turn(way, 3)
 			await r.run(300)
-			expect(Math.abs(at())).toBeLessThan(0.1)
+			// Pushed against for seconds, the supply budget (0.2) lets the motor hold only
+			// about 0.007 N m and the stop gives a little, rather than the USB host cutting
+			// the power (incident 2026-12-08, Stove). It still reads Off.
+			expect(Math.abs(at())).toBeLessThan(0.15)
 			expect(r.toy.text).toBe('OFF')
 			r.sim.release()
 			await r.run(500)
@@ -409,7 +412,7 @@ describe('page-driven feels', () => {
 		r.grab()
 		await r.turn(-1, 3)
 		await r.run(300)
-		expect(at()).toBeLessThan(0.1)
+		expect(at()).toBeLessThan(0.15) // gives a little under the supply budget, as above
 		r.sim.release()
 		await r.run(1000)
 		expect(await r.still()).toBeLessThan(0.002)

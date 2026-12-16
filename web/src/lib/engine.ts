@@ -18,6 +18,10 @@ const TRIGGER_HYST = 0.004 // rad
 const IMPACT_MS = 6.0
 const BUZZ_FULL_SPEED = 5.0 // rad/s where a PF.BUZZ_MOVING texture reaches full strength
 const BRAKE_MIN_TORQUE = 0.05 // ratio always available for braking
+// Supply budget (Global.SUPPLY_RMS): the motor current, estimated as the output less the
+// back-EMF (the rotor's speed drag, measured), is held to an rms over about a second.
+// (0.3 s caught a push sooner, but then a stop no longer held against a light hand.)
+const SUPPLY_TAU = 1.0 // s
 const DRIVE_MAX_TORQUE = 0.4 // ratio
 const DRIVE_KI = 6.0 // 1/s, integral rate of the drive relative to its coupling
 const PRESS_BRAKE_START = 0.4 // normalized press where braking begins
@@ -62,6 +66,12 @@ const REST_VELOCITY = 0.35 // rad/s of the smoothed velocity: below this nobody 
 const REST_DELAY = 0.12 // s
 const REST_BAND = 0.006 // rad (0.34 deg): encoder jitter stays inside
 const REST_BAND_MAX = 0.03 // rad
+// Play of the reported angle: it follows the knob only once the knob has moved half of
+// this away from it, like a pointer pushed around inside a slot. The angle noise (0.24
+// to 0.27 deg peak to peak, with a hand on the knob too) stays inside, so a value read
+// from the angle only changes when the knob is really turned. The feel does not use it.
+// A profile's own backlash counts towards it (that play holds the value the same way).
+const VALUE_PLAY = 0.008 // rad (0.46 deg), the whole slot
 const REST_SNAP = 0.25 // share of the period around a detent that reads as the detent
 const REST_BLEND = 0.1 // s
 const REST_EASE = 0.06 // s, how fast the held value eases to the valley bottom
@@ -168,6 +178,7 @@ export function defaultGlobals(): number[] {
 	g[Global.ROTOR_INERTIA] = 0.0006 // view_base motor with the stock knob, measured 2026-12-08
 	g[Global.ROTOR_DRAG] = 0.032
 	g[Global.ROTOR_DRAG_SPEED] = 0.0038
+	g[Global.SUPPLY_RMS] = 0.2 // see dd_engine.cpp: from the incident logs
 	return g
 }
 
@@ -181,6 +192,11 @@ export class Engine {
 	private index_ = 0
 	private flags_ = 0
 	private maxTableSlope = 0
+	/** The table as torque ratios, its steep restoring stretches cut down to the stiffness cap (see limitTable). */
+	private lim = new Float32Array(0)
+	/** Rest map (see restMap): from each sample, how far downhill the landscape stops pushing, in samples, right and left. */
+	private stopRight = new Float32Array(0)
+	private stopLeft = new Float32Array(0)
 	private hasOrigin = false
 
 	private wall = 0 // -1 at min, +1 at max, 0 free
@@ -235,6 +251,8 @@ export class Engine {
 	private idleTime = 0
 
 	private guardScale_ = 1
+	/** Mean square of the motor current the torque asks for (supply budget). */
+	private supplyMs = 0
 	private guardT = 0
 	private guardDir = 0
 	private guardCount = 0
@@ -245,11 +263,13 @@ export class Engine {
 		if (id === Global.MAX_SLOPE) value = clamp(value, 0.1, 200)
 		if (id === Global.DELAY_COMP) value = clamp(value, 0, 0.02)
 		if (id === Global.BRAKE_DERATE) value = clamp(value, 0, 0.1)
+		if (id === Global.SUPPLY_RMS) value = clamp(value, 0, 1)
 		if (id === Global.STRAIN_TWIST) value = clamp(value, 0, 5)
 		if (id === Global.ROTOR_INERTIA) value = clamp(value, 0, 0.02)
 		if (id === Global.ROTOR_DRAG) value = clamp(value, 0, 0.3)
 		if (id === Global.ROTOR_DRAG_SPEED) value = clamp(value, 0, 0.03)
 		this.g[id] = Math.fround(value)
+		if (id === Global.MAX_SLOPE) this.limitTable()
 	}
 
 	/** Torque to keep the rotor turning at speed w, in the engine's own units (before torque_limit). */
@@ -354,19 +374,102 @@ export class Engine {
 		this.guardScale_ = 1
 		this.guardCount = 0
 
-		// Steepest slope of the table, in ratio per rad at strength 1.
+		this.limitTable()
+		return true
+	}
+
+	/**
+	 * The stiffness cap, applied where it bites. Only restoring stretches (torque
+	 * falling with angle) act as a spring, and at the profile's strength none may
+	 * be stiffer than G_MAX_SLOPE. Where one is, its torque is pulled toward zero
+	 * until the fall is just that steep: the detents stay where they are (a zero
+	 * stays zero, no value changes sign) and the gentle rest of the landscape keeps
+	 * its full torque. Scaling the whole table down instead flattened the whole
+	 * landscape for one steep stretch. maxTableSlope is the steepest restoring
+	 * slope left (ratio per rad at strength 1): only a gain above the strength
+	 * (end warning, jog) can still go past the cap, and update() scales that down.
+	 */
+	private limitTable() {
+		const h = this.p
+		const n = h.table.length
+		const v = new Float32Array(n)
+		for (let i = 0; i < n; i++) v[i] = h.table[i] / 127.0
+		this.lim = v
 		this.maxTableSlope = 0
-		if (n >= 2) {
-			const span = (p.flags & PF.TABLE_SPAN) !== 0
-			const perStep = span ? (n - 1) / (p.maxAngle - p.minAngle) : p.period > 0 ? n / p.period : 0
-			const steps = span ? n - 1 : n
-			for (let i = 0; i < steps; i++) {
-				// Only restoring segments (torque falling with angle) act as a spring.
-				const d = (-(p.table[(i + 1) % n] - p.table[i]) / 127.0) * perStep
-				if (d > this.maxTableSlope) this.maxTableSlope = d
+		if (n < 2) return
+		const span = (h.flags & PF.TABLE_SPAN) !== 0
+		const perStep = span ? (n - 1) / (h.maxAngle - h.minAngle) : h.period > 0 ? n / h.period : 0
+		const steps = span ? n - 1 : n
+		if (perStep > 0 && h.strength > 0) {
+			const drop = Math.fround(this.g[Global.MAX_SLOPE] / (h.strength * perStep)) // the steepest fall allowed per step
+			const over = Math.fround(drop * 1.0001)
+			for (let round = 0; round < 16; round++) {
+				let changed = false
+				// Backward: a positive value comes down to what the next one allows.
+				for (let i = steps - 1; i >= 0; i--) {
+					const j = (i + 1) % n
+					if (v[i] > 0 && v[i] - v[j] > over) {
+						v[i] = Math.max(0, v[j] + drop)
+						changed = true
+					}
+				}
+				// Forward: a negative value comes up to what the previous one allows.
+				for (let i = 0; i < steps; i++) {
+					const j = (i + 1) % n
+					if (v[j] < 0 && v[i] - v[j] > over) {
+						v[j] = Math.min(0, v[i] - drop)
+						changed = true
+					}
+				}
+				if (!changed) break
 			}
 		}
-		return true
+		for (let i = 0; i < steps; i++) {
+			const d = -(v[(i + 1) % n] - v[i]) * perStep
+			if (d > this.maxTableSlope) this.maxTableSlope = d
+		}
+		this.restMap()
+	}
+
+	/**
+	 * Where a knob left alone comes to rest, as a map made once per table: from
+	 * each sample, the distance (in samples) downhill to the first point where the
+	 * landscape stops pushing: the bottom of a valley, or the edge of a flat bottom.
+	 * stopRight for a push to the right (positive torque), stopLeft for one to the
+	 * left. The torque is linear between samples, so the points are exact. Infinity
+	 * where it never stops (a table that pushes one way all round).
+	 */
+	private restMap() {
+		const v = this.lim
+		const n = v.length
+		const span = (this.p.flags & PF.TABLE_SPAN) !== 0
+		const right = new Float32Array(n)
+		const left = new Float32Array(n)
+		// Twice round, so a chain that wraps past the start is filled in too.
+		for (let pass = 0; pass < (span ? 1 : 2); pass++) {
+			for (let k = n - 1; k >= 0; k--) {
+				if (!(v[k] > 0)) right[k] = 0
+				else if (span && k === n - 1) right[k] = 0 // pushed to the end of the range
+				else {
+					const b = v[(k + 1) % n]
+					right[k] = b <= 0 ? v[k] / (v[k] - b) : pass === 0 && !span && k === n - 1 ? Infinity : 1 + right[(k + 1) % n]
+				}
+			}
+			for (let k = 0; k < n; k++) {
+				if (!(v[k] < 0)) left[k] = 0
+				else if (span && k === 0) left[k] = 0
+				else {
+					const a = v[(k - 1 + n) % n]
+					left[k] = a >= 0 ? -v[k] / (a - v[k]) : pass === 0 && !span && k === 0 ? Infinity : 1 + left[(k - 1 + n) % n]
+				}
+			}
+		}
+		for (let k = 0; k < n; k++) {
+			if (right[k] > n) right[k] = Infinity
+			if (left[k] > n) left[k] = Infinity
+		}
+		this.stopRight = right
+		this.stopLeft = left
 	}
 
 	/** Biphasic: +amp for the first half, -amp for the second. */
@@ -411,6 +514,34 @@ export class Engine {
 		slot.biphasic = biphasic
 	}
 
+	/**
+	 * Where the landscape lets a knob at `from` come to rest (see restMap): `from`
+	 * itself where nothing pushes, else downhill to the bottom or to the edge of a
+	 * flat bottom. null when that is further than REST_SNAP_MAX.
+	 */
+	private restPoint(from: number): number | null {
+		const h = this.p
+		const n = this.lim.length
+		const span = (h.flags & PF.TABLE_SPAN) !== 0
+		const step = span ? (h.maxAngle - h.minAngle) / (n - 1) : h.period / n
+		if (n < 2 || !(step > 0)) return null
+		const t = this.tableTorque(from)
+		if (t === 0) return from
+		const base = span ? h.minAngle : 0
+		const u = (from - base) / step
+		let i0 = Math.floor(u)
+		if (span) i0 = Math.max(0, Math.min(n - 2, i0))
+		const k0 = ((i0 % n) + n) % n
+		const k1 = span ? i0 + 1 : (k0 + 1) % n
+		const a = this.lim[k0]
+		const b = this.lim[k1]
+		let x: number // in samples, unwrapped like u
+		if (t > 0) x = b <= 0 ? i0 + a / (a - b) : i0 + 1 + this.stopRight[k1]
+		else x = a >= 0 ? i0 + a / (a - b) : i0 - this.stopLeft[k0]
+		x = base + x * step
+		return Number.isFinite(x) && Math.abs(x - from) <= REST_SNAP_MAX ? x : null
+	}
+
 	/** Landscape torque at a value angle, before strength limiting. */
 	tableTorque(angle: number, out?: {slope: number}): number {
 		const h = this.p
@@ -434,8 +565,8 @@ export class Engine {
 			if (i0 >= n) i0 = n - 1
 			i1 = (i0 + 1) % n
 		}
-		const a = h.table[i0] / 127.0
-		const b = h.table[i1] / 127.0
+		const a = this.lim[i0]
+		const b = this.lim[i1]
 		if (out) out.slope = (b - a) * perStep
 		return a + (b - a) * (u - i0)
 	}
@@ -934,50 +1065,40 @@ export class Engine {
 			}
 		}
 		const endAngle = this.endLatch > 0 ? h.maxAngle : h.minAngle
+		const valueHalf = 0.5 * Math.max(0, VALUE_PLAY - h.backlash)
 		this.restTime = Math.abs(this.feelVelocity) < REST_VELOCITY ? this.restTime + dt : 0
 		if (!this.resting_ && this.restTime > REST_DELAY) {
 			this.resting_ = true
 			this.restTv = tv
 			this.restValue = this.valueAngle // start from what was last reported and ease to the target
-			this.restTarget = tv
+			// Nothing to snap to: keep what was reported (it is within the play of the
+			// knob), so coming to rest does not change the value.
+			this.restTarget = clamp(this.valueAngle, tv - valueHalf, tv + valueHalf)
 			this.restEase = REST_EASE
 			this.restBand = REST_BAND
 			if (this.endLatch !== 0 && wall === 0) {
 				this.restTarget = endAngle
 				this.restBand = REST_BAND_MAX
-			} else if (h.table.length >= 2 && h.strength > 0 && wall === 0) {
-				// Where the landscape says the knob should be: the bottom of the valley
-				// it is in. Friction leaves the real knob a little short of it, and
-				// pushing harder to close the gap would only make it ring, so the
-				// value is taken as arrived.
-				let x = tv
-				let ok = false
-				if (
-					h.period > 0 &&
-					!(h.flags & PF.TABLE_SPAN) &&
-					Math.abs(tv - this.index_ * h.period) < REST_SNAP * h.period
-				) {
+			} else if (h.table.length >= 2 && h.strength > 0 && wall === 0 && !(h.flags & PF.TEXTURE)) {
+				// Where the landscape says the knob should be: downhill from where it
+				// stopped, the first point where the landscape stops pushing. Without a
+				// flat bottom that is the bottom of the valley; with one, the edge where
+				// the slope meets it; on the flat itself nothing pushes and the knob
+				// stays where it is. Friction leaves the real knob a little short of it,
+				// and pushing harder to close the gap would only make it ring, so the
+				// value is taken as arrived. Near a detent this holds with a hand on the
+				// knob too; further out only where the landscape pushes less than the
+				// motor's own friction (a stronger push means a hand is holding it).
+				const nearDetent =
+					h.period > 0 && !(h.flags & PF.TABLE_SPAN) && Math.abs(tv - this.index_ * h.period) < REST_SNAP * h.period
+				let x: number | null = null
+				if (nearDetent || Math.abs(land) < REST_DRAG_MARGIN * this.rotorDrag(0) + h.coulomb) x = this.restPoint(tv)
+				// A bottom within a sample of the detent is the detent (a ratchet's torque
+				// jumps across it, so its zero falls between two samples).
+				if (x !== null && nearDetent && Math.abs(x - this.index_ * h.period) < h.period / h.table.length)
 					x = this.index_ * h.period
-					ok = true
-				} else if (Math.abs(land) < REST_DRAG_MARGIN * this.rotorDrag(0) + h.coulomb) {
-					// Only where the landscape pushes less than the motor's own friction:
-					// there the knob may have been let go. A stronger push means a hand
-					// is holding it.
-					const sl = {slope: 0}
-					for (let i = 0; i < 4; i++) {
-						// Newton steps down to zero torque
-						const tq = this.tableTorque(x, sl)
-						ok = sl.slope < 0
-						if (!ok) break
-						x -= tq / sl.slope
-						if (Math.abs(x - tv) > REST_SNAP_MAX) {
-							ok = false
-							break
-						}
-					}
+				if (x !== null) {
 					if (bounded) x = clamp(x, h.minAngle, h.maxAngle)
-				}
-				if (ok) {
 					this.restTarget = x
 					this.restEase = REST_EASE + REST_EASE_PER_RAD * Math.abs(x - this.valueAngle) // further away: glide longer
 					this.restBand = Math.max(REST_BAND, Math.min(0.5 * Math.abs(x - tv) + REST_BAND, REST_BAND_MAX))
@@ -997,7 +1118,9 @@ export class Engine {
 			this.valueAngle = endAngle // during the rebound
 		} else {
 			this.restOffset -= this.restOffset * Math.min(1.0, dt / REST_BLEND)
-			this.valueAngle = tv + this.restOffset
+			// Turning: the reported angle follows with VALUE_PLAY of play.
+			const to = tv + this.restOffset
+			this.valueAngle = clamp(this.valueAngle, to - valueHalf, to + valueHalf)
 		}
 		if (bounded) this.valueAngle = clamp(this.valueAngle, h.minAngle, h.maxAngle)
 		if (Math.abs(this.idleEwma) > IDLE_VELOCITY || Math.abs(velocity) > 1.0) this.idleTime = 0
@@ -1009,6 +1132,7 @@ export class Engine {
 			g[Global.IDLE_CORRECTION] > 0 &&
 			this.idleTime > IDLE_DELAY &&
 			wall === 0 &&
+			!(h.flags & PF.TEXTURE) &&
 			this.engaged &&
 			landSlope < 0 &&
 			land !== 0
@@ -1068,6 +1192,18 @@ export class Engine {
 		if (out * velocity < 0) {
 			const room = Math.max(BRAKE_MIN_TORQUE, g[Global.TORQUE_LIMIT] - g[Global.BRAKE_DERATE] * Math.abs(velocity))
 			out = clamp(out, -room, room)
+		}
+		// Supply budget (Global.SUPPLY_RMS): the mean square of the current the torque asks for,
+		// and the output scaled by budget / rms while that is over it (so a steady push
+		// settles at the budget exactly).
+		{
+			const i = out - g[Global.ROTOR_DRAG_SPEED] * velocity
+			this.supplyMs += (i * i - this.supplyMs) * Math.min(1, dt / SUPPLY_TAU)
+			const b = g[Global.SUPPLY_RMS]
+			if (b > 0 && this.supplyMs > b * b) {
+				out *= b / Math.sqrt(this.supplyMs)
+				if (this.supplyMs > 1.2 * b * b) this.flags_ |= SF.SUPPLY
+			}
 		}
 		this.lastOut = out
 		return out

@@ -194,6 +194,14 @@ Protocol versions 3 and 4 (104-byte profile header) add to the profile:
 - end latch: a bounded knob that touched an end and bounced back a little
   still reports exactly that end (within 0.17 rad, or 0.4 of a detent), until a
   hand turns it away; the reported angle never leaves the range
+- value play: the reported angle follows the knob with 0.008 rad (0.46 deg) of
+  play, so the angle noise (about 0.24 deg peak to peak) never moves it, with a
+  hand on the knob too, and after `setProfile` it reads the `initialAngle` it
+  was given until the knob is really turned. A reversal gives up that play
+  once. The engine does it from protocol 11 on; the smooth bindings
+  (`number` without a step, `logNumber`, `endless` without detents) also set
+  `backlash: 0.008`, which does the same on older firmware and is not added
+  twice on newer
 - rest hold (`SF.RESTING`): a knob nobody is turning reports a perfectly still
   angle (exactly `index * period` on a detent) and velocity 0. Bindings take
   discrete values from the index and write them with the step's decimals (0.3,
@@ -281,7 +289,7 @@ the knob and answer with profiles, angle triggers, the host force, pulses and
 sounds (Phone, Safe, Music box, Reel, Wind-up, Fortune, Radio, Clock, Stove;
 `test/toys.test.ts` runs each against the simulator). Detent shapes can take
 coefficients (`shapeParams`, `shapeEnergy(name, values)`): the grain of `rough`
-(gravel to sandpaper), the width of `notch`, the tip-over of `hooke`; the
+(gravel to sandpaper), the flat bottom, flat top and gamma of `sine` (plateau steps, notches), the tip-over of `hooke`, the climb and curve of `ratchet`; the
 composer shows them as sliders under the shape. `test/presets.test.ts` runs every feel in the simulator
 (sensor noise on): it must come to rest after a slow turn and after a flick,
 must not trip the oscillation guard and must stay within the torque limit.

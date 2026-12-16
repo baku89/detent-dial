@@ -5,7 +5,7 @@
 // here: time comes in through `now()`, so they run in a test with the simulator.
 // Copyright 2026 Baku Hashimoto. MIT.
 
-import {makeProfile, SF, shapes, TF, well, type Profile, type State, type Trigger} from '../lib'
+import {makeProfile, SF, shapeEnergy, shapes, TF, well, type Profile, type State, type Trigger} from '../lib'
 
 export type ToyId = 'phone' | 'safe' | 'musicbox' | 'reel' | 'windup' | 'fortune' | 'radio' | 'clock' | 'stove'
 
@@ -227,7 +227,7 @@ function musicbox(io: ToyIO): Toy {
 		text: '',
 		detail: 'turn clockwise',
 		start() {
-			io.setProfile(makeProfile({initialAngle: 0, period: STEP, strength: 0.45, energy: shapes.cam, viscous: 0.012}))
+			io.setProfile(makeProfile({initialAngle: 0, period: STEP, strength: 0.45, energy: shapeEnergy('ratchet', {rise: 0.93, curve: 1.6}), viscous: 0.012}))
 			io.setTriggers([{angle: PLUCK, period: STEP, amplitude: 0.2, durationMs: 3, flags: TF.CW_ONLY | TF.AGAINST}])
 		},
 		state() {},

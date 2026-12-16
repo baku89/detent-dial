@@ -66,6 +66,14 @@ class Engine {
     int32_t index_ = 0;
     uint8_t flags_ = 0;
     float max_table_slope_ = 0;
+    // The table as torque ratios, its steep restoring stretches cut down to the stiffness cap (see limitTable).
+    float lim_[MAX_TABLE] = {};
+    // Rest map (see restMap): from each sample, how far downhill the landscape stops pushing, in samples, right and left.
+    float stop_right_[MAX_TABLE] = {};
+    float stop_left_[MAX_TABLE] = {};
+    void limitTable();
+    void restMap();
+    bool restPoint(float from, float* out) const;
     bool has_origin_ = false;
 
     int wall_ = 0;           // -1 at min, +1 at max, 0 free
@@ -104,6 +112,7 @@ class Engine {
     float idle_ewma_ = 0, idle_time_ = 0;
 
     float guard_scale_ = 1, guard_t_ = 0;
+    float supply_ms_ = 0;  // mean square of the motor current the torque asks for (supply budget)
     int guard_dir_ = 0, guard_count_ = 0;
 };
 

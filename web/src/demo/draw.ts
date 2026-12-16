@@ -204,15 +204,26 @@ export function drawDial(canvas: HTMLCanvasElement, v: DialView) {
 	}
 
 	// Pointer mark: the reported angle, which is held still at rest. Only past a
-	// wall does it follow the raw angle, to show the overshoot.
+	// wall does it follow the raw angle, to show the overshoot. With backlash it
+	// is the knob itself (raw), and a ghost shows where the teeth have taken hold
+	// (the value angle) as the knob turns through the play.
 	const atWall = !!s && (s.flags & (SF.AT_MIN | SF.AT_MAX)) !== 0
-	const a = screenAngle(atWall ? raw : angle, offset)
+	const play = !!s && !!p && p.backlash > 0
+	const pointer = (theta: number) => {
+		const a = screenAngle(theta, offset)
+		ctx.beginPath()
+		ctx.moveTo(cx + Math.cos(a) * kr * 0.72, cy + Math.sin(a) * kr * 0.72)
+		ctx.lineTo(cx + Math.cos(a) * kr * 0.95, cy + Math.sin(a) * kr * 0.95)
+		ctx.stroke()
+	}
 	ctx.strokeStyle = C.accent
 	ctx.lineWidth = 3
-	ctx.beginPath()
-	ctx.moveTo(cx + Math.cos(a) * kr * 0.72, cy + Math.sin(a) * kr * 0.72)
-	ctx.lineTo(cx + Math.cos(a) * kr * 0.95, cy + Math.sin(a) * kr * 0.95)
-	ctx.stroke()
+	if (play && !atWall && Math.abs(raw - angle) > 0.002) {
+		ctx.globalAlpha = 0.35
+		pointer(angle)
+		ctx.globalAlpha = 1
+	}
+	pointer(atWall || play ? raw : angle)
 	if (atWall && Math.abs(raw - angle) > 0.002) {
 		// Value angle, when it differs (backlash, walls)
 		const av = screenAngle(angle, offset)
@@ -498,6 +509,18 @@ export function drawLandscape(canvas: HTMLCanvasElement, plot: Engine, wire: Wir
 	ctx.beginPath()
 	ctx.arc(X(raw), Y(e) - 5, 5, 0, Math.PI * 2)
 	ctx.fill()
+	// Backlash: a ghost where the teeth have taken hold (the value angle), the
+	// point the landscape actually pushes from while the knob turns in the play.
+	if (s && wire.backlash > 0 && Math.abs(angle - raw) > 0.002) {
+		const ug = Math.max(0, Math.min(N, (angle - x0) / dx))
+		const j = Math.min(N - 1, Math.floor(ug))
+		const eg = es[j] + (es[j + 1] - es[j]) * (ug - j)
+		ctx.globalAlpha = 0.35
+		ctx.beginPath()
+		ctx.arc(X(angle), Y(eg) - 5, 5, 0, Math.PI * 2)
+		ctx.fill()
+		ctx.globalAlpha = 1
+	}
 }
 
 export class Trace {

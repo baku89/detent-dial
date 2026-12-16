@@ -101,7 +101,9 @@ int main() {
         r.th = 1.0f;
         p.h.viscous = 0.01f;
         e.setProfile(p, 1.0f);
-        for (int i = 0; i < 4000; i++) r.step(e, i < 800 ? 0.005f : 0, dt);
+        // The push has to beat the detents' peak: about 0.006 N m here since the stiffness cap
+        // trims only their steep middle (it used to scale the whole table down to a third).
+        for (int i = 0; i < 4000; i++) r.step(e, i < 800 ? 0.01f : 0, dt);
         CHECK(e.index() > 3, "index advanced: %d", e.index());
         CHECK(fabsf(e.angle() - e.index() * 0.2f) < 0.04f, "rests on a detent: %g vs %d", e.angle(), e.index());
     }
@@ -423,6 +425,74 @@ int main() {
         for (int i = 0; i < 300; i++) { th += 20 * dt; e.update(th, 20, dt); }
         for (int i = 0; i < 400; i++) { float v = 20 - i * 0.05f; th += v * dt; worst = fmaxf(worst, fabsf(e.update(th, v, dt))); }
         CHECK(worst < 0.5f * 0.3f, "free-wheel pulls gently against a finger: %g", worst);
+    }
+    // --- coming to rest with a flat bottom: nothing on the flat, the edge of it from a slope
+    {
+        const float period = 0.5f;
+        const int n = 64;
+        Profile p = sine(period, 0.05f, n);
+        for (int i = 0; i < n; i++) {  // flat from -0.25 to 0.25 of the period, a half cosine up to the top
+            float f = (float)i / n, d = f < 0.5f ? f : 1 - f, u = (d - 0.25f) / 0.25f;
+            float t = u <= 0 ? 0 : -sinf((float)M_PI * u) * (f < 0.5f ? 1 : -1);
+            p.table[i] = (int8_t)lroundf(127 * t);
+        }
+        p.h.initial_angle = 0;
+        auto settle = [&](float at) {
+            Engine e;
+            e.setProfile(p, 0);
+            for (int i = 0; i < 3000; i++) e.update(at, 0, dt);
+            return e.angle();
+        };
+        float sample = period / n;
+        CHECK(fabsf(settle(0.1f * period) - 0.1f * period) < 1e-4f, "on the flat it stays: %g", settle(0.1f * period) / period);
+        CHECK(fabsf(settle(0.3f * period) - 0.25f * period) <= sample, "from a slope to the edge: %g", settle(0.3f * period) / period);
+        CHECK(fabsf(settle(-0.3f * period) + 0.25f * period) <= sample, "from the other slope to its edge: %g", settle(-0.3f * period) / period);
+    }
+    // --- supply budget: a push held against a wall comes down to G_SUPPLY_RMS
+    {
+        Profile p;
+        memset(&p, 0, sizeof(p));
+        p.h.flags = PF_BOUNDED;
+        p.h.min_angle = 0;
+        p.h.max_angle = 1;
+        p.h.end_stiffness = 12;
+        p.h.initial_angle = 0.5f;
+        Engine e;
+        CHECK(e.setProfile(p, 0), "wall profile");
+        float t = 0;
+        for (int i = 0; i < 30; i++) t = e.update(1.3f, 0, dt);  // 30 ms
+        CHECK(fabsf(t) > 0.45f && !(e.flags() & SF_SUPPLY), "a short push stays whole: %g", t);
+        for (int i = 0; i < 5000; i++) t = e.update(1.3f, 0, dt);  // 5 s more
+        CHECK(fabsf(fabsf(t) - 0.2f) < 0.005f && (e.flags() & SF_SUPPLY), "held down to the budget: %g", t);
+        e.setGlobal(G_SUPPLY_RMS, 0);
+        for (int i = 0; i < 100; i++) t = e.update(1.3f, 0, dt);
+        CHECK(fabsf(t) > 0.45f, "0 turns it off: %g", t);
+    }
+    // --- value play: with angle noise and a hand on the knob (never at rest) the reported
+    // angle stays the one the profile gave, bit for bit; a real turn moves it.
+    {
+        Engine e;
+        Profile p = sine(0, 0, 0);
+        p.h.flags = PF_BOUNDED;
+        p.h.min_angle = 0;
+        p.h.max_angle = 2.094f;
+        p.h.initial_angle = 0.1291f;
+        const float raw = 517.3f;
+        e.setProfile(p, raw);
+        uint32_t r = 1;
+        bool same = true;
+        for (int i = 0; i < 3000; i++) {
+            r = r * 1664525u + 1013904223u;
+            float n = (r / 4294967296.0f - 0.5f) * 0.0042f;
+            e.update(raw + n, 0.6f, dt);
+            if (e.angle() != 0.1291f) same = false;
+        }
+        CHECK(same && !e.resting(), "held knob with noise keeps the given angle: %.7g", e.angle());
+        for (int i = 0; i < 50; i++) e.update(raw + 0.05f, 0.6f, dt);
+        CHECK(fabsf(e.angle() - (0.1291f + 0.05f - 0.004f)) < 1e-4f, "a real turn moves it, half the play behind: %g", e.angle());
+        float a = e.angle();
+        for (int i = 0; i < 500; i++) e.update(raw + 0.05f, 0, dt);
+        CHECK(e.resting() && e.angle() == a, "coming to rest does not move it: %g %g", a, e.angle());
     }
     printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails != 0;

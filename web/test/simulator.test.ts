@@ -4,7 +4,7 @@ import * as params from '../src/lib/params'
 import {makeProfile, type Profile} from '../src/lib/profile'
 import {FrameReader, Global, INFO_SIZE, Msg, SF, buildFrame, type State} from '../src/lib/protocol'
 import type {Transport} from '../src/lib/transport'
-import {shapes} from '../src/lib/shapes'
+import {shapeEnergy, shapes} from '../src/lib/shapes'
 import {SIMULATOR_HARDWARE, SimulatorTransport} from '../src/lib/simulator'
 
 async function setup() {
@@ -128,7 +128,7 @@ describe('DetentDial over the simulator', () => {
 	const presets: [string, Partial<Profile>][] = [
 		['coarse sine', {period: 0.5, strength: 0.7, energy: shapes.sine}],
 		['fine clicks', {period: 0.06, strength: 1, energy: shapes.sine, clickAmp: 0.3, clickMs: 4}],
-		['notch', {period: 0.35, strength: 0.8, energy: shapes.notch}],
+		['notch', {period: 0.35, strength: 0.8, energy: shapeEnergy('sine', {top: 0.62})}],
 		['ratchet', {period: 0.3, strength: 0.8, energy: shapes.ratchet}],
 		['heavy', {period: 0.4, strength: 0.5, energy: shapes.sine, viscous: 0.08, inertia: 0.0005}],
 	]
