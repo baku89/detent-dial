@@ -1,6 +1,7 @@
 // DetentDial: the device object. Framing, acks and events over any Transport.
 // Copyright 2026 Baku Hashimoto. MIT.
 
+import {probe} from './probe'
 import {toWire, type Profile} from './profile'
 import {
 	PROTOCOL_VERSION,
@@ -195,11 +196,13 @@ export class DetentDial {
 
 	private async send(frame: Uint8Array) {
 		if (!this.transport) throw new Error('not connected')
+		probe('send')
 		await this.transport.send(frame)
 	}
 
 	private receive(bytes: Uint8Array) {
 		for (const f of this.reader.push(bytes)) {
+			probe('frame.' + f.type)
 			switch (f.type) {
 				case Msg.STATE: {
 					const s = decodeState(f.payload)

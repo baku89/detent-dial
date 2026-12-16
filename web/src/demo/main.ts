@@ -7,8 +7,20 @@ import {vTooltip} from 'tweeq'
 import {createApp} from 'vue'
 
 import App from './App.vue'
+import {activePreset, connected, dial, sim, transportName} from './store'
+import {startWatchdog} from './watchdog'
 
 const app = createApp(App)
 app.use(createPinia())
 app.directive('tooltip', vTooltip)
 app.mount('#app')
+
+// Posts a "freeze" incident to the log server if the page stops responding.
+startWatchdog(() => ({
+	feel: activePreset.value,
+	simulated: !!sim.value,
+	transport: transportName.value,
+	connected: connected.value,
+	lastStateMillis: dial.state?.millis ?? null,
+	protocolVersion: dial.info?.protocolVersion ?? null,
+}))

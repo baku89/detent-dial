@@ -50,6 +50,7 @@ import {Trace} from './draw'
 import {isToy, toys, type Toy, type ToyIO} from './toys'
 import {ToyAudio} from './toySound'
 import {amend, freeze, initRecorder, LOG_SERVER, recordEvent, recordState, resetSamples, serverUp, type Context} from './recorder'
+import {mark} from './watchdog'
 
 export const dial = new DetentDial({streamHz: 200})
 export const sim = shallowRef<SimulatorTransport | null>(null)
@@ -770,6 +771,7 @@ function forgetLabels() {
 watch([hasDisplay, feelName], sendName)
 
 dial.on('state', s => {
+	mark('state')
 	if (s.flags !== liveFlags.value) liveFlags.value = s.flags
 	trace.push(s.torque, s.hand)
 	recordState(s)

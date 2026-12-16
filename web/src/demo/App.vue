@@ -7,8 +7,6 @@ import {
 	IconIndicator,
 	initTweeq,
 	InputButton,
-	InputGroup,
-	PaneExpandable,
 	PaneSplit,
 	Parameter,
 	ParameterGrid,
@@ -16,7 +14,7 @@ import {
 	TitleBar,
 	useTweeq,
 } from 'tweeq'
-import {computed, onMounted, ref, useTemplateRef} from 'vue'
+import {computed, onMounted, ref, useTemplateRef, watch} from 'vue'
 
 import {Calibrate} from '../lib'
 import ComposerPane from './ComposerPane.vue'
@@ -26,6 +24,7 @@ import GalleryPane from './GalleryPane.vue'
 import IncidentsPane from './IncidentsPane.vue'
 import LogPane from './LogPane.vue'
 import Stage from './Stage.vue'
+import TabStrip from './TabStrip.vue'
 import {
 	ackLamp,
 	calibrate,
@@ -74,7 +73,7 @@ const noticeIcon = computed(
 )
 const anchor = useTemplateRef<HTMLElement>('anchor')
 
-// Right panel: a row of text tabs. The Feel tab is split: feels above, their parameters below.
+// Right panel: a strip of tabs as on Glisp's floating panels. The Feel tab is split: feels above, their parameters below.
 const tabs = [
 	{id: 'feel', label: 'Feel', icon: 'mdi:tune-variant'},
 	{id: 'device', label: 'Device', icon: 'mdi:chip'},
@@ -84,11 +83,17 @@ const tabs = [
 const TAB_KEY = 'detent-dial.tab'
 const saved = localStorage.getItem(TAB_KEY)
 const tab = ref<string>(tabs.some(t => t.id === saved) ? saved! : 'feel')
-function showTab(id: string) {
-	tab.value = id
-	localStorage.setItem(TAB_KEY, id)
-}
+watch(tab, id => localStorage.setItem(TAB_KEY, id))
 const helpOpen = ref(false)
+// Help opens while the pointer is over its icon or over the help itself, so it
+// can be read and its links clicked; it closes a moment after leaving both.
+const helpButton = useTemplateRef<HTMLElement>('helpButton')
+let helpTimer: ReturnType<typeof setTimeout> | undefined
+function hoverHelp(inside: boolean) {
+	clearTimeout(helpTimer)
+	if (inside) helpOpen.value = true
+	else helpTimer = setTimeout(() => (helpOpen.value = false), 200)
+}
 
 // App menu (click the title bar icon), command palette (Cmd/Ctrl+P) and keys.
 Tq.actions.register([
@@ -180,36 +185,50 @@ onMounted(() => void useSimulator().then(startAutoConnect))
 						tooltip="Frees the serial port and stops auto-connect until you connect again (key D, then C)"
 						@click="disconnectKnob"
 					/>
-					<InputGroup v-else>
-						<InputButton
-							id="connect"
-							icon="mdi:usb"
-							label="Connect knob"
-							:disabled="connecting"
-							:blink="connecting"
-							:tooltip="serialSupported ? 'Web Serial, 230400 baud. Reuses the port you chose last time (key C).' : 'Needs Web Serial: Chrome or Edge on a desktop'"
-							@click="connectKnob()"
-						/>
-						<InputButton
-							id="choose-port"
-							icon="mdi:chevron-down"
-							narrow
-							:disabled="connecting"
-							:tooltip="{title: 'Choose another port (Shift+C)', description: 'Opens the browser port chooser'}"
-							@click="connectKnob(true)"
-						/>
-					</InputGroup>
-					<PaneExpandable id="help" v-model:open="helpOpen" icon="mdi:help-circle-outline">
-						<ParameterGrid class="help">
-							<Parameter label="Turn" icon="mdi:rotate-right">Drag the dial, scroll over it, or use the arrow keys</Parameter>
-							<Parameter label="Press" icon="mdi:gesture-tap-hold">Hold Space or the Press button</Parameter>
-							<Parameter label="Feels" icon="mdi:star-four-points-outline">Keys 1 to 9</Parameter>
-							<Parameter label="Knob" icon="mdi:usb">C: connect (last port), D: disconnect and free the port, Shift+C: choose a port</Parameter>
-							<Parameter label="Problem" icon="mdi:flag-outline">R: save the last 30 s as an incident (Incidents tab)</Parameter>
-							<Parameter label="Numbers" icon="mdi:numeric">Drag to scrub. Shift: faster, Alt: finer. Right-click to reset.</Parameter>
-							<Parameter label="Commands" icon="mdi:keyboard-outline">Cmd/Ctrl+P, or click the icon at the top left</Parameter>
-						</ParameterGrid>
-					</PaneExpandable>
+					<InputButton
+						v-else
+						id="connect"
+						icon="mdi:usb"
+						label="Connect knob"
+						:disabled="connecting"
+						:blink="connecting"
+						:tooltip="serialSupported ? 'Web Serial, 230400 baud. Reuses the port you chose last time (key C, or Shift+C to choose another).' : 'Needs Web Serial: Chrome or Edge on a desktop'"
+						@click="connectKnob()"
+					/>
+					<button
+						id="help"
+						ref="helpButton"
+						class="help-button"
+						:class="{open: helpOpen}"
+						type="button"
+						aria-label="Controls and shortcuts"
+						@pointerenter="hoverHelp(true)"
+						@pointerleave="hoverHelp(false)"
+						@click="helpOpen = true"
+					>
+						<Icon class="icon" icon="mdi:help-circle-outline" />
+					</button>
+					<Popover :reference="helpButton" :open="helpOpen" placement="bottom-end" arrow exit-transition @update:open="helpOpen = $event">
+						<div @pointerenter="hoverHelp(true)" @pointerleave="hoverHelp(false)">
+							<ParameterGrid class="help">
+								<Parameter label="Turn" icon="mdi:rotate-right">Drag the dial, scroll over it, or use the arrow keys</Parameter>
+								<Parameter label="Press" icon="mdi:gesture-tap-hold">Hold Space or the Press button</Parameter>
+								<Parameter label="Feels" icon="mdi:star-four-points-outline">Keys 1 to 9</Parameter>
+								<Parameter label="Knob" icon="mdi:usb">C: connect (last port), D: disconnect and free the port, Shift+C: choose a port</Parameter>
+								<Parameter label="Problem" icon="mdi:flag-outline">R: save the last 30 s as an incident (Incidents tab)</Parameter>
+								<Parameter label="Numbers" icon="mdi:numeric">Drag to scrub. Shift: faster, Alt: finer. Right-click to reset.</Parameter>
+								<Parameter label="Commands" icon="mdi:keyboard-outline">Cmd/Ctrl+P, or click the icon at the top left</Parameter>
+								<Parameter label="Based on" icon="mdi:source-fork">
+									<a href="https://github.com/scottbez1/smartknob" target="_blank" rel="noopener">SmartKnob</a>
+									by Scott Bezek (Apache 2.0 / CC BY 4.0), modified
+								</Parameter>
+								<Parameter label="License" icon="mdi:scale-balance">
+									Detent Dial by baku89, MIT. UI:
+									<a href="https://github.com/baku89/tweeq" target="_blank" rel="noopener">Tweeq</a>
+								</Parameter>
+							</ParameterGrid>
+						</div>
+					</Popover>
 				</template>
 			</TitleBar>
 			<Popover :reference="anchor" :open="!!notice" placement="bottom-end" :offset="6" :light-dismiss="false" arrow passive exit-transition :flash="notice?.kind === 'warning' || notice?.kind === 'error'">
@@ -225,21 +244,7 @@ onMounted(() => void useSimulator().then(startAutoConnect))
 				<template #first><Stage /></template>
 				<template #second>
 					<div class="side">
-						<div class="tabs" role="tablist">
-							<button
-								v-for="t in tabs"
-								:id="'tab-' + t.id"
-								:key="t.id"
-								class="tab"
-								:class="{active: tab === t.id}"
-								type="button"
-								role="tab"
-								:aria-selected="tab === t.id"
-								@click="showTab(t.id)"
-							>
-								<Icon class="icon" :icon="t.icon" />{{ t.label }}
-							</button>
-						</div>
+						<TabStrip v-model="tab" class="tabs" :tabs="tabs" />
 						<div v-show="tab === 'feel'" class="panel">
 							<PaneSplit name="feel" direction="vertical" :size="50">
 								<template #first><GalleryPane /></template>
@@ -252,12 +257,6 @@ onMounted(() => void useSimulator().then(startAutoConnect))
 					</div>
 				</template>
 			</PaneSplit>
-			<footer>
-				Based on
-				<a href="https://github.com/scottbez1/smartknob" target="_blank" rel="noopener">SmartKnob</a>
-				by Scott Bezek (Apache 2.0 / CC BY 4.0), modified. Detent Dial by baku89, MIT. UI:
-				<a href="https://github.com/baku89/tweeq" target="_blank" rel="noopener">Tweeq</a>.
-			</footer>
 		</div>
 	</TqApp>
 </template>
@@ -269,40 +268,10 @@ onMounted(() => void useSimulator().then(startAutoConnect))
 	width: 100%;
 	height: 100%;
 }
+/* Below it, as far from what is in the tab as on a Glisp panel, whose first row is taller. */
 .tabs {
-	display: flex;
 	flex: none;
-	gap: var(--tq-gap-group);
-	padding: var(--tq-gap-related) var(--tq-gap-related) 0;
-	background: var(--tq-color-input);
-	overflow-x: auto;
-	scrollbar-width: none;
-}
-.tab {
-	display: flex;
-	align-items: center;
-	gap: var(--tq-gap-related);
-	height: var(--tq-input-height);
-	padding: 0 0.9em;
-	border-radius: var(--tq-radius-input) var(--tq-radius-input) 0 0;
-	color: var(--tq-color-text-mute);
-	white-space: nowrap;
-	cursor: pointer;
-}
-.tab:hover {
-	color: var(--tq-color-text);
-	background: var(--tq-color-input-hover);
-}
-.tab:focus-visible {
-	box-shadow: inset 0 0 0 1px var(--tq-color-accent);
-}
-.tab.active {
-	color: var(--tq-color-text);
-	background: var(--tq-color-background);
-}
-.tab .icon {
-	width: var(--tq-icon-size);
-	height: var(--tq-icon-size);
+	padding: 6px 6px 4px;
 }
 .panel {
 	position: relative;
@@ -358,18 +327,28 @@ onMounted(() => void useSimulator().then(startAutoConnect))
 	color: var(--tq-color-error);
 }
 .help {
+	grid-template-columns: max-content minmax(var(--tq-input-comfortable-width), 1fr);
 	max-width: 420px;
 	line-height: 1.4;
 }
-footer {
-	padding: var(--tq-gap-related) var(--tq-pane-padding);
-	color: var(--tq-color-text-subtle);
-	line-height: 1.4;
-	border-top: 1px solid var(--tq-color-border-subtle);
-}
-footer a {
+.help a {
 	color: var(--tq-color-text-mute);
 	text-decoration: underline;
+}
+.help-button {
+	display: grid;
+	place-items: center;
+	width: var(--tq-input-height);
+	height: var(--tq-input-height);
+	color: var(--tq-color-text-mute);
 	cursor: pointer;
+}
+.help-button:hover,
+.help-button.open {
+	color: var(--tq-color-text);
+}
+.help-button .icon {
+	width: var(--tq-icon-size);
+	height: var(--tq-icon-size);
 }
 </style>

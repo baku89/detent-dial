@@ -1,3 +1,4 @@
+import {probe} from './probe'
 // Transports carry raw protocol bytes between the library and a device.
 // Copyright 2026 Baku Hashimoto. MIT.
 
@@ -102,23 +103,40 @@ export class WebSerialTransport implements Transport {
 
 	private async read(port: SerialPort) {
 		let lastError: unknown
+		// Streams that end or fail without data in between, in a row. A stream
+		// that fails at once again and again would otherwise spin on promises
+		// alone, never letting a timer or a frame run: the page freezes.
+		let barren = 0
 		try {
 			while (port.readable && !this.closing) {
 				this.reader = port.readable.getReader()
+				let got = false
 				try {
 					for (;;) {
 						const {value, done} = await this.reader.read()
+						probe(done ? 'serial.done' : value?.length ? 'serial.read' : 'serial.empty')
 						if (done) break
-						if (value && value.length) this.onData?.(value)
+						if (!value || !value.length) continue
+						got = true
+						try {
+							this.onData?.(value)
+						} catch (e) {
+							// A bug in a handler is not a broken link: report it and read on.
+							console.error(e)
+						}
 					}
 				} catch (e) {
 					// Framing or overrun errors: the stream is recreated on the next loop.
 					// A lost device ends up here too, so keep the text for onClose.
 					lastError = e
+					probe('serial.error')
 				} finally {
 					this.reader.releaseLock()
 					this.reader = null
 				}
+				barren = got ? 0 : barren + 1
+				if (barren >= 50) break // about a second of nothing but errors: give up as lost
+				await new Promise(r => setTimeout(r, 20))
 			}
 		} finally {
 			if (!this.closing) {
@@ -137,6 +155,7 @@ export class WebSerialTransport implements Transport {
 
 	async send(bytes: Uint8Array): Promise<void> {
 		if (!this.writer) throw new Error('not open')
+		probe('serial.write')
 		await this.writer.write(bytes)
 	}
 
