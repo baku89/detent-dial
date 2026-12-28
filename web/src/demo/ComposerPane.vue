@@ -26,6 +26,8 @@ import {
 	type FeelKey,
 	type ParamType,
 } from './composer'
+import {clickStyles, type ClickStyle} from './pressClick'
+import {pressWays, type PressWays} from './pressWays'
 import {drawEditor, drawSpeedCurve, editorHit, speedCurveAxis, speedCurveHit} from './draw'
 import {
 	built,
@@ -33,9 +35,14 @@ import {
 	dial,
 	feelDefaults,
 	globals,
+	pressClick,
 	setFeel,
+	setPressClickShape,
+	setPressClickStyle,
+	setPressWays,
+	setTurnClickOn,
+	toy,
 	setLedColor,
-	setMarkOffset,
 	setOpt,
 	setShape,
 	setShapeOpt,
@@ -66,7 +73,22 @@ const wallCap = computed(() => {
 		? ((cap * 100 * Math.PI) / 180).toFixed(1)
 		: ''
 })
-const groups = feelGroups.map(g => ({...g, fields: feelFields.filter(f => f.group === g.id)}))
+// The clicks have their own groups at the top.
+const groups = feelGroups.filter(g => g.id !== 'click').map(g => ({...g, fields: feelFields.filter(f => f.group === g.id)}))
+
+// The feels driven by the page know no sides.
+const waysOptions = computed(() => (Object.keys(pressWays) as PressWays[]).filter(w => !toy.value || w === 'off' || w === 'center'))
+const styleOptions = computed(() => [...Object.keys(clickStyles), ...(pressClick.style === 'custom' ? ['custom'] : [])])
+const styleLabels = computed(() => styleOptions.value.map(s => clickStyles[s as ClickStyle]?.label ?? 'Custom'))
+const strength = {min: 0, max: 100, step: 1, precision: 0, scale: 100, suffix: '%'}
+const length = {min: 1, max: 40, step: 0.5, precision: 1, scale: 1, suffix: ' ms', hint: 'Short is a crisp tap, long a dull thud'}
+const pressFields = [
+	{key: 'press', label: 'Press strength', hint: 'When the knob goes down', ...strength},
+	{key: 'pressMs', label: 'Press length', ...length},
+	{key: 'release', label: 'Release strength', hint: 'When the knob is let go. 0 = no click there', ...strength},
+	{key: 'releaseMs', label: 'Release length', ...length},
+] as const
+const turnFields = feelFields.filter(f => f.group === 'click')
 
 // Freehand editor: one period of energy, detent in the middle.
 const paintEditor = (c: HTMLCanvasElement) => drawEditor(c, composer.samples)
@@ -157,6 +179,71 @@ function setSpeedCurveOn(on: boolean) {
 
 <template>
 	<ParameterGrid class="ComposerPane">
+		<ParameterGroup v-if="!toy?.ownPressClick" name="press-click" label="Pressing" icon="mdi:gesture-tap">
+			<Parameter label="Press" hint="Where the knob can be pressed. A switch or a selector steps through its options: up and right one on, down and left one back">
+				<InputDropdown
+					id="press-ways"
+					:model-value="composer.press"
+					:options="waysOptions"
+					:labels="waysOptions.map(w => pressWays[w].label)"
+					:icons="waysOptions.map(w => pressWays[w].icon)"
+					align="left"
+					@update:model-value="setPressWays($event as PressWays)"
+				/>
+			</Parameter>
+			<template v-if="composer.press !== 'off'">
+				<Parameter label="Click" hint="Sets everything below. Changing any of it makes this Custom">
+					<InputDropdown
+						id="press-style"
+						:model-value="pressClick.style"
+						:options="styleOptions"
+						:labels="styleLabels"
+						align="left"
+						@update:model-value="setPressClickStyle($event as ClickStyle)"
+					/>
+				</Parameter>
+				<Parameter v-for="f in pressFields" :key="f.key" :label="f.label" :hint="f.hint">
+					<InputNumber
+						:data-press="f.key"
+						:model-value="shown(pressClick[f.key], f.scale, f.step)"
+						:min="f.min"
+						:max="f.max"
+						:step="f.step"
+						:precision="f.precision"
+						:suffix="f.suffix"
+						clamp-min
+						clamp-max
+						@update:model-value="setPressClickShape({[f.key]: $event / f.scale})"
+					/>
+				</Parameter>
+				<Parameter label="One push" hint="The motor pushes one way only, instead of a push and a pull: duller, and the knob moves a little">
+					<InputSwitch id="press-one-sided" :model-value="pressClick.oneSided" @update:model-value="setPressClickShape({oneSided: $event})" />
+				</Parameter>
+			</template>
+		</ParameterGroup>
+
+		<ParameterGroup name="turn-click" label="Click on turning" icon="mdi:rotate-right">
+			<Parameter label="Click" hint="A click each time the knob passes from one detent to the next. Belongs to the feel, and needs detents">
+				<InputSwitch id="turn-click" :model-value="composer.feel.clickAmp > 0" @update:model-value="setTurnClickOn($event)" />
+			</Parameter>
+			<template v-if="composer.feel.clickAmp > 0">
+				<Parameter v-for="f in turnFields" :key="f.key" :label="f.label" :hint="f.hint">
+					<InputNumber
+						:data-feel="f.key"
+						:model-value="shown(composer.feel[f.key], f.scale, f.step)"
+						:min="f.min"
+						:max="f.max"
+						:step="f.step"
+						:precision="f.precision"
+						:suffix="f.suffix"
+						clamp-min
+						clamp-max
+						@update:model-value="setFeel(f.key, $event, f.scale, f.step)"
+					/>
+				</Parameter>
+			</template>
+		</ParameterGroup>
+
 		<ParameterGroup name="parameter" label="Parameter" icon="mdi:tune-variant">
 			<Parameter label="Type" icon="mdi:shape-outline" hint="What the knob edits: sets range, walls and value mapping">
 				<InputDropdown
@@ -271,22 +358,10 @@ function setSpeedCurveOn(on: boolean) {
 			</li>
 		</ParameterGroup>
 
-		<ParameterGroup name="look" label="Look" icon="mdi:palette-outline">
-			<Parameter label="Color" icon="mdi:circle-half-full" hint="One color for the knob: its LEDs, its round display and the knob on the page. It goes with the profile, so the knob keeps it after power off">
+		<!-- The color feel sets the LED itself. -->
+		<ParameterGroup v-if="composer.host !== 'color'" name="look" label="Look" icon="mdi:palette-outline">
+			<Parameter label="Color" icon="mdi:circle-half-full" hint="The color of the knob's LED, and of the shadow under the knob on the page. It goes with the profile, so the knob keeps it after power off">
 				<InputColor id="body-color" :model-value="composer.color" @update:model-value="setLedColor($event)" />
-			</Parameter>
-			<Parameter label="Scale rotation" icon="mdi:rotate-right" hint="Where the scale sits: the angle 0 of the profile is drawn this far clockwise from the top. It follows the range (centered at the top) until you turn it">
-				<InputNumber
-					id="mark-offset"
-					:model-value="composer.markOffset"
-					:min="-180"
-					:max="180"
-					:step="1"
-					:precision="0"
-					suffix="°"
-					:bar="false"
-					@update:model-value="setMarkOffset($event)"
-				/>
 			</Parameter>
 		</ParameterGroup>
 
@@ -327,7 +402,7 @@ function setSpeedCurveOn(on: boolean) {
 					id="speed-curve"
 					class="editor"
 					:draw="paintCurve"
-					v-tooltip="'Strength of the detents and clicks against the knob\'s speed (smoothed over 80 ms). Drag the anchors (filled) and their handles (hollow); past the ends the line goes straight on. The dots are the table the knob gets, and the orange line is the knob now'"
+					v-tooltip="`Strength (0 to 100%) against speed (0 to ${curveAxis()} rad/s)`"
 					aria-label="Speed curve: strength of the detents against speed"
 					@pointerdown="onCurveDown"
 					@pointermove="onCurveMove"

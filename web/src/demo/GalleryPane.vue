@@ -7,10 +7,6 @@ import {categories, presets} from './composer'
 import {activePreset, selectPreset} from './store'
 
 const gallery = categories.map(c => ({...c, items: presets.filter(p => p.category === c.id)}))
-const keyOf = (name: string) => {
-	const i = presets.findIndex(p => p.name === name)
-	return i < 9 ? ` (key ${i + 1})` : ''
-}
 </script>
 
 <template>
@@ -23,7 +19,7 @@ const keyOf = (name: string) => {
 					:key="p.name"
 					:icon="p.icon"
 					:label="p.name"
-					:tooltip="p.note + keyOf(p.name)"
+					:tooltip="p.note"
 					:subtle="activePreset !== p.name"
 					:class="{active: activePreset === p.name}"
 					@click="selectPreset(p)"

@@ -64,6 +64,34 @@ export class ToyAudio {
 				o.start(t)
 				o.stop(t + 1.25)
 			}
+		} else if (s.type === 'beep') {
+			for (const at of [0, 0.09]) {
+				const o = ctx.createOscillator()
+				const g = ctx.createGain()
+				o.frequency.value = 2050
+				g.gain.setValueAtTime(0.0001, t + at)
+				g.gain.exponentialRampToValueAtTime(0.09, t + at + 0.004)
+				g.gain.setValueAtTime(0.09, t + at + 0.045)
+				g.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.06)
+				o.connect(g).connect(ctx.destination)
+				o.start(t + at)
+				o.stop(t + at + 0.07)
+			}
+		} else if (s.type === 'shutter') {
+			// A dull knock of the mirror and a bright snap of the blades.
+			for (const [hz, q, gain, len] of s.open ? [[240, 1, 0.8, 0.07], [3200, 1.5, 0.45, 0.03]] : [[170, 1, 0.55, 0.09], [2100, 1.5, 0.3, 0.04]]) {
+				const src = ctx.createBufferSource()
+				src.buffer = this.noise
+				const f = ctx.createBiquadFilter()
+				f.type = 'bandpass'
+				f.frequency.value = hz
+				f.Q.value = q
+				const g = ctx.createGain()
+				g.gain.setValueAtTime(gain, t)
+				g.gain.exponentialRampToValueAtTime(0.0001, t + len)
+				src.connect(f).connect(g).connect(ctx.destination)
+				src.start(t, Math.random() * 0.5, len + 0.01)
+			}
 		} else if (s.type === 'tick' || s.type === 'spark' || s.type === 'clunk') {
 			const src = ctx.createBufferSource()
 			src.buffer = this.noise

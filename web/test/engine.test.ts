@@ -294,6 +294,24 @@ describe('engine', () => {
 		expect(step).toBeLessThan(0.01)
 	})
 
+	it('loose gear: free between the teeth, one knock where they meet, then only the drag', () => {
+		const e = engine({backlash: 0.24, coulomb: 0.06, endImpact: 0.6})
+		let free = 0
+		let knocks = 0
+		let prev = 0
+		for (let i = 0; i < 2000; i++) {
+			const on = i % 1000 < 500
+			const t = e.update((on ? i % 1000 : 1000 - (i % 1000)) * DT, on ? 1 : -1, DT)
+			if (Math.abs(t) < 0.005) free++
+			if (Math.abs(t) > Math.abs(prev) + 0.15) knocks++
+			if (i === 400) expect(t).toBeCloseTo(-0.06)
+			prev = t
+		}
+		expect(knocks).toBe(4) // out, back, out, back
+		expect(free).toBeGreaterThan(600)
+		expect(free).toBeLessThan(1000)
+	})
+
 	it('jog: slow turns go a detent at a time, fast ones cover more, and the value never jumps', () => {
 		const period = (2 * Math.PI) / 36
 		const e = engine({period, strength: 0.3, energy: shapes.sine, jogGain: 10, jogSpeed: 4, fadeSpeed: 3})

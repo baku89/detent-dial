@@ -9,7 +9,8 @@ defineExpose({canvas})
 let raf = 0
 onMounted(() => {
 	const loop = () => {
-		if (canvas.value) props.draw(canvas.value)
+		// Not while hidden (another tab, a folded group): it has no size then.
+		if (canvas.value?.clientWidth) props.draw(canvas.value)
 		raf = requestAnimationFrame(loop)
 	}
 	raf = requestAnimationFrame(loop)

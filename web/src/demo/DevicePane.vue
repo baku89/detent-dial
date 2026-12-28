@@ -42,6 +42,7 @@ const globalFields = [
 	{id: Global.BRAKE_DERATE, label: 'Brake derate', icon: 'mdi:flash-alert-outline', min: 0, max: 10, step: 0.1, precision: 1, scale: 100, suffix: ' %·s/rad', hint: 'Power guard: torque that opposes the motion is cut by this much per rad/s, because braking a spinning motor spikes the supply current'},
 	{id: Global.SUPPLY_RMS, label: 'Supply budget', icon: 'mdi:power-plug-outline', min: 0, max: 100, step: 1, precision: 0, scale: 100, suffix: '%', hint: 'Power guard: the motor current is held to this rms over about a second, so holding the knob against a strong torque does not brown out the USB supply. Detents and clicks are short and stay whole. 0 turns it off.'},
 	{id: Global.PRESS_THRESHOLD, label: 'Press threshold', icon: 'mdi:arrow-collapse-down', min: 20, max: 300, step: 5, precision: 0, scale: 100, suffix: '%', hint: 'Press level that counts as a press. 100% = calibrated press.'},
+	{id: Global.TILT_GAIN, label: 'Tilt sensitivity', icon: 'mdi:axis-arrow', min: 0.5, max: 8, step: 0.1, precision: 1, scale: 1, suffix: '×', hint: 'How lightly the knob tilts when pushed sideways. At 1 a full tilt takes as much force as a press, at 2.5 that much less'},
 	{id: Global.STRAIN_TWIST, label: 'Twist reject', icon: 'mdi:rotate-3d-variant', min: 0, max: 500, step: 5, precision: 0, scale: 100, suffix: '%', hint: 'Twisting against the motor reads as a press. This much press per unit of torque is taken out (measured: 160%). 0 turns it off.'},
 	{id: Global.LED_BRIGHTNESS, label: 'LED brightness', icon: 'mdi:brightness-6', min: 0, max: 100, step: 1, precision: 0, scale: 100, suffix: '%', hint: undefined},
 ]
@@ -64,7 +65,7 @@ const autoText = computed(
 			waiting: 'waiting for knob',
 			connecting: 'connecting',
 			connected: 'connected',
-			released: 'port released for flashing',
+			released: 'released for flashing',
 		})[autoState.value]
 )
 
@@ -210,7 +211,7 @@ onBeforeUnmount(() => {
 		</ParameterGroup>
 
 		<ParameterGroup name="leds" label="LEDs and haptics" icon="mdi:led-on">
-			<Parameter label="LEDs" icon="mdi:palette-outline" hint="The LEDs, the round display and the knob on the page all take the one color of the feel (Composer, Look)">
+			<Parameter label="LEDs" icon="mdi:palette-outline" hint="The LEDs take the color of the feel (Look)">
 				<InputButton icon="mdi:led-off" label="Off" tooltip="LEDs off until the next profile" subtle @click="ledsOff" />
 			</Parameter>
 			<Parameter label="Pulse" icon="mdi:cursor-default-click-outline">

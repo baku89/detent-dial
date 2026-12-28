@@ -17,14 +17,10 @@ import {
 import {computed, onMounted, ref, useTemplateRef, watch} from 'vue'
 
 import {Calibrate} from '../lib'
-import ComposerPane from './ComposerPane.vue'
+import BottomSheet from './BottomSheet.vue'
 import {presets} from './composer'
-import DevicePane from './DevicePane.vue'
-import GalleryPane from './GalleryPane.vue'
-import IncidentsPane from './IncidentsPane.vue'
-import LogPane from './LogPane.vue'
+import SidePanel from './SidePanel.vue'
 import Stage from './Stage.vue'
-import TabStrip from './TabStrip.vue'
 import {
 	ackLamp,
 	calibrate,
@@ -41,9 +37,10 @@ import {
 	recenter,
 	reportProblem,
 	selectPreset,
-	serialSupported,
+	knobSupported,
+	setToyMuted,
 	testClick,
-	transportName,
+	toyMuted,
 	startAutoConnect,
 	useSimulator,
 } from './store'
@@ -58,9 +55,9 @@ const status = computed(() =>
 		: !connected.value
 			? 'Disconnected'
 			: isReal.value
-				? transportName.value
+				? ''
 				: autoState.value === 'released'
-					? 'Simulator (port released for flashing)'
+					? 'Simulator (released for flashing)'
 					: autoState.value === 'waiting'
 						? 'Simulator (waiting for knob)'
 						: 'Simulator'
@@ -73,17 +70,6 @@ const noticeIcon = computed(
 )
 const anchor = useTemplateRef<HTMLElement>('anchor')
 
-// Right panel: a strip of tabs as on Glisp's floating panels. The Feel tab is split: feels above, their parameters below.
-const tabs = [
-	{id: 'feel', label: 'Feel', icon: 'mdi:tune-variant'},
-	{id: 'device', label: 'Device', icon: 'mdi:chip'},
-	{id: 'log', label: 'Log', icon: 'mdi:console-line'},
-	{id: 'incidents', label: 'Incidents', icon: 'mdi:flag-outline'},
-] as const
-const TAB_KEY = 'detent-dial.tab'
-const saved = localStorage.getItem(TAB_KEY)
-const tab = ref<string>(tabs.some(t => t.id === saved) ? saved! : 'feel')
-watch(tab, id => localStorage.setItem(TAB_KEY, id))
 const helpOpen = ref(false)
 // Help opens while the pointer is over its icon or over the help itself, so it
 // can be read and its links clicked; it closes a moment after leaving both.
@@ -102,11 +88,11 @@ Tq.actions.register([
 		icon: 'mdi:chip',
 		order: 10,
 		children: [
-			{id: 'connect', label: 'Connect the knob (last used port)', icon: 'mdi:usb', bind: 'c', perform: () => connectKnob()},
-			{id: 'disconnect', label: 'Disconnect and free the serial port', icon: 'mdi:link-off', bind: 'd', perform: disconnectKnob},
-			{id: 'choose_port', label: 'Connect: choose another port…', icon: 'mdi:usb-port', bind: 'shift+c', perform: () => connectKnob(true)},
+			{id: 'connect', label: 'Connect the knob', icon: 'mdi:usb', bind: 'c', perform: () => connectKnob()},
+			{id: 'disconnect', label: 'Disconnect the knob', icon: 'mdi:link-off', bind: 'd', perform: disconnectKnob},
+			{id: 'choose_port', label: 'Connect another knob…', icon: 'mdi:usb-port', bind: 'shift+c', perform: () => connectKnob(true)},
 			{id: 'test_click', label: 'Test click', icon: 'mdi:vibrate', bind: 't', perform: testClick},
-			{id: 'report_problem', label: 'Report problem (save the last 30 s)', icon: 'mdi:flag-plus-outline', bind: 'r', perform: reportProblem},
+			{id: 'report_problem', label: 'Report problem', icon: 'mdi:flag-plus-outline', bind: 'r', perform: reportProblem},
 			{id: 'strain_tare', label: 'Strain: tare', icon: 'mdi:scale-balance', perform: () => calibrate(Calibrate.STRAIN_TARE)},
 			{
 				id: 'strain_pressed',
@@ -121,20 +107,19 @@ Tq.actions.register([
 		icon: 'mdi:rotate-right',
 		order: 20,
 		children: [
-			{id: 'reset_value', label: 'Reset value', icon: 'mdi:backup-restore', bind: '0', perform: recenter},
-			{id: 'nudge_cw', label: 'Nudge clockwise (simulator)', icon: 'mdi:rotate-right', bind: 'right?repeat', perform: () => nudge(0.12)},
-			{id: 'nudge_ccw', label: 'Nudge counterclockwise (simulator)', icon: 'mdi:rotate-left', bind: 'left?repeat', perform: () => nudge(-0.12)},
+			{id: 'reset_value', label: 'Reset value', icon: 'mdi:backup-restore', perform: recenter},
+			{id: 'nudge_cw', label: 'Nudge clockwise', icon: 'mdi:rotate-right', bind: 'right?repeat', perform: () => nudge(0.12)},
+			{id: 'nudge_ccw', label: 'Nudge counterclockwise', icon: 'mdi:rotate-left', bind: 'left?repeat', perform: () => nudge(-0.12)},
 		],
 	},
 	{
 		id: 'feels',
 		icon: 'mdi:star-four-points-outline',
 		order: 30,
-		children: presets.map((p, i) => ({
+		children: presets.map(p => ({
 			id: 'feel_' + p.name.toLowerCase().replace(/[^a-z0-9]+/g, '_'),
 			label: p.name,
 			icon: p.icon,
-			bind: i < 9 ? String(i + 1) : undefined,
 			perform: () => selectPreset(p),
 		})),
 	},
@@ -145,6 +130,16 @@ Tq.actions.register([
 		children: [{id: 'show_help', label: 'Controls and shortcuts', icon: 'mdi:keyboard-outline', bind: 'shift+/', perform: () => (helpOpen.value = !helpOpen.value)}],
 	},
 ])
+
+// The label says what a click does. Registered actions have a fixed label, so this one goes in as an extra.
+watch(
+	toyMuted,
+	muted =>
+		Tq.actions.setMenuExtras('knob', [
+			{label: muted ? 'Turn sound on' : 'Turn sound off', icon: muted ? 'mdi:volume-off' : 'mdi:volume-high', perform: () => setToyMuted(!muted)},
+		]),
+	{immediate: true}
+)
 
 onMounted(() => void useSimulator().then(startAutoConnect))
 </script>
@@ -170,19 +165,19 @@ onMounted(() => void useSimulator().then(startAutoConnect))
 					/>
 					<span ref="anchor" class="link">
 						<IconIndicator
-							v-tooltip="isReal ? 'Real knob over Web Serial' : 'Simulated knob: same engine as the firmware'"
+							v-tooltip="isReal ? 'Real knob over USB HID' : 'Simulated knob: same engine as the firmware'"
 							:icon="isReal ? 'mdi:usb' : 'mdi:monitor'"
 							:active="isReal"
 							glow
 						/>
-						<span id="status" class="status" :class="{live: isReal}">{{ status }}</span>
+						<span v-if="status" id="status" class="status">{{ status }}</span>
 					</span>
 					<InputButton
 						v-if="isReal"
 						id="disconnect"
 						icon="mdi:link-off"
 						label="Disconnect"
-						tooltip="Frees the serial port and stops auto-connect until you connect again (key D, then C)"
+						tooltip="Lets go of the knob and stops auto-connect until you connect again (key D)"
 						@click="disconnectKnob"
 					/>
 					<InputButton
@@ -192,8 +187,8 @@ onMounted(() => void useSimulator().then(startAutoConnect))
 						label="Connect knob"
 						:disabled="connecting"
 						:blink="connecting"
-						:tooltip="serialSupported ? 'Web Serial, 230400 baud. Reuses the port you chose last time (key C, or Shift+C to choose another).' : 'Needs Web Serial: Chrome or Edge on a desktop'"
-						@click="connectKnob()"
+						:tooltip="knobSupported ? 'Choose a knob. One chosen before connects by itself when plugged in (key C connects the last one again)' : 'Needs Chrome or Edge'"
+						@click="connectKnob(true)"
 					/>
 					<button
 						id="help"
@@ -212,8 +207,7 @@ onMounted(() => void useSimulator().then(startAutoConnect))
 						<div @pointerenter="hoverHelp(true)" @pointerleave="hoverHelp(false)">
 							<ParameterGrid class="help">
 								<Parameter label="Turn" icon="mdi:rotate-right">Drag the dial, scroll over it, or use the arrow keys</Parameter>
-								<Parameter label="Press" icon="mdi:gesture-tap-hold">Hold Space or the Press button</Parameter>
-								<Parameter label="Feels" icon="mdi:star-four-points-outline">Keys 1 to 9</Parameter>
+								<Parameter label="Press" icon="mdi:gesture-tap-hold">Hold Space. Shift+Space: half way. J, L, I, K: a side</Parameter>
 								<Parameter label="Knob" icon="mdi:usb">C: connect (last port), D: disconnect and free the port, Shift+C: choose a port</Parameter>
 								<Parameter label="Problem" icon="mdi:flag-outline">R: save the last 30 s as an incident (Incidents tab)</Parameter>
 								<Parameter label="Numbers" icon="mdi:numeric">Drag to scrub. Shift: faster, Alt: finer. Right-click to reset.</Parameter>
@@ -240,47 +234,32 @@ onMounted(() => void useSimulator().then(startAutoConnect))
 		</template>
 
 		<div class="layout">
-			<PaneSplit class="split" name="main" :direction="wide ? 'horizontal' : 'vertical'" :size="wide ? 42 : 55" :scroll="[true, false]">
+			<PaneSplit v-if="wide" class="split" name="main" direction="horizontal" :size="42" :scroll="[true, false]">
 				<template #first><Stage /></template>
-				<template #second>
-					<div class="side">
-						<TabStrip v-model="tab" class="tabs" :tabs="tabs" />
-						<div v-show="tab === 'feel'" class="panel">
-							<PaneSplit name="feel" direction="vertical" :size="50">
-								<template #first><GalleryPane /></template>
-								<template #second><ComposerPane /></template>
-							</PaneSplit>
-						</div>
-						<div v-show="tab === 'device'" class="panel scroll"><DevicePane /></div>
-						<div v-show="tab === 'log'" class="panel scroll"><LogPane /></div>
-						<div v-show="tab === 'incidents'" class="panel scroll"><IncidentsPane /></div>
-					</div>
-				</template>
+				<template #second><SidePanel /></template>
 			</PaneSplit>
+			<BottomSheet v-else>
+				<Stage />
+				<template #sheet="{open, toggle, show}">
+					<SidePanel sheet :folded="!open" @pick="show">
+						<button
+							id="sheet-toggle"
+							class="help-button"
+							type="button"
+							:aria-label="open ? 'Fold the panel away' : 'Bring the panel up'"
+							:aria-expanded="open"
+							@click="toggle"
+						>
+							<Icon class="icon" :icon="open ? 'ph:caret-down' : 'ph:caret-up'" />
+						</button>
+					</SidePanel>
+				</template>
+			</BottomSheet>
 		</div>
 	</TqApp>
 </template>
 
 <style scoped>
-.side {
-	display: flex;
-	flex-direction: column;
-	width: 100%;
-	height: 100%;
-}
-/* Below it, as far from what is in the tab as on a Glisp panel, whose first row is taller. */
-.tabs {
-	flex: none;
-	padding: 6px 6px 4px;
-}
-.panel {
-	position: relative;
-	flex: 1;
-	min-height: 0;
-}
-.panel.scroll {
-	overflow-y: auto;
-}
 .layout {
 	position: absolute;
 	inset: 0;
@@ -302,8 +281,14 @@ onMounted(() => void useSimulator().then(startAutoConnect))
 	white-space: nowrap;
 	line-height: var(--tq-input-height);
 }
-.status.live {
-	color: var(--tq-color-accent);
+/* On a phone the icon beside it says enough. */
+@media (max-width: 560px) {
+	.status {
+		display: none;
+	}
+}
+:deep(.app-name) {
+	white-space: nowrap;
 }
 .notice {
 	display: flex;

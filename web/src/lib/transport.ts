@@ -4,8 +4,8 @@ import {probe} from './probe'
 
 /**
  * A byte pipe. The library does all framing, so a transport only moves bytes
- * (Web Serial today, WebHID reports for the Detent Dial board later, or the
- * in-browser simulator).
+ * (WebHID reports or Web Serial for the Detent Dial board, Web Serial for the
+ * SmartKnob view_base, or the in-browser simulator).
  */
 export interface Transport {
 	readonly name: string
@@ -19,6 +19,9 @@ export interface Transport {
 }
 
 export const DEFAULT_BAUD_RATE = 230400
+
+/** The Detent Dial board's own USB port (Espressif's vendor id), next to its HID reports. */
+export const KNOB_SERIAL_FILTER = {usbVendorId: 0x303a}
 
 export interface WebSerialOptions {
 	baudRate?: number
@@ -34,7 +37,8 @@ export interface WebSerialOptions {
 }
 
 /**
- * Web Serial. The SmartKnob view_base talks through a CH340 at 230400 8N1 (the
+ * Web Serial: the Detent Dial board where there is no WebHID (Chrome on Android), and
+ * the SmartKnob view_base. The SmartKnob view_base talks through a CH340 at 230400 8N1 (the
  * macOS CH340 driver corrupts data at 460800 and above).
  */
 export class WebSerialTransport implements Transport {
@@ -88,10 +92,12 @@ export class WebSerialTransport implements Transport {
 			flowControl: 'none',
 			bufferSize: 4096,
 		})
-		// Keep both lines released: the ESP32 auto-reset circuit enters the
-		// bootloader or resets when DTR and RTS differ.
+		// Behind a CH340 keep both lines released: the ESP32 auto-reset circuit enters
+		// the bootloader or resets when DTR and RTS differ. The board's own USB port has
+		// no such circuit, and it only sends while DTR says that somebody listens.
+		const native = port.getInfo().usbVendorId === KNOB_SERIAL_FILTER.usbVendorId
 		try {
-			await port.setSignals({dataTerminalReady: false, requestToSend: false})
+			await port.setSignals({dataTerminalReady: native, requestToSend: false})
 		} catch {
 			// Some adapters do not support signals; nothing to do.
 		}

@@ -1,11 +1,20 @@
 import {describe, expect, it} from 'vitest'
-import {build, fromPreset, presets, shapeSamples} from '../src/demo/composer'
+import {build, fromPreset, presets, shapeSamples, type Preset} from '../src/demo/composer'
 import {DetentDial} from '../src/lib/dial'
 import {Engine} from '../src/lib/engine'
 import {makeProfile, toWire} from '../src/lib/profile'
 import {brakingForce, Global, SF} from '../src/lib/protocol'
 import {shapeValues} from '../src/lib/shapes'
 import {SimulatorTransport} from '../src/lib/simulator'
+
+// Feels that are not in the gallery but put the free-wheel through more than its presets do:
+// a coast into a soft end, and steep detents that fade while it spins.
+const wheel = {flyEngage: 5, flyCoupling: 0.05, flyDecay: 0.13, viscous: 0}
+const feels: Preset[] = [
+	...presets,
+	{name: 'Bounded wheel', icon: '', note: '', category: 'scroll', type: 'number', opts: {min: 0, max: 100, step: 0, sweep: 3600, ends: 'soft'}, feel: {...wheel, endStiffness: 8, endDamping: 0.06}},
+	{name: 'Ratchet wheel', icon: '', note: '', category: 'scroll', type: 'endless', opts: {detentsPerRev: 40}, shape: 'ratchet', feel: {...wheel, strength: 0.5, clickAmp: 0.25, clickMs: 3, fadeSpeed: 5}},
+]
 
 // Every demo preset must be accepted by the engine and come to rest after
 // being turned and released (at the simulator's stiffness cap).
@@ -207,17 +216,18 @@ describe('demo presets', () => {
 	}
 })
 
-// Plain continuous values: no detents or clicks, the readout follows the hand
+// Plain continuous values: no clicks and no detents (Angle has a light catch every 45
+// degrees, 8-bit has a faint one on each whole number), the readout follows the hand
 // at every sample and holds still once the knob is at rest.
-describe('continuous presets', () => {
-	const list = presets.filter(p => p.category === 'continuous')
+describe('data type presets', () => {
+	const list = presets.filter(p => p.category === 'data')
+	const smooth = [...presets.filter(p => ['Float', 'Uint8', 'Angle', 'Fine float', 'Frequency'].includes(p.name))]
 	it('are first in the gallery', () => {
-		expect(list.length).toBeGreaterThanOrEqual(4)
-		expect(presets[0].name).toBe('Value')
-		expect(presets.slice(0, list.length).every(p => p.category === 'continuous')).toBe(true)
+		expect(list.map(p => p.name)).toEqual(['Float', 'Uint8', 'Angle', 'Boolean', 'Enum', 'Color'])
+		expect(presets.slice(0, list.length).every(p => p.category === 'data')).toBe(true)
 	})
-	for (const p of list) {
-		it(`${p.name} has no detents, moves smoothly while turned and is still at rest`, async () => {
+	for (const p of smooth) {
+		it(`${p.name} moves smoothly while turned and is still at rest`, async () => {
 			const sim = new SimulatorTransport({autoRun: false})
 			const dial = new DetentDial({streamHz: 400})
 			await dial.connect(sim)
@@ -225,7 +235,8 @@ describe('continuous presets', () => {
 			await dial.setProfile(built.binding.profile)
 			const w = dial.wireProfile!
 			expect(w.clickAmp).toBe(0)
-			expect(w.strength === 0 || w.period === 0).toBe(true)
+			if (p.name !== 'Angle' && p.name !== 'Uint8') expect(w.strength === 0 || w.period === 0).toBe(true)
+			const whole = p.name === 'Uint8'
 			sim.step(500)
 			const values: number[] = []
 			const texts: string[] = []
@@ -243,13 +254,13 @@ describe('continuous presets', () => {
 			const moving = values.slice(100)
 			// Nearly every sample is a new value, always upward, in small steps
 			// (the library rounds a 0..1 value to 4 decimals, so not quite every one).
-			expect(new Set(moving).size).toBeGreaterThan(moving.length * 0.7)
+			if (!whole) expect(new Set(moving).size).toBeGreaterThan(moving.length * 0.7)
 			const steps = moving.slice(1).map((v, i) => v - moving[i])
 			const total = moving[moving.length - 1] - moving[0]
 			expect(total).toBeGreaterThan(0)
 			expect(Math.min(...steps)).toBeGreaterThanOrEqual(0)
-			expect(Math.max(...steps)).toBeLessThan(total * 0.02)
-			expect(new Set(texts).size).toBeGreaterThan(20)
+			expect(Math.max(...steps)).toBeLessThan(whole ? 1.001 : total * 0.02)
+			expect(new Set(texts).size).toBeGreaterThan(whole ? 10 : 20)
 			// Held still: the readout does not flicker.
 			sim.step(1000)
 			texts.length = 0
@@ -266,7 +277,7 @@ describe('continuous presets', () => {
 		expect(wrapped.format(state(-Math.PI / 2))).toBe('270.0°')
 		expect(wrapped.format(state(5 * Math.PI))).toBe('180.0°')
 		expect(wrapped.format(state(2 * Math.PI - 1e-5))).toBe('0.0°')
-		const free = build(fromPreset(presets.find(p => p.name === 'Endless')!), true, true)
+		const free = build(fromPreset(presets.find(p => p.name === 'Float')!), true, true)
 		expect(free.format(state(5 * Math.PI))).toBe('2.500')
 		expect(free.format(state(-3 * Math.PI))).toBe('-1.500')
 	})
@@ -275,9 +286,9 @@ describe('continuous presets', () => {
 // The free-wheel has no weight: a finger stops it like a light wheel on a good
 // bearing, and the motor never fights back.
 describe('a finger on a spinning free-wheel', () => {
-	for (const name of ['Inertial', 'Smart scroll', 'Ice']) {
+	for (const name of ['Inertial', 'Ratchet wheel', 'Ice']) {
 		it(`${name}: a braking torque of 0.05 stops it within a second, without a fight`, async () => {
-			const p = presets.find(p => p.name === name)!
+			const p = feels.find(p => p.name === name)!
 			const sim = new SimulatorTransport({autoRun: false})
 			const dial = new DetentDial({streamHz: 400})
 			await dial.connect(sim)
@@ -325,9 +336,9 @@ describe('a finger on a spinning free-wheel', () => {
 })
 
 describe('a free-wheel whose rotor drag is over-estimated', () => {
-	for (const name of ['Inertial', 'Ice', 'Smart scroll']) {
+	for (const name of ['Inertial', 'Ice', 'Ratchet wheel']) {
 		it(`${name}: with the drag globals 30% too high it never speeds up by itself`, async () => {
-			const p = presets.find(p => p.name === name)!
+			const p = feels.find(p => p.name === name)!
 			const sim = new SimulatorTransport({autoRun: false})
 			const dial = new DetentDial({streamHz: 400})
 			await dial.connect(sim)
@@ -361,7 +372,7 @@ describe('a free-wheel whose rotor drag is over-estimated', () => {
 
 // State.hand: the estimated torque of the hand, in output units.
 describe('the hand estimate', () => {
-	async function turntable(name = 'Turntable 33') {
+	async function turntable(name = 'Turntable') {
 		const p = presets.find(p => p.name === name)!
 		const sim = new SimulatorTransport({autoRun: false})
 		const dial = new DetentDial({streamHz: 400})
@@ -379,7 +390,7 @@ describe('the hand estimate', () => {
 	const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length
 	const rms = (a: number[]) => Math.sqrt(mean(a.map(v => v * v)))
 
-	for (const name of ['Turntable 33', 'Turntable 45']) {
+	for (const name of ['Turntable']) {
 		it(`${name} with no hand on it reads zero`, async () => {
 			const {sim, hand, brake} = await turntable(name)
 			sim.step(3000)
@@ -427,7 +438,7 @@ describe('the hand estimate', () => {
 // already cut down must still fade at its fade speed.
 describe('speed fade on a steep shape', () => {
 	const landscapePeak = (name: string, speed: number) => {
-		const p = presets.find(p => p.name === name)!
+		const p = feels.find(p => p.name === name)!
 		// The same feel with only its landscape left: no clicks, wheel or drag.
 		const c = fromPreset(p)
 		Object.assign(c.feel, {clickAmp: 0, flyEngage: 0, viscous: 0, coulomb: 0})
@@ -444,9 +455,9 @@ describe('speed fade on a steep shape', () => {
 		}
 		return peak
 	}
-	it('Smart scroll (ratchet, 40 per turn) at 12 rad/s has under 20% of its landscape torque at 0.5 rad/s', () => {
-		const slow = landscapePeak('Smart scroll', 0.5)
-		const fast = landscapePeak('Smart scroll', 12)
+	it('Ratchet wheel (ratchet, 40 per turn) at 12 rad/s has under 20% of its landscape torque at 0.5 rad/s', () => {
+		const slow = landscapePeak('Ratchet wheel', 0.5)
+		const fast = landscapePeak('Ratchet wheel', 12)
 		expect(slow).toBeGreaterThan(0.01)
 		expect(fast / slow).toBeLessThan(0.2)
 		// fade = 1 / (1 + (v / 5)^2): 0.99 and 0.148
@@ -585,7 +596,7 @@ describe('Feather', () => {
 // torque delay in the simulator, where the wall alone used to ring.
 describe('a free-wheel running into its end', () => {
 	async function hit(speed: number, hard: boolean, torqueDelay: number) {
-		const c = fromPreset(presets.find(p => p.name === 'List')!)
+		const c = fromPreset(feels.find(p => p.name === 'Bounded wheel')!)
 		if (hard) Object.assign(c.feel, {softEnds: 0, endStiffness: 20, endDamping: 0.1, endImpact: 0.35})
 		const sim = new SimulatorTransport({autoRun: false, rotor: {torqueDelay}})
 		const dial = new DetentDial({streamHz: 400})
@@ -646,7 +657,7 @@ describe('a free-wheel running into its end', () => {
 	]
 	for (const hard of [false, true]) {
 		for (const [speed, delay] of cases) {
-			it(`List${hard ? ' with hard ends' : ''} flicked at ${speed} rad/s (torque delay ${delay * 1000} ms) arrives slowly and stays at the end`, async () => {
+			it(`Bounded wheel${hard ? ' with hard ends' : ''} flicked at ${speed} rad/s (torque delay ${delay * 1000} ms) arrives slowly and stays at the end`, async () => {
 				const r = await hit(speed, hard, delay)
 				expect(r.released).toBeGreaterThan(speed * 0.85)
 				// It does get there, at walking pace, and hardly overshoots.
@@ -680,7 +691,7 @@ describe('the end latch', () => {
 			const sim = new SimulatorTransport({autoRun: false})
 			const dial = new DetentDial({streamHz: 400})
 			await dial.connect(sim)
-			await dial.setProfile(build(fromPreset(presets.find(p => p.name === 'List')!), true, true).binding.profile)
+			await dial.setProfile(build(fromPreset(feels.find(p => p.name === 'Bounded wheel')!), true, true).binding.profile)
 			const w = dial.wireProfile!
 			sim.step(50)
 			sim.grab()
@@ -827,7 +838,7 @@ describe('the center notch', () => {
 // Potentiometer feels: heavy like damping grease, no clicks, under the stable
 // limit of 0.1 damping in all.
 describe('pot feels', () => {
-	for (const name of ['Pot', 'Hard walls', 'EQ gain']) {
+	for (const name of ['Hard walls', 'EQ gain']) {
 		it(`${name} is heavy to turn, has no clicks and stays where it is left`, async () => {
 			const p = presets.find(p => p.name === name)!
 			const profile = build(fromPreset(p), true, true).binding.profile
@@ -934,5 +945,44 @@ describe('scale rotation of the presets', () => {
 			expect(c.markOffset, p.name).toBe(p.markOffset)
 			expect(build(c, true, true).binding.profile.markOffset, p.name).toBeCloseTo((p.markOffset! * Math.PI) / 180, 12)
 		}
+	})
+})
+
+describe('Loose gear', () => {
+	it('clacks when shaken in the gap, and let go anywhere it comes to rest in silence', async () => {
+		const sim = new SimulatorTransport({autoRun: false})
+		const dial = new DetentDial({streamHz: 1000})
+		await dial.connect(sim)
+		await dial.setProfile(build(fromPreset(presets.find(p => p.name === 'Loose gear')!), true, true).binding.profile)
+		let guard = false
+		let peak = 0
+		dial.on('state', s => {
+			if (s.flags & SF.RUNAWAY) guard = true
+			peak = Math.max(peak, Math.abs(s.torque))
+		})
+		const limit = dial.info!.globals[Global.TORQUE_LIMIT]
+		sim.grab()
+		const a0 = sim.rotorAngle
+		// A hand going back and forth by 9 degrees, twice a second: from tooth to tooth.
+		for (let i = 0; i < 2000; i++) {
+			sim.drag(a0 + 0.16 * Math.sin((i / 1000) * 4 * Math.PI))
+			sim.step(1)
+		}
+		expect(peak).toBeGreaterThan(0.3 * limit)
+		for (const turn of [0.05, 0.12, 0.2, 0.3, 0.45]) {
+			for (let i = 1; i <= 300; i++) {
+				sim.drag(a0 + (turn * i) / 300)
+				sim.step(1)
+			}
+			sim.release()
+			sim.step(1500)
+			peak = 0
+			const at = sim.rotorAngle
+			sim.step(1500)
+			expect(Math.abs(sim.rotorAngle - at)).toBeLessThan(0.01)
+			expect(peak).toBeLessThan(0.05 * limit + 0.01)
+			sim.grab()
+		}
+		expect(guard).toBe(false)
 	})
 })

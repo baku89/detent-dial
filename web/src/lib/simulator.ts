@@ -2,6 +2,7 @@
 // binary protocol as the firmware so the library code path is identical.
 // Copyright 2026 Baku Hashimoto. MIT.
 
+import {PressDetector} from './press'
 import {defaultGlobals, Engine} from './engine'
 import {
 	FrameReader,
@@ -111,8 +112,9 @@ export class SimulatorTransport implements Transport {
 
 	// Press
 	private pressLevel = 0
-	private pressed = false
+	private presses = new PressDetector()
 	private pressCount = 0
+	private tilt: [number, number] = [0, 0]
 
 	// Stream
 	private finger = 0
@@ -204,7 +206,23 @@ export class SimulatorTransport implements Transport {
 		this.pressLevel = Math.max(0, level)
 	}
 
+	/** Push the knob over to a side, -1..1: positive = to the right, and away from the USB side. */
+	setTilt(x: number, y: number) {
+		this.tilt = [x, y]
+	}
+
 	// ------------------------------------------------------------ simulation
+
+	/**
+	 * The torque the motor puts out each control tick (LOOP_HZ), and where the
+	 * knob passed into another detent (the speed there, rad/s; 0 elsewhere),
+	 * handed over in batches at the end of every step: what a page needs to play
+	 * the motor as a sound. Costs nothing while unset.
+	 */
+	onTorque: ((torque: Float32Array, crossings: Float32Array, rate: number) => void) | null = null
+	private tap: number[] = []
+	private tapCross: number[] = []
+	private tapIndex = 0
 
 	/** Advance the simulation by `ms` of simulated time. */
 	step(ms: number) {
@@ -212,6 +230,10 @@ export class SimulatorTransport implements Transport {
 		while (this.acc >= 1) {
 			this.acc -= 1
 			this.tick()
+		}
+		if (this.onTorque && this.tap.length) {
+			this.onTorque(Float32Array.from(this.tap), Float32Array.from(this.tapCross), LOOP_HZ)
+			this.tap.length = this.tapCross.length = 0
 		}
 	}
 
@@ -249,6 +271,12 @@ export class SimulatorTransport implements Transport {
 				this.pending.push(this.torque)
 				applied = this.pending.length > lag ? this.pending.shift()! : 0
 			}
+			if (this.onTorque) {
+				this.tap.push(applied)
+				const index = e.index
+				this.tapCross.push(index !== this.tapIndex ? Math.abs(this.omega) : 0)
+				this.tapIndex = index
+			}
 			let t = applied * r.maxTorque - r.viscous * this.omega
 			if (this.grabbed) {
 				const hand = r.handStiffness * (this.target - this.angle) - r.handDamping * this.omega
@@ -276,16 +304,16 @@ export class SimulatorTransport implements Transport {
 			} else this.noise = 0
 		}
 
-		// Press detection with hysteresis and a local click.
+		// Press detection with hysteresis and local clicks.
 		const th = e.global(Global.PRESS_THRESHOLD)
-		const amp = e.profile.pressClickAmp
-		if (!this.pressed && this.pressLevel > th) {
-			this.pressed = true
+		const c = e.profile
+		const biphasic = (c.flags & PF.PRESS_ONE_SIDED) === 0
+		const event = this.presses.update(this.pressLevel, th, 0.001)
+		if (event === 'down' || event === 'again') {
 			this.pressCount = (this.pressCount + 1) & 0xff
-			if (amp > 0) e.pulse(amp, 6)
-		} else if (this.pressed && this.pressLevel < th * 0.5) {
-			this.pressed = false
-			if (amp > 0) e.pulse(amp * 0.5, 6)
+			if (c.pressClickAmp > 0) e.pulse(c.pressClickAmp, c.pressClickMs, biphasic)
+		} else if (event === 'up') {
+			if (c.releaseClickAmp > 0) e.pulse(c.releaseClickAmp, c.releaseClickMs, biphasic)
 		}
 
 		this.timeMs++
@@ -314,11 +342,13 @@ export class SimulatorTransport implements Transport {
 				torque: this.torque,
 				press: this.pressLevel,
 				index: e.index,
-				flags: e.flags | SF.CALIBRATED | SF.STRAIN_OK | (this.pressed ? SF.PRESSED : 0) | (e.resting ? SF.RESTING : 0),
+				flags: e.flags | SF.CALIBRATED | SF.STRAIN_OK | (this.presses.pressed ? SF.PRESSED : 0) | (e.resting ? SF.RESTING : 0),
 				pressCount: this.pressCount,
 				profileId: e.profile.profileId,
 				triggers: e.triggers,
 				hand: e.hand,
+				tiltX: this.tilt[0],
+				tiltY: this.tilt[1],
 			})
 		)
 	}

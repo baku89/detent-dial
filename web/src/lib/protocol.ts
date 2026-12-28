@@ -10,12 +10,12 @@
  * (flyEngage replaces the flywheel inertia of version 3). 3: flywheel, speed
  * fade and buzz, 104 bytes. 1: 80 bytes, none of these.
  */
-export const PROTOCOL_VERSION = 11 // 11: supply budget global (Global.SUPPLY_RMS, Info 56 bytes). 10: speed curve, ProfileHeader 160 bytes. 9: jog gain, assist, ProfileHeader 124 bytes. 8: profile color (PF.COLOR). 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
+export const PROTOCOL_VERSION = 14 // 14: tilt sensitivity global (Global.TILT_GAIN, Info 60 bytes), State.tilt is -1..1. 13: press and release click, ProfileHeader 172 bytes. 12: State.tiltX, tiltY (44 bytes). 11: supply budget global (Global.SUPPLY_RMS, Info 56 bytes). 10: speed curve, ProfileHeader 160 bytes. 9: jog gain, assist, ProfileHeader 124 bytes. 8: profile color (PF.COLOR). 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
 export const MAX_TRIGGERS = 16
 /** Largest torque (ratio) Msg.SET_FORCE adds. */
 export const MAX_HOST_FORCE = 0.4
 export const MAX_TABLE = 256
-export const MAX_FRAME = 448 // fits the 160-byte header with a 256-entry table
+export const MAX_FRAME = 448 // fits the 172-byte header with a 256-entry table
 export const MAX_STREAM_HZ = 400
 
 export const Msg = {
@@ -71,7 +71,7 @@ export const MAX_LABEL = 31
 /** Profile.flags */
 /** BUZZ_MOVING: the buzz only sounds while the knob turns (a texture). */
 /** Profile flags. COLOR (protocol 8): `color` is the body color, and the LEDs take it when the profile is set. */
-export const PF = {BOUNDED: 1, END_SOFT: 2, TABLE_SPAN: 4, BUZZ_MOVING: 8, COLOR: 16, TEXTURE: 32} as const
+export const PF = {BOUNDED: 1, END_SOFT: 2, TABLE_SPAN: 4, BUZZ_MOVING: 8, COLOR: 16, TEXTURE: 32, PRESS_ONE_SIDED: 64} as const
 
 /** State.flags */
 export const SF = {
@@ -115,7 +115,9 @@ export const Global = {
 	 * seconds browns out the USB supply.
 	 */
 	SUPPLY_RMS: 11,
-	COUNT: 12,
+	/** A sideways push of 1/this of a press is a full tilt (protocol 14). */
+	TILT_GAIN: 12,
+	COUNT: 13,
 } as const
 
 /**
@@ -133,7 +135,8 @@ export const Calibrate = {
 	ROTOR_STORE: 5,
 } as const
 
-export const PROFILE_HEADER_SIZE = 160
+export const PROFILE_HEADER_SIZE = 172
+const PROFILE_HEADER_SIZE_V12 = 160 // protocol 10 to 12
 /** Points of the speed curve (protocol 10). */
 export const FADE_CURVE_POINTS = 32
 const PROFILE_HEADER_SIZE_V9 = 124
@@ -143,8 +146,10 @@ export const PROFILE_HEADER_SIZE_V1 = 80
 const PROFILE_HEADER_SIZE_V2 = 92
 const PROFILE_HEADER_SIZE_V3 = 104 // also version 4
 const headerSize = (version: number) =>
-	version >= 10 ? PROFILE_HEADER_SIZE : version >= 9 ? PROFILE_HEADER_SIZE_V9 : version >= 5 ? PROFILE_HEADER_SIZE_V5 : version >= 3 ? PROFILE_HEADER_SIZE_V3 : version === 2 ? PROFILE_HEADER_SIZE_V2 : PROFILE_HEADER_SIZE_V1
-export const STATE_SIZE = 36
+	version >= 13 ? PROFILE_HEADER_SIZE : version >= 10 ? PROFILE_HEADER_SIZE_V12 : version >= 9 ? PROFILE_HEADER_SIZE_V9 : version >= 5 ? PROFILE_HEADER_SIZE_V5 : version >= 3 ? PROFILE_HEADER_SIZE_V3 : version === 2 ? PROFILE_HEADER_SIZE_V2 : PROFILE_HEADER_SIZE_V1
+export const STATE_SIZE = 44
+/** Without the tilt (protocol 6 to 11). */
+export const STATE_SIZE_V11 = 36
 /** Protocol 5 and older: no `hand`. */
 export const STATE_SIZE_V5 = 32
 export const INFO_SIZE = 8 + 4 * Global.COUNT
@@ -180,6 +185,10 @@ export interface WireProfile {
 	warnRange: number
 	warnGain: number
 	pressClickAmp: number
+	/** ms, and the click on release. Before protocol 13: 6 ms, and 0.4 of the press on release. */
+	pressClickMs: number
+	releaseClickAmp: number
+	releaseClickMs: number
 	profileId: number
 	/** Free-wheel (inertial scrolling): flick speed that starts the wheel, rad/s. 0 = off */
 	flyEngage: number
@@ -251,6 +260,12 @@ export interface State {
 	 * negative. 0 from devices older than protocol 6. See `brakingForce`.
 	 */
 	hand: number
+	/**
+	 * The knob pushed over sideways, in units of press (protocol 12): x positive =
+	 * to the right, y positive = away from the USB side. 0 from boards that cannot tell.
+	 */
+	tiltX?: number
+	tiltY?: number
 }
 
 export interface Ack {
@@ -433,6 +448,11 @@ export function encodeProfile(p: WireProfile, nonce: number, version = PROTOCOL_
 		v.setFloat32(124, p.fadeCurveSpeed, true)
 		for (let i = 0; i < FADE_CURVE_POINTS; i++) v.setUint8(128 + i, Math.max(0, Math.min(255, Math.round(p.fadeCurve[i] ?? 255))))
 	}
+	if (version >= 13) {
+		v.setFloat32(160, p.pressClickMs, true)
+		v.setFloat32(164, p.releaseClickAmp, true)
+		v.setFloat32(168, p.releaseClickMs, true)
+	}
 	buf.set(new Uint8Array(p.table.buffer, p.table.byteOffset, n), header)
 	return buf
 }
@@ -443,7 +463,7 @@ export function decodeProfile(payload: Uint8Array): {nonce: number; profile: Wir
 	const n = v.getUint16(2, true)
 	// The payload length tells the two header versions apart.
 	const version =
-		payload.length >= PROFILE_HEADER_SIZE + n ? 10 : payload.length >= PROFILE_HEADER_SIZE_V9 + n ? 9 : payload.length >= PROFILE_HEADER_SIZE_V5 + n ? 5 : payload.length >= PROFILE_HEADER_SIZE_V3 + n ? 3 : payload.length >= PROFILE_HEADER_SIZE_V2 + n ? 2 : 1
+		payload.length >= PROFILE_HEADER_SIZE + n ? 13 : payload.length >= PROFILE_HEADER_SIZE_V12 + n ? 10 : payload.length >= PROFILE_HEADER_SIZE_V9 + n ? 9 : payload.length >= PROFILE_HEADER_SIZE_V5 + n ? 5 : payload.length >= PROFILE_HEADER_SIZE_V3 + n ? 3 : payload.length >= PROFILE_HEADER_SIZE_V2 + n ? 2 : 1
 	const v2 = version >= 2
 	const v3 = version >= 3
 	const header = headerSize(version)
@@ -473,6 +493,9 @@ export function decodeProfile(payload: Uint8Array): {nonce: number; profile: Wir
 			warnRange: f(15),
 			warnGain: f(16),
 			pressClickAmp: f(17),
+			pressClickMs: version >= 13 ? v.getFloat32(160, true) : 6,
+			releaseClickAmp: version >= 13 ? v.getFloat32(164, true) : f(17) * 0.4,
+			releaseClickMs: version >= 13 ? v.getFloat32(168, true) : 6,
 			profileId: v.getUint8(76),
 			flyEngage: v2 ? v.getFloat32(80, true) : 0,
 			flyCoupling: v2 ? v.getFloat32(84, true) : 0,
@@ -508,6 +531,8 @@ export function encodeState(s: State): Uint8Array {
 	v.setUint8(30, s.profileId & 0xff)
 	v.setUint8(31, s.triggers & 0xff)
 	v.setFloat32(32, s.hand, true)
+	v.setFloat32(36, s.tiltX ?? 0, true)
+	v.setFloat32(40, s.tiltY ?? 0, true)
 	return buf
 }
 
@@ -526,7 +551,9 @@ export function decodeState(payload: Uint8Array): State | null {
 		pressCount: v.getUint8(29),
 		profileId: v.getUint8(30),
 		triggers: v.getUint8(31),
-		hand: payload.length >= STATE_SIZE ? v.getFloat32(32, true) : 0,
+		hand: payload.length >= STATE_SIZE_V11 ? v.getFloat32(32, true) : 0,
+		tiltX: payload.length >= STATE_SIZE ? v.getFloat32(36, true) : 0,
+		tiltY: payload.length >= STATE_SIZE ? v.getFloat32(40, true) : 0,
 	}
 }
 

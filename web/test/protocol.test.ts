@@ -147,6 +147,9 @@ describe('structs', () => {
 			period: 0.5,
 			strength: 1,
 			pressClickAmp: 0.25,
+			pressClickMs: 9,
+			releaseClickAmp: 0.5,
+			releaseClickMs: 3,
 			maxAngle: 2,
 			profileId: 7,
 			flyEngage: 6,
@@ -166,7 +169,7 @@ describe('structs', () => {
 		})
 		const b = encodeProfile(p, 0xab)
 		expect(b.length).toBe(PROFILE_HEADER_SIZE + 3)
-		expect(PROFILE_HEADER_SIZE).toBe(160)
+		expect(PROFILE_HEADER_SIZE).toBe(172)
 		expect([...b.subarray(0, 4)]).toEqual([0xab, 5, 3, 0])
 		const v = new DataView(b.buffer)
 		expect(Number.isNaN(v.getFloat32(4, true))).toBe(true)
@@ -189,7 +192,14 @@ describe('structs', () => {
 		expect(v.getFloat32(120, true)).toBe(0.75) // assist
 		expect(v.getFloat32(124, true)).toBe(9) // fade_curve_speed
 		expect([...b.subarray(128, 160)]).toEqual(p.fadeCurve) // fade_curve
-		expect([...b.subarray(160)]).toEqual([127, 129, 0])
+		expect(v.getFloat32(160, true)).toBe(9) // press_click_ms
+		expect(v.getFloat32(164, true)).toBe(0.5) // release_click_amp
+		expect(v.getFloat32(168, true)).toBe(3) // release_click_ms
+		expect([...b.subarray(172)]).toEqual([127, 129, 0])
+		// Protocol 10 to 12 firmware gets the 160-byte header: the release click was 0.4 of the press.
+		const v12 = encodeProfile(p, 0xab, 12)
+		expect(v12.length).toBe(160 + 3)
+		expect(decodeProfile(v12)?.profile.releaseClickAmp).toBeCloseTo(0.1)
 		expect(decodeProfile(b)?.profile.fadeCurve).toEqual(p.fadeCurve)
 		// Version 9 firmware gets the 124-byte header, no curve.
 		const v9 = encodeProfile(p, 0xab, 9)
@@ -232,14 +242,18 @@ describe('structs', () => {
 			profileId: 4,
 			triggers: 0x3a,
 			hand: -0.0625,
+			tiltX: 0.5,
+			tiltY: -0.25,
 		}
 		const b = encodeState(s)
-		expect(b.length).toBe(36)
+		expect(b.length).toBe(44)
 		expect([...b.subarray(0, 4)]).toEqual([0x40, 0xe2, 0x01, 0x00])
 		expect([...b.subarray(24, 32)]).toEqual([0xfd, 0xff, 0xff, 0xff, 0x19, 200, 4, 0x3a])
 		expect(decodeState(b)).toEqual(s)
 		// Protocol 5 and older send 32 bytes: no hand estimate.
-		expect(decodeState(b.subarray(0, 32))).toEqual({...s, hand: 0})
+		expect(decodeState(b.subarray(0, 32))).toEqual({...s, hand: 0, tiltX: 0, tiltY: 0})
+		// Protocol 6 to 11 send 36: no tilt.
+		expect(decodeState(b.subarray(0, 36))).toEqual({...s, tiltX: 0, tiltY: 0})
 		expect(decodeState(b.subarray(0, 31))).toBeNull()
 	})
 	it('braking force is the hand torque against the motion, 0..1', () => {
@@ -254,7 +268,7 @@ describe('structs', () => {
 		expect(brakingForce({hand: 0.08, velocity: 0}, 0.1, -3)).toBeCloseTo(0.8, 6)
 	})
 	it('round-trips info', () => {
-		expect(INFO_SIZE).toBe(56) // 8 + 12 globals
+		expect(INFO_SIZE).toBe(60) // 8 + 13 globals
 		const info = {
 			protocolVersion: 1,
 			hardware: 0,
@@ -263,7 +277,7 @@ describe('structs', () => {
 			flags: 8,
 			numLeds: 8,
 			loopHz: 1000,
-			globals: [1, 8, 0.5, 1, 0, 0.25, 1, 0.5, 0.0625, 0.03125, 0.00390625, 0.25],
+			globals: [1, 8, 0.5, 1, 0, 0.25, 1, 0.5, 0.0625, 0.03125, 0.00390625, 0.25, 2.5],
 		}
 		const b = encodeInfo(info)
 		expect([...b.subarray(0, 8)]).toEqual([1, 0, 0, 1, 8, 8, 0xe8, 0x03])

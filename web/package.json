@@ -17,6 +17,7 @@
 	},
 	"devDependencies": {
 		"@types/node": "^26.6.11",
+		"@types/w3c-web-hid": "^1.0.7",
 		"@types/w3c-web-serial": "^1.0.7",
 		"@vitejs/plugin-vue": "^6.1.1",
 		"serialport": "^13.0.0",

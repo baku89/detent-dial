@@ -9,12 +9,19 @@ import {
 	DetentDial,
 	Engine,
 	Global,
-	Label,
 	PROTOCOL_VERSION,
+	colorHex,
 	parseColor,
+	PF,
 	SF,
 	SIMULATOR_HARDWARE,
 	SimulatorTransport,
+	hidPorts,
+	KNOB_SERIAL_FILTER,
+	pickPort,
+	WebHidTransport,
+	type HidPort,
+	type SerialLike,
 	WebSerialTransport,
 	normalizeSpeedBezier,
 	shapeValues,
@@ -26,6 +33,7 @@ import {
 	type Profile,
 	type RGB,
 	type ShapeName,
+	type State,
 	type WireProfile,
 } from '../lib'
 import {
@@ -35,11 +43,14 @@ import {
 	DEFAULT_SPEED_CURVE,
 	feelOf,
 	fromPreset,
+	ledOf,
 	presets,
 	type HostPattern,
 	shapeSamples,
+	spanCurves,
 	typeDefaults,
 	typeLabels,
+	typePress,
 	type Built,
 	type Composer,
 	type FeelKey,
@@ -47,7 +58,11 @@ import {
 	type Preset,
 } from './composer'
 import {Trace} from './draw'
+import {clickStyles, parsePressClick, pressClickFields, type ClickShape, type ClickStyle} from './pressClick'
+import {Playback} from './playback'
+import {centerActs, pressTarget, restAngles, SidePress, type PressWays, type Side} from './pressWays'
 import {isToy, toys, type Toy, type ToyIO} from './toys'
+import {HapticSound} from './hapticSound'
 import {ToyAudio} from './toySound'
 import {amend, freeze, initRecorder, LOG_SERVER, recordEvent, recordState, resetSamples, serverUp, type Context} from './recorder'
 import {mark} from './watchdog'
@@ -72,6 +87,12 @@ export const globals = reactive<number[]>(new Array(Global.COUNT).fill(0))
 export const streamHz = ref(200)
 /** The LED color is the body color of the feel (see setLedColor). */
 export const ledColor = computed(() => composer.color)
+const COLOR_KEY = 'detent-dial.color'
+{
+	const saved = parseColor(localStorage.getItem(COLOR_KEY))
+	if (saved) composer.color = colorHex(saved)
+}
+watch(ledColor, c => localStorage.setItem(COLOR_KEY, c))
 export const leds = shallowRef<RGB[]>([])
 export const logLines = ref<string[]>([])
 
@@ -104,6 +125,107 @@ export function log(msg: string) {
 	logLines.value = lines.slice(-200)
 }
 
+// ---------------------------------------------------------------- press click
+
+const PRESS_KEY = 'detent-dial.pressClick'
+/** How a press clicks: it stays when another feel is chosen, and across reloads. */
+export const pressClick = reactive(parsePressClick(localStorage.getItem(PRESS_KEY)))
+
+function pressClickChanged() {
+	localStorage.setItem(PRESS_KEY, JSON.stringify(pressClick))
+	if (!toy.value) return apply(false)
+	if (toy.value.ownPressClick) return
+	// A toy plays its own profile: send that one again with the new click.
+	toyChain = toyChain.then(async () => {
+		const w = wire.value
+		if (!w) return
+		const {pressOneSided, ...click} = centerClick()
+		const flags = pressOneSided ? w.flags | PF.PRESS_ONE_SIDED : w.flags & ~PF.PRESS_ONE_SIDED
+		const next = {...w, ...click, flags, initialAngle: NaN}
+		if (dial.connected) await dial.setProfile(next).catch(() => {})
+		wire.value = next
+	})
+}
+export function setPressClickStyle(style: ClickStyle) {
+	if (style === pressClick.style || !clickStyles[style]) return
+	Object.assign(pressClick, clickStyles[style].shape, {style})
+	pressClickChanged()
+}
+export function setPressClickShape(change: Partial<ClickShape>) {
+	const now = pressClick as unknown as Record<string, unknown>
+	const same = (v: unknown, w: unknown) => (typeof v === 'number' ? Math.abs(v - (w as number)) < 1e-9 : v === w)
+	if (Object.entries(change).every(([k, v]) => same(v, now[k]))) return
+	Object.assign(pressClick, change, {style: 'custom'})
+	pressClickChanged()
+}
+
+const restsOf = (p: Profile) => (toy.value ? [] : restAngles(p, composer.type === 'span' ? spanCurves[String(composer.opts.curve)]?.wells : []))
+/** The click the knob plays by itself, on time, for a press in the middle: only where that press does something. */
+const centerClick = (p?: Profile) => pressClickFields(pressClick, centerActs(p ? restsOf(p) : [], composer.press))
+/** Where this feel can be pressed. */
+export function setPressWays(w: PressWays) {
+	if (w === composer.press) return
+	composer.press = w
+	activePreset.value = null
+	if (toy.value) pressClickChanged()
+	else apply(false)
+}
+/** The side that is held down now. */
+export const side = ref<Side | null>(null)
+const sidePress = new SidePress()
+let lastPresses: number | null = null
+/** The timecode feel plays and pauses by a press. */
+export const playback = new Playback()
+let sideClicked = false
+/** A step on its way to the knob: until its profile is the one in the states, the angle there is the old one. */
+let stepping: {id: number; angle: number; until: number} | null = null
+
+/** Steps the value through the options of the feel. The knob does not turn: its angle is given a new number. */
+function step(way: Side | 'center', s: State): boolean {
+	const b = built.value
+	if (!b || applying || !wire.value) return false
+	const angle = pressTarget(restsOf(b.binding.profile), stepping?.angle ?? s.angle, way, composer.press)
+	if (angle === null) return false
+	const w = {...wire.value, initialAngle: angle, profileId: (profileId = (profileId + 1) & 0xff)}
+	stepping = {id: w.profileId, angle, until: performance.now() + 500}
+	recordEvent('step', {way, angle})
+	dial.setProfile(w).then(
+		() => (wire.value = w),
+		() => (stepping = null)
+	)
+	return true
+}
+
+/** Presses of the feel. The knob clicks by itself for the middle; for the sides the page asks for the same click. */
+function watchPresses(s: State) {
+	const now = performance.now()
+	if (stepping && (s.profileId === stepping.id || now > stepping.until)) stepping = null
+	const pressed = lastPresses !== null && s.pressCount !== lastPresses
+	lastPresses = s.pressCount
+	// A feel of the page does what it does with presses itself, and does not know the sides.
+	if (pressed && !toy.value) step('center', s)
+	playback.watch(s.velocity, now)
+	if (pressed && composer.view === 'film') playback.press(now)
+	if (!sidePress.update(s, toy.value ? 'off' : composer.press, now)) return
+	side.value = sidePress.side
+	recordEvent('side', {side: sidePress.side})
+	const down = sidePress.side
+	// No click at the end of the options: nothing happened. A feel without options only clicks.
+	const rests = built.value ? restsOf(built.value.binding.profile) : []
+	if (down) sideClicked = step(down, s) || rests.length < 2
+	if (!sideClicked) return
+	const [amp, ms] = down ? [pressClick.press, pressClick.pressMs] : [pressClick.release, pressClick.releaseMs]
+	if (amp > 0) dial.pulse(amp, ms, pressClick.oneSided).catch(() => {})
+}
+
+/** The click on turning belongs to the feel. Switched off and on again, it takes the strength it had. */
+let turnClick = 0.25
+export function setTurnClickOn(on: boolean) {
+	if (on === composer.feel.clickAmp > 0) return
+	if (!on) turnClick = composer.feel.clickAmp
+	setFeel('clickAmp', on ? turnClick : 0)
+}
+
 // ---------------------------------------------------------------- profile
 
 let profileId = 0
@@ -126,7 +248,7 @@ async function send(initial: boolean) {
 	applying = true
 	try {
 		const b = build(composer, true, initial)
-		const p = {...b.binding.profile, profileId: (profileId = (profileId + 1) & 0xff)}
+		const p = {...b.binding.profile, ...centerClick(b.binding.profile), profileId: (profileId = (profileId + 1) & 0xff)}
 		if (!initial) p.initialAngle = NaN // keep the knob where it is while tweaking
 		const w = toWire(p)
 		if (dial.connected) {
@@ -143,7 +265,10 @@ async function send(initial: boolean) {
 		showColor(p.color)
 		plot.setProfile({...w, initialAngle: 0}, 0)
 		updateLimitNote()
-		if (initial) startToy()
+		if (initial) {
+			playback.reset()
+			startToy()
+		}
 		if (dial.connected) persistSoon()
 	} catch (e) {
 		recordEvent('profile-error', {feel: feelName.value, error: (e as Error).message})
@@ -162,16 +287,37 @@ async function send(initial: boolean) {
 // profiles, pulses and sounds. The composer's profile is only what the toy starts from.
 export const toy = shallowRef<Toy | null>(null)
 export const toyAudio = new ToyAudio()
+// On the simulator the motor's torque is played as sound (hapticSound.ts), so the
+// feel can be heard on a screen; a real knob is felt and stays silent.
+export const hapticSound = new HapticSound()
 const MUTE_KEY = 'detent-dial.mute'
-/** Sounds of the page-driven feels off (kept across reloads). */
+/** The page's sounds off (the simulated motor and the page-driven feels; kept across reloads). */
 export const toyMuted = ref(localStorage.getItem(MUTE_KEY) === '1')
 toyAudio.setMuted(toyMuted.value)
+hapticSound.setEnabled(!toyMuted.value)
 export function setToyMuted(on: boolean) {
 	toyMuted.value = on
 	localStorage.setItem(MUTE_KEY, on ? '1' : '0')
 	toyAudio.setMuted(on)
-	if (!on) toyAudio.start() // from the click: browsers need a gesture
+	hapticSound.setEnabled(!on)
+	if (!on) {
+		// From the click: browsers need a gesture.
+		toyAudio.start()
+		void hapticSound.start()
+	}
 }
+// Audio may only start from a gesture: the first press or key on the page starts it.
+for (const type of ['pointerdown', 'keydown'] as const)
+	window.addEventListener(type, () => toyMuted.value || void hapticSound.start(), {capture: true})
+watch(sim, s => hapticSound.follow(s), {immediate: true})
+watch(
+	wire,
+	w => {
+		const texture = !!w && (w.flags & PF.TEXTURE) !== 0
+		hapticSound.setFeel(w && w.period > 0 && !texture ? w.strength : 0, texture)
+	},
+	{immediate: true}
+)
 // Profiles and triggers go out in the order the toy gave them: the triggers are
 // placed in the frame of the profile before them. Force and pulses go at once.
 let toyChain: Promise<unknown> = Promise.resolve()
@@ -180,7 +326,7 @@ const toyIO: ToyIO = {
 		toyChain = toyChain.then(async () => {
 			try {
 				// A toy keeps the body color of the feel unless it says its own.
-				const w = toWire({...p, color: p.color ?? composer.color, profileId: (profileId = (profileId + 1) & 0xff)})
+				const w = toWire({...p, ...(toy.value?.ownPressClick ? {} : centerClick()), color: p.color ?? ledOf(composer.color), profileId: (profileId = (profileId + 1) & 0xff)})
 				if (dial.connected) await dial.setProfile(w)
 				recordEvent('profile', {feel: feelName.value, by: 'page', profile: wireJson(w)})
 				wire.value = w
@@ -199,6 +345,15 @@ const toyIO: ToyIO = {
 	},
 	setForce(torque, holdMs) {
 		if (connected.value) dial.setForce(torque, holdMs).catch(() => {})
+	},
+	color: () => composer.color,
+	setColor(hex) {
+		composer.color = hex
+		// After the profile on its way: that one brings the color it was made with.
+		toyChain = toyChain.then(() => {
+			leds.value = new Array(dial.info?.numLeds || 8).fill(ledOf(hex))
+			return connected.value ? dial.setLeds(leds.value).catch(() => {}) : undefined
+		})
 	},
 	sound: s => toyAudio.play(s),
 	now: () => performance.now(),
@@ -245,7 +400,8 @@ export function nudge(delta: number) {
 }
 
 export function selectPreset(p: Preset) {
-	Object.assign(composer, fromPreset(p))
+	// The color is the user's, not the feel's: it stays.
+	Object.assign(composer, fromPreset(p), {color: p.color ?? composer.color})
 	activePreset.value = p.name
 	if (isToy(p.host)) toyAudio.start() // from the click or key: browsers need a gesture
 	apply(true)
@@ -266,6 +422,7 @@ export function setType(type: ParamType) {
 	composer.view = null
 	composer.host = null
 	composer.finger = null
+	composer.press = typePress[type] ?? 'off'
 	const follow = composer.markOffset === autoOffsetDeg(composer)
 	composer.opts = {...typeDefaults[type]}
 	composer.feel = feelOf(build(composer, false, true).binding.profile)
@@ -439,7 +596,7 @@ export function setStream(hz: number) {
 export function setLedColor(hex: string) {
 	if (!parseColor(hex)) return
 	composer.color = hex
-	showColor(hex)
+	showColor(ledOf(hex))
 	apply(false)
 }
 
@@ -455,12 +612,6 @@ function showColor(color: RGB | string | null) {
 export function ledsOff() {
 	leds.value = new Array(dial.info?.numLeds || 8).fill([0, 0, 0])
 	dial.setLeds(leds.value).catch(() => {})
-}
-
-/** Rotation of the drawn scale, degrees. */
-export function setMarkOffset(deg: number) {
-	composer.markOffset = deg
-	built.value = build(composer, true, false)
 }
 
 export function calibrate(what: number) {
@@ -513,17 +664,15 @@ let switching = false
 async function afterConnect() {
 	connected.value = dial.connected
 	transportName.value = dial.transport?.name ?? ''
-	forgetLabels() // a (re)connected display gets both texts again
 	takeInfo(dial.info)
 	recordEvent('connect', {transport: transportName.value, simulated: !!sim.value, info: dial.info})
 	finishBootLog()
-	sendName()
 	const v = dial.info?.protocolVersion ?? PROTOCOL_VERSION
 	if (v < PROTOCOL_VERSION)
 		notify(`The firmware is older than this page (protocol ${v}, page ${PROTOCOL_VERSION}). Reflash it: some feels (free-wheel scrolling, and before protocol 3 speed fade and buzz) are missing.`, 'error')
 	else if (v > PROTOCOL_VERSION)
 		notify(`The firmware is newer than this page (protocol ${v}, page ${PROTOCOL_VERSION}). Reload or rebuild the page; profiles may be rejected.`, 'error')
-	showColor(composer.color)
+	showColor(ledOf(composer.color))
 	await send(true)
 }
 
@@ -534,9 +683,28 @@ export async function useSimulator() {
 	await afterConnect()
 }
 
-export const serialSupported = WebSerialTransport.supported
+/**
+ * The knob speaks the same protocol over HID and over its serial port. HID is the one used;
+ * serial where the browser has no WebHID (Chrome on Android), or with ?link=serial.
+ */
+const useSerial = WebSerialTransport.supported && (!WebHidTransport.supported || new URLSearchParams(location.search).get('link') === 'serial')
+export const knobSupported = WebHidTransport.supported || useSerial
 
-const PORT_KEY = 'detent-dial.port'
+type KnobPort = HidPort | SerialPort
+const serialPorts: SerialLike<SerialPort> = {
+	getPorts: async () => (await navigator.serial.getPorts()).filter(p => p.getInfo().usbVendorId === KNOB_SERIAL_FILTER.usbVendorId),
+	addEventListener: (type, listener) => navigator.serial.addEventListener(type, listener),
+	removeEventListener: (type, listener) => navigator.serial.removeEventListener(type, listener),
+}
+const knobPorts: SerialLike<KnobPort> = useSerial ? serialPorts : hidPorts
+/** A link over a granted port, or one that shows the chooser when it opens. */
+function linkTo(port?: KnobPort | null): WebHidTransport | WebSerialTransport {
+	if (port && 'device' in port) return new WebHidTransport({device: port.device})
+	if (useSerial) return new WebSerialTransport({port: port ?? undefined, filters: [KNOB_SERIAL_FILTER]})
+	return new WebHidTransport()
+}
+
+const PORT_KEY = 'detent-dial.hid'
 const AUTO_KEY = 'detent-dial.autoconnect'
 /** USB ids of the knob used last time: auto-connect prefers that port. */
 function lastPort(): PortId | null {
@@ -551,16 +719,16 @@ function lastPort(): PortId | null {
  * Open a real knob on `t`. Quiet (auto-connect): the port is opened before the
  * simulator is given up, so a port that is busy or gone changes nothing on screen.
  */
-async function connectReal(t: WebSerialTransport, quiet: boolean): Promise<boolean> {
+async function connectReal(t: WebHidTransport | WebSerialTransport, quiet: boolean): Promise<boolean> {
 	if (connecting.value) return false
 	connecting.value = true
 	try {
 		if (quiet) await t.open()
 		switching = true
 		// connect() closes the simulator, opens the port (chooser if needed), then waits
-		// for the ESP32 to boot (opening the port resets it; the motor needs about 2.5 s).
+		// for the ESP32 to boot (the motor needs about 2.5 s).
 		sim.value = null
-		if (!quiet) notify('Opening the port. The knob may restart and need a few seconds.')
+		if (!quiet) notify('Connecting. The knob may need a few seconds.')
 		await dial.connect(t)
 		const id = t.portInfo
 		if (id?.usbVendorId !== undefined)
@@ -582,25 +750,19 @@ async function connectReal(t: WebSerialTransport, quiet: boolean): Promise<boole
 	}
 }
 
-// ?baud=115200 overrides the serial speed (default 230400).
-const baudRate = () => {
-	const baud = Number(new URLSearchParams(location.search).get('baud'))
-	return baud > 0 ? baud : undefined
-}
-
 /** Auto-connect toggle (Device tab), kept across reloads. Default on. */
 export const autoConnect = ref(localStorage.getItem(AUTO_KEY) !== '0')
 export const autoState = ref<AutoConnectState>('off')
 /** Until when the log server asked to keep the port free (ms), 0 = not. */
 export const releasedUntil = ref(0)
 
-const auto = serialSupported
-	? new AutoConnect<SerialPort>({
-			serial: navigator.serial,
+const auto = knobSupported
+	? new AutoConnect<KnobPort>({
+			serial: knobPorts,
 			enabled: autoConnect.value,
 			preferred: lastPort,
 			open: async port => {
-				if (!(await connectReal(new WebSerialTransport({baudRate: baudRate(), port}), true))) throw new Error('failed')
+				if (!(await connectReal(linkTo(port), true))) throw new Error('failed')
 			},
 			close: async () => {
 				if (isReal.value) await dial.disconnect()
@@ -621,7 +783,7 @@ export function startAutoConnect() {
 	window.setInterval(() => void pollPort(), 1000)
 }
 
-// The firmware developer flashes over the same serial port. The log server says
+// Flashing restarts the knob. The log server says
 // when to let go (POST /port/release) and when to come back (POST /port/resume).
 let polling = false
 async function pollPort() {
@@ -640,36 +802,36 @@ async function pollPort() {
 	}
 	const release = Date.now() < releasedUntil.value
 	if (release !== (autoState.value === 'released')) {
-		if (release) notify('Port released for flashing.', 'warning')
+		if (release) notify('Knob released for flashing.', 'warning')
 		await auto?.setReleased(release)
 	}
 }
 
-/** Disconnect by hand: frees the serial port and stops auto-connect until the next Connect. */
+/** Disconnect by hand: lets go of the knob and stops auto-connect until the next Connect. */
 export async function disconnectKnob() {
 	if (!isReal.value) return
 	auto?.pause()
-	await dial.disconnect() // releases the serial port; the simulator takes over
+	await dial.disconnect() // the simulator takes over
 }
 
 /**
- * Connect the real knob, or disconnect it when it is connected. A port granted
+ * Connect the real knob, or disconnect it when it is connected. A knob granted
  * earlier is reused without the chooser; `choose` forces the chooser.
  * (Must be called from a click or a key: it may open the port chooser.)
  */
 export async function connectKnob(choose = false) {
 	if (isReal.value) return disconnectKnob()
 	if (connecting.value) return
-	if (!serialSupported) {
-		notify('Web Serial is not available in this browser. Use Chrome or Edge on a desktop.', 'error')
+	if (!knobSupported) {
+		notify('This browser cannot talk to the knob. Use Chrome or Edge.', 'error')
 		return
 	}
 	if (Date.now() < releasedUntil.value) {
-		notify('The port is released for flashing. Resume it first: curl -X POST localhost:4180/port/resume', 'warning')
+		notify('The knob is released for flashing. Resume it first: curl -X POST localhost:4180/port/resume', 'warning')
 		return
 	}
-	const id = lastPort()
-	const t = new WebSerialTransport({baudRate: baudRate(), reuseGranted: !choose, filters: !choose && id ? [id] : undefined})
+	const granted = choose ? null : pickPort(await knobPorts.getPorts(), lastPort())
+	const t = linkTo(granted)
 	if (await connectReal(t, false)) auto?.adopt()
 }
 
@@ -689,7 +851,7 @@ dial.on('disconnect', d => {
 		void sim.value?.close().catch(() => {})
 		notify(`The device dropped off${d.error ? ` (${d.error})` : ''}. An incident was saved (Incidents tab). Back on the simulator.`, 'error')
 		if (real) auto?.lost()
-	} else notify('Disconnected: the serial port is free. Back on the simulator.', 'warning')
+	} else notify('Disconnected. Back on the simulator.', 'warning')
 	void useSimulator()
 })
 dial.on('connect', () => {
@@ -751,41 +913,14 @@ function finishBootLog() {
 void initRecorder()
 dial.on('trigger', t => toy.value?.trigger?.(t.index, t.state))
 dial.on('info', takeInfo)
-// Board with a display: it draws the dial itself and gets the feel name and the
-// value readout from here. The value is resent a few times a second even when
-// unchanged, because the device drops it after 700 ms of silence.
-const hasDisplay = computed(() => connected.value && !!info.value && (info.value.flags & SF.DISPLAY) !== 0)
 const feelName = computed(() => activePreset.value ?? typeLabels[composer.type])
-let sentName: string | null = null
-let sentValue: string | null = null
-let sentValueAt = 0
-function sendName() {
-	if (!hasDisplay.value || feelName.value === sentName) return
-	sentName = feelName.value
-	dial.setLabel(Label.NAME, sentName).catch(() => {})
-}
-function forgetLabels() {
-	sentName = sentValue = null
-	sentValueAt = 0
-}
-watch([hasDisplay, feelName], sendName)
-
 dial.on('state', s => {
 	mark('state')
 	if (s.flags !== liveFlags.value) liveFlags.value = s.flags
 	trace.push(s.torque, s.hand)
 	recordState(s)
 	toy.value?.state(s)
-	if (hasDisplay.value) {
-		const text = toy.value ? toy.value.text : built.value.format(s)
-		const now = performance.now()
-		const since = now - sentValueAt
-		if ((text !== sentValue && since >= 50) || since >= 300) {
-			sentValue = text
-			sentValueAt = now
-			dial.setLabel(Label.VALUE, text).catch(() => {})
-		}
-	}
+	watchPresses(s)
 	const g = (s.flags & SF.RUNAWAY) !== 0
 	if (g !== guardActive.value) {
 		guardActive.value = g

@@ -5,9 +5,10 @@
 // here: time comes in through `now()`, so they run in a test with the simulator.
 // Copyright 2026 Baku Hashimoto. MIT.
 
-import {makeProfile, SF, shapeEnergy, shapes, TF, well, type Profile, type State, type Trigger} from '../lib'
+import {SidePress} from './pressWays'
+import {colorHex, makeProfile, parseColor, SF, shapeEnergy, shapes, TF, well, type Profile, type RGB, type State, type Trigger} from '../lib'
 
-export type ToyId = 'phone' | 'safe' | 'musicbox' | 'reel' | 'windup' | 'fortune' | 'radio' | 'clock' | 'stove'
+export type ToyId = 'phone' | 'safe' | 'musicbox' | 'reel' | 'windup' | 'fortune' | 'radio' | 'clock' | 'stove' | 'button' | 'menu' | 'shutter' | 'squeeze' | 'gestures' | 'color'
 
 export type ToySound =
 	| {type: 'tick'}
@@ -20,6 +21,9 @@ export type ToySound =
 	/** Radio: how clearly which station comes in (0 = only static). */
 	| {type: 'radio'; clarity: number; station: number}
 	| {type: 'flame'; level: number}
+	/** A camera: focus found, and its shutter opening or closing. */
+	| {type: 'beep'}
+	| {type: 'shutter'; open: boolean}
 
 /** What a toy may do. The demo and the tests each provide one. */
 export interface ToyIO {
@@ -30,6 +34,9 @@ export interface ToyIO {
 	setTriggers(list: Trigger[]): void
 	/** A torque added to the feel; it has to be renewed within `holdMs`. */
 	setForce(torque: number, holdMs?: number): void
+	/** The color of the LED, `#rrggbb`. It stays with the feels that come after. */
+	color(): string
+	setColor(hex: string): void
 	sound(s: ToySound): void
 	/** Milliseconds, monotonic. */
 	now(): number
@@ -37,6 +44,16 @@ export interface ToyIO {
 	random(): number
 	/** Seconds since midnight, local time (the clock starts from it). */
 	timeOfDay(): number
+}
+
+export interface Finder {
+	/** 0 = out of focus, 1 = sharp. */
+	focus: number
+	locked: boolean
+	/** The shutter is open: the finder is dark. */
+	open: boolean
+	/** 0..1 */
+	press: number
 }
 
 export interface Toy {
@@ -48,11 +65,19 @@ export interface Toy {
 	trigger?(index: number, s: State): void
 	/** The value: the big readout on the page and the label on the knob. */
 	text: string
-	/** One line under it. */
+	/** A second value under it, if there is one. Never an instruction: those are in the note of the preset. */
 	detail: string
-	/** Optional picture: 0..1 and what it shows. */
+	/** Its profiles carry their own press click: the page's "Pressing" stays out of it. */
+	ownPressClick?: boolean
+	/** Optional picture: 0..1 and what it shows. 'flame' and 'bar' sit inside the knob, the others take its place. */
 	level?: number
-	picture?: 'flame' | 'bar'
+	picture?: 'flame' | 'bar' | 'finder' | 'menu' | 'color'
+	/** What the camera's finder shows, with picture 'finder'. */
+	finder?: Finder
+	/** What the list shows, with picture 'menu'. */
+	menu?: Menu
+	/** The color being set, with picture 'color'. */
+	hsl?: Hsl
 	/** Marks around the dial on the page, at their angles (0 is then drawn at the top). */
 	marks?: {angle: number; label: string}[]
 }
@@ -112,7 +137,7 @@ function phone(io: ToyIO): Toy {
 	}
 	function show() {
 		toy.text = number || '-'
-		toy.detail = most > 0 ? `dialing ${most % 10}` : 'wind clockwise, let go'
+		toy.detail = most > 0 ? String(most % 10) : ''
 	}
 	return toy
 }
@@ -191,7 +216,7 @@ function safe(io: ToyIO): Toy {
 			stage++
 			if (stage === SAFE_COMBINATION.length) {
 				open = true
-				io.pulse(0.6, 40)
+				io.pulse(0.45, 8)
 				io.sound({type: 'clunk'})
 				io.setProfile(makeProfile({flyEngage: 2, flyCoupling: 0.05, flyDecay: 0.1}))
 			} else {
@@ -204,7 +229,7 @@ function safe(io: ToyIO): Toy {
 	function show(i: number) {
 		toy.text = open ? 'OPEN' : String(mod(i, N))
 		const steps = SAFE_COMBINATION.map((n, k) => `${k < stage ? '*' : ''}${DIRS[k] > 0 ? 'R' : 'L'}${n}`).join('  ')
-		toy.detail = open ? 'press to lock it again' : steps
+		toy.detail = open ? '' : steps
 	}
 	return toy
 }
@@ -225,7 +250,7 @@ function musicbox(io: ToyIO): Toy {
 	const PLUCK = 0.95 * STEP // where the pin drops off the cam
 	const toy: Toy = {
 		text: '',
-		detail: 'turn clockwise',
+		detail: '',
 		start() {
 			io.setProfile(makeProfile({initialAngle: 0, period: STEP, strength: 0.45, energy: shapeEnergy('ratchet', {rise: 0.93, curve: 1.6}), viscous: 0.012}))
 			io.setTriggers([{angle: PLUCK, period: STEP, amplitude: 0.2, durationMs: 3, flags: TF.CW_ONLY | TF.AGAINST}])
@@ -237,7 +262,7 @@ function musicbox(io: ToyIO): Toy {
 			const note = TUNE[pin]
 			io.sound({type: 'note', hz: NOTE[note]})
 			toy.text = note
-			toy.detail = `note ${pin + 1} of ${TUNE.length}`
+			toy.detail = `${pin + 1} / ${TUNE.length}`
 		},
 	}
 	return toy
@@ -308,7 +333,6 @@ function reel(io: ToyIO): Toy {
 				io.setForce(-pull, 200)
 			}
 			toy.text = over || `${line.toFixed(1)} m`
-			toy.detail = over ? 'a new fish is coming' : pull ? 'the fish runs!' : 'reel it in (clockwise)'
 			toy.level = line / 30
 		},
 	}
@@ -367,7 +391,6 @@ function windup(io: ToyIO): Toy {
 				io.setForce(-(running ? 0.09 + 0.25 * w : 0.05 + 0.2 * w), 200)
 			}
 			toy.text = `${Math.round(w * 100)}%`
-			toy.detail = running ? 'running' : w > 0.01 ? 'press to let it run' : 'wind it up (clockwise)'
 			toy.level = w
 		},
 	}
@@ -386,7 +409,7 @@ function fortune(io: ToyIO): Toy {
 	const STEP = TURN / PRIZES.length
 	const toy: Toy = {
 		text: PRIZES[0],
-		detail: 'flick it',
+		detail: '',
 		start() {
 			io.setProfile(
 				makeProfile({
@@ -404,9 +427,7 @@ function fortune(io: ToyIO): Toy {
 		},
 		state(s) {
 			const prize = PRIZES[mod(Math.round(s.angle / STEP), PRIZES.length)]
-			const spinning = Math.abs(s.velocity) > 1
-			toy.text = spinning ? '...' : prize
-			toy.detail = spinning ? prize : s.flags & SF.RESTING ? 'flick it again' : 'flick it'
+			toy.text = prize
 		},
 		trigger() {
 			io.sound({type: 'tick'})
@@ -467,7 +488,7 @@ function radio(io: ToyIO): Toy {
 				io.sound({type: 'radio', clarity, station})
 			}
 			toy.text = `${(76 + 32 * p).toFixed(1)} MHz`
-			toy.detail = clarity > 0.7 ? STATIONS[station].name : clarity > 0 ? '...' : 'static'
+			toy.detail = clarity > 0.7 ? STATIONS[station].name : ''
 			toy.level = p
 		},
 	}
@@ -498,7 +519,7 @@ function clock(io: ToyIO): Toy {
 	let pushedAt = 0
 	const toy: Toy = {
 		text: '',
-		detail: 'hold: stop, turn: set',
+		detail: '',
 		start() {
 			t0 = null
 			from = null
@@ -635,7 +656,7 @@ function stove(io: ToyIO): Toy {
 				if (held >= STOVE.lightMs) {
 					lit = true
 					sparkUntil = t + STOVE.afterMs // the igniter runs on for a moment
-					io.pulse(0.45, 16)
+					io.pulse(0.4, 7)
 					io.sound({type: 'ignite'})
 				}
 			} else if (!lit) held = 0
@@ -651,20 +672,489 @@ function stove(io: ToyIO): Toy {
 			const locked = off || mode === 'lock'
 			toy.level = flame
 			toy.text = lit ? (flame > 0.7 ? 'HIGH' : flame > 0.3 ? 'MEDIUM' : 'LOW') : locked ? 'OFF' : 'IGNITE'
-			toy.detail = lit
-				? 'turn back: lower, then off'
-				: locked
-					? 'press and turn left'
-					: !pressed
-						? 'not lit'
-						: held > 0
-							? 'hold it in...'
-							: 'on to the stop'
 			io.sound({type: 'flame', level: flame})
 		},
 	}
 	return toy
 }
 
-export const toys: Record<ToyId, (io: ToyIO) => Toy> = {phone, safe, musicbox, reel, windup, fortune, radio, clock, stove}
+// ---------------------------------------------------------------- pressing
+
+/** Calls back once for every press the knob counts, also when two fall between two states. */
+function pressCounter() {
+	let seen = -1
+	return (s: State) => {
+		const n = seen < 0 ? 0 : (s.pressCount - seen) & 0xff
+		seen = s.pressCount
+		return n
+	}
+}
+/**
+ * The press click of these feels: played by the knob itself, so it is on time.
+ * Keep clicks short and two-sided: how far one turns the knob grows with the square of
+ * its length. Measured on a free knob: 0.5 for 6 ms turns it 0.3 degrees, 0.6 for 30 ms up
+ * to 5, and one push of 12 ms 4, which is felt as turning and not as a click.
+ */
+const click = {pressClickAmp: 0.4, pressClickMs: 5, releaseClickAmp: 0.18, releaseClickMs: 5}
+
+/** A latching push button: every press switches it over. */
+function button(io: ToyIO): Toy {
+	const presses = pressCounter()
+	let on = false
+	const toy: Toy = {
+		text: 'OFF',
+		detail: '',
+		ownPressClick: true,
+		picture: 'bar',
+		level: 0,
+		start() {
+			io.setTriggers([])
+			io.setProfile(makeProfile({...click, viscous: 0.03, coulomb: 0.03}))
+		},
+		state(s) {
+			const n = presses(s)
+			if (n) io.sound({type: 'tick'})
+			if (n % 2) on = !on
+			toy.text = on ? 'ON' : 'OFF'
+			toy.level = on ? 1 : 0
+		},
+	}
+	return toy
+}
+
+/** A list of values and the row chosen. Levels are 0..1. */
+export interface Menu {
+	items: {name: string; level: number}[]
+	chosen: number
+}
+export const MENU = ['Volume', 'Bass', 'Treble', 'Balance']
+/** One knob for several values: pushing it up and down goes from one to the next, turning sets the one it is on. */
+function menu(io: ToyIO): Toy {
+	const STEP = 9 * DEG
+	const MAX = 20
+	const side = new SidePress()
+	const values = MENU.map(() => MAX / 2)
+	let item = 0
+	let settleUntil = 0
+	const send = () => {
+		// The states still in flight speak of the profile before this one.
+		settleUntil = io.now() + 80
+		io.setProfile(
+			makeProfile({
+				...hardEnds,
+				minAngle: 0,
+				maxAngle: MAX * STEP,
+				initialAngle: values[item] * STEP,
+				period: STEP,
+				strength: 0.3,
+				energy: shapes.sine,
+				clickAmp: 0.1,
+				clickMs: 3,
+				viscous: 0.01,
+			})
+		)
+	}
+	const list: Menu = {items: MENU.map((name, i) => ({name, level: values[i] / MAX})), chosen: 0}
+	const show = () => {
+		toy.text = `${MENU[item]} ${Math.round((values[item] / MAX) * 100)}%`
+		list.items[item].level = values[item] / MAX
+		list.chosen = item
+	}
+	const toy: Toy = {
+		text: '',
+		detail: '',
+		ownPressClick: true,
+		picture: 'menu',
+		menu: list,
+		start() {
+			io.setTriggers([])
+			send()
+		},
+		state(s) {
+			// Pushed over or down it does not turn the value: that always twists the knob a little.
+			if (io.now() >= settleUntil && !side.side && !(s.flags & SF.PRESSED)) values[item] = clamp(Math.round(s.angle / STEP), 0, MAX)
+			if (side.update(s, 'updown', io.now()) && side.side) {
+				const to = clamp(item + (side.side === 'up' ? -1 : 1), 0, MENU.length - 1)
+				if (to !== item) {
+					item = to
+					send()
+					io.pulse(0.35, 5)
+					io.sound({type: 'tick'})
+				}
+			}
+			show()
+		},
+	}
+	show()
+	return toy
+}
+
+/**
+ * Press levels of the two steps (1 = a calibrated press; most ordinary pushes go to 1.3 to 4).
+ * The full press is well above the knob's own threshold, so a finger can rest at half way.
+ */
+export const HALF_PRESS = {down: 0.7, up: 0.4}
+export const FULL_PRESS = {down: 2, up: 1.3}
+/** The press that fills the bar in the finder. */
+export const PRESS_SPAN = 2.6
+/** Shutter speeds by name, and how long each keeps the shutter open (ms). */
+export const SPEEDS: [string, number][] = [['1/500', 2], ['1/250', 4], ['1/125', 8], ['1/60', 17], ['1/30', 33], ['1/15', 67], ['1/8', 125], ['1/4', 250], ['1/2', 500], ['1"', 1000]]
+export const FOCUS_MS = 220
+/**
+ * Clicks closer together than about 100 ms blur into a crunch, so a press straight through leaves one.
+ * The step of the half press waits STEP_WAIT for the finger to stay there, and the closing is
+ * felt only when it comes FELT_APART or more after the opening (both ms).
+ */
+const STEP_WAIT = 45
+const FELT_APART = 125
+/**
+ * A camera's release button. Half way down there is a soft step: the lens focuses, beeps and stays
+ * locked while the button is held there. Pressed through, the shutter opens with a hard click and
+ * closes with a softer one after the exposure, felt apart from it at the slow speeds. Easing back to half
+ * keeps the focus for the next picture. Turning sets the shutter speed.
+ */
+function shutter(io: ToyIO): Toy {
+	const STEP = 24 * DEG
+	let full = false
+	let speed = 3
+	let half = false
+	let stepAt: number | null = null // when the step of the half press is due
+	let focusAt = 0 // when the lens gets there
+	let locked = false
+	let closeAt: number | null = null
+	let shots = 0
+	let first = true
+	const finder: Finder = {focus: 0, locked: false, open: false, press: 0}
+	const toy: Toy = {
+		text: SPEEDS[speed][0],
+		detail: '',
+		ownPressClick: true,
+		picture: 'finder',
+		finder,
+		start() {
+			io.setTriggers([])
+			io.setProfile(
+				makeProfile({
+					...hardEnds,
+					minAngle: 0,
+					maxAngle: (SPEEDS.length - 1) * STEP,
+					initialAngle: first ? speed * STEP : NaN,
+					period: STEP,
+					strength: 0.5,
+					energy: shapes.sine,
+					viscous: 0.01,
+				})
+			)
+			first = false
+		},
+		state(s) {
+			const t = io.now()
+			const was = full
+			full = s.press > (full ? FULL_PRESS.up : FULL_PRESS.down)
+			const shot = full && !was && closeAt === null
+			if (!half && (shot || s.press > HALF_PRESS.down)) {
+				half = true
+				locked = false
+				focusAt = t + FOCUS_MS
+				stepAt = shot ? null : t + STEP_WAIT
+			} else if (half && s.press < HALF_PRESS.up) half = locked = false
+			if (!half || shot) stepAt = null
+			if (stepAt !== null && t >= stepAt) {
+				stepAt = null
+				io.pulse(0.25, 3)
+			}
+			if (half && !locked && t >= focusAt) {
+				locked = true
+				if (closeAt === null) io.sound({type: 'beep'})
+			}
+			if (shot) {
+				shots++
+				io.pulse(0.9, 3.5)
+				closeAt = t + SPEEDS[speed][1]
+				io.sound({type: 'shutter', open: true})
+			} else if (closeAt !== null && t >= closeAt) {
+				closeAt = null
+				if (SPEEDS[speed][1] >= FELT_APART) io.pulse(0.4, 3.5)
+				io.sound({type: 'shutter', open: false})
+			}
+			// The speed holds while a finger is on the button: pressing always twists the knob a little.
+			if (!half && closeAt === null) speed = clamp(Math.round(s.angle / STEP), 0, SPEEDS.length - 1)
+			finder.focus = !half ? 0 : clamp(1 - (focusAt - t) / FOCUS_MS, 0, 1)
+			finder.locked = locked
+			finder.open = closeAt !== null
+			finder.press = clamp(s.press / PRESS_SPAN, 0, 1)
+			toy.text = SPEEDS[speed][0]
+		},
+	}
+	return toy
+}
+
+/** How hard it is pushed is the value: a tick every tenth, stronger the harder. */
+export const SQUEEZE = {from: 0.15, full: 2}
+function squeeze(io: ToyIO): Toy {
+	let step = 0
+	const toy: Toy = {
+		text: '0%',
+		detail: '',
+		ownPressClick: true,
+		picture: 'bar',
+		level: 0,
+		start() {
+			step = 0
+			io.setTriggers([])
+			io.setProfile(makeProfile({viscous: 0.04, coulomb: 0.03}))
+		},
+		state(s) {
+			const v = clamp((s.press - SQUEEZE.from) / (SQUEEZE.full - SQUEEZE.from), 0, 1)
+			// Half a step of play, so a level held on the edge does not rattle.
+			if (Math.abs(v * 10 - step) > 0.75) {
+				step = Math.round(v * 10)
+				io.pulse(0.1 + 0.03 * step, 3)
+				io.sound({type: 'tick'})
+			}
+			toy.text = `${Math.round(v * 100)}%`
+			toy.level = v
+		},
+	}
+	return toy
+}
+
+export const GESTURE = {holdMs: 500, doubleMs: 300}
+/** One press, two quick ones or a long one: each is told apart and answered with its own feel. */
+function gestures(io: ToyIO): Toy {
+	const presses = pressCounter()
+	let taps = 0
+	let downAt: number | null = null
+	let upAt = 0
+	const answer = (name: string) => {
+		toy.text = name
+		taps = 0
+	}
+	const toy: Toy = {
+		text: '-',
+		detail: '',
+		ownPressClick: true,
+		start() {
+			taps = 0
+			downAt = null
+			io.setTriggers([])
+			io.setProfile(makeProfile({pressClickAmp: 0.28, pressClickMs: 4, viscous: 0.04, coulomb: 0.03}))
+		},
+		state(s) {
+			const t = io.now()
+			const down = (s.flags & SF.PRESSED) !== 0
+			const n = presses(s)
+			if (n) {
+				taps += n
+				downAt = t
+				io.sound({type: 'tick'})
+				if (taps >= 2) {
+					answer('DOUBLE')
+					downAt = null
+					io.pulse(0.35, 5)
+				}
+			}
+			if (downAt !== null && down && t - downAt >= GESTURE.holdMs) {
+				answer('HOLD')
+				downAt = null
+				io.pulse(0.4, 6)
+				io.sound({type: 'clunk'})
+			}
+			if (down) upAt = t
+			else if (taps === 1 && t - upAt >= GESTURE.doubleMs) {
+				answer('SINGLE')
+				downAt = null
+			}
+		},
+	}
+	return toy
+}
+
+/** Hue in degrees, saturation and lightness 0..1. */
+export interface Hsl {
+	h: number
+	s: number
+	l: number
+}
+export function hslToRgb({h, s, l}: Hsl): RGB {
+	const a = s * Math.min(l, 1 - l)
+	const f = (n: number) => {
+		const k = mod(n + h / 30, 12)
+		return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))))
+	}
+	return [f(0), f(8), f(4)]
+}
+export function rgbToHsl(c: RGB): Hsl {
+	const [r, g, b] = c.map(v => v / 255)
+	const hi = Math.max(r, g, b)
+	const lo = Math.min(r, g, b)
+	const d = hi - lo
+	const l = (hi + lo) / 2
+	if (d === 0) return {h: 0, s: 0, l}
+	const h = hi === r ? (g - b) / d : hi === g ? (b - r) / d + 2 : (r - g) / d + 4
+	return {h: mod(h * 60, 360), s: d / (1 - Math.abs(2 * l - 1)), l}
+}
+/** An LED's light goes with its number, a screen's does not: without this a color on the LED looks pale. */
+export const ledRgb = (c: RGB) => c.map(v => Math.round(255 * (v / 255) ** 2.2)) as RGB
+
+/**
+ * Leaning on the knob (State.tilt, -1..1), against wherever it rests. After a hard push the gauges
+ * take half a minute to come all the way back, and on this knob up to a quarter of the way over is
+ * left at first. So the zero follows the reading while nobody leans, and is set anew on letting go.
+ */
+export class Lean {
+	x = 0
+	y = 0
+	on = false
+	private rest = [0, 0]
+	private peak = 0
+	private since = -1
+	private from = [0, 0]
+	private stillFor = 0
+	private freshFor = 0
+	private low = 0
+
+	/** `free`: the hand does something else (turns or presses), no lean then. dt in s. */
+	update(tiltX: number, tiltY: number, free: boolean, dt: number) {
+		const now = [tiltX, tiltY]
+		this.x = tiltX - this.rest[0]
+		this.y = tiltY - this.rest[1]
+		const far = Math.hypot(this.x, this.y)
+		// A hand is never quite still, what is left over is. Right over at the stop the reading does not move either.
+		const moved = Math.hypot(tiltX - this.from[0], tiltY - this.from[1]) > 0.02
+		if (moved || Math.hypot(tiltX, tiltY) > 0.95) {
+			this.from = now
+			this.stillFor = 0
+		} else this.stillFor += dt
+		if (this.on) {
+			this.peak = Math.max(far, this.peak)
+			if (!free && far > Math.max(0.2, 0.45 * this.peak) && this.stillFor < 1) return
+			this.on = false
+			this.since = -1
+			this.freshFor = 0.4 // the reading is still falling
+			this.low = Infinity
+		}
+		if (this.freshFor > 0) {
+			this.freshFor -= dt
+			const tilt = Math.hypot(tiltX, tiltY)
+			if (tilt <= this.low) {
+				this.low = tilt
+				this.rest = now
+			}
+			if (tilt < this.low + 0.2) {
+				this.x = this.y = 0
+				return
+			}
+			this.freshFor = 0 // pushed again already
+		}
+		if (free || far < 0.3) {
+			this.since = -1
+			if (!free) this.rest = this.rest.map((v, i) => v + ((now[i] - v) * dt) / (dt + 0.7))
+			this.x = this.y = 0
+			return
+		}
+		if (this.stillFor > 1) this.rest = now
+		this.since = this.since < 0 ? 0 : this.since + dt
+		if (this.since >= 0.05) {
+			this.on = true
+			this.peak = far
+		}
+	}
+}
+/** Of the full range a second, by how far it leans. */
+const leanSpeed = (far: number) => 0.25 + 1.75 * clamp((far - 0.25) / 0.45, 0, 1) ** 1.5
+/** rad/s. A hand that turns the knob leans on it too: no lean starts above the first, and one ends above the second. */
+const LEAN_TURNING = [0.3, 1.5]
+/**
+ * A color: turning is the hue, once round. Leaning right and left raises and lowers the saturation,
+ * up and down the lightness, faster the further it leans. A click says that one has reached its end.
+ */
+/** What was set last: a gray does not say its hue. */
+let lastHsl: Hsl = {h: 210, s: 0.7, l: 0.5}
+function color(io: ToyIO): Toy {
+	const start = parseColor(io.color()) ?? hslToRgb(lastHsl)
+	const hsl: Hsl = String(start) === String(hslToRgb(lastHsl)) ? {...lastHsl} : rgbToHsl(start)
+	const LIGHT_MS = 100
+	const lean = new Lean()
+	let last = io.now()
+	/** The hue is the angle plus this. It takes up what the knob turned under a leaning hand, and melts away as the knob is turned. */
+	let offset = 0
+	let angle: number | null = null
+	/** The ends that have clicked: again only after leaving them, or with a new lean. */
+	const atEnd = {s: false, l: false}
+	let sent = ''
+	let sentAt = -Infinity
+	const push = (key: 's' | 'l', by: number) => {
+		if (by === 0) return
+		const to = hsl[key] + by
+		hsl[key] = clamp(to, 0, 1)
+		if (to > 0 && to < 1) atEnd[key] = false
+		else if (!atEnd[key]) {
+			atEnd[key] = true
+			io.pulse(0.4, 4)
+			io.sound({type: 'tick'})
+		}
+	}
+	const show = () => {
+		const [h, s, l] = [Math.round(hsl.h) % 360, Math.round(hsl.s * 100), Math.round(hsl.l * 100)]
+		toy.text = colorHex(hslToRgb(hsl)).toUpperCase()
+		toy.detail = `H ${h}° · S ${s}% · L ${l}%`
+	}
+	const toy: Toy = {
+		text: '',
+		detail: '',
+		ownPressClick: true,
+		picture: 'color',
+		hsl,
+		start() {
+			angle = null
+			offset = 0
+			sent = io.color().toLowerCase()
+			io.setTriggers([])
+			io.setProfile(
+				makeProfile({
+					initialAngle: hsl.h * DEG,
+					// A light catch on red, yellow, green, cyan, blue and magenta.
+					period: 60 * DEG,
+					strength: 0.12,
+					energy: shapeEnergy('sine', {top: 0.8}),
+					viscous: 0.012,
+				})
+			)
+		},
+		state(s) {
+			const t = io.now()
+			const dt = clamp((t - last) / 1000, 0, 0.05)
+			last = t
+			const was = lean.on
+			lean.update(s.tiltX ?? 0, s.tiltY ?? 0, Math.abs(s.velocity) > LEAN_TURNING[was ? 1 : 0] || (s.flags & SF.PRESSED) !== 0, dt)
+			if (lean.on && !was) atEnd.s = atEnd.l = false
+			// The first state after a new profile sets the angle, it is not a turn.
+			const turned = angle === null || Math.abs(s.angle - angle) > 1 ? 0 : s.angle - angle
+			angle = s.angle
+			if (lean.on) {
+				offset -= turned
+				// Leaning one way always leans a little the other way too.
+				const {x, y} = lean
+				const far = Math.max(Math.abs(x), Math.abs(y))
+				const by = (leanSpeed(far) * dt) / far
+				if (Math.abs(x) > 0.45 * far) push('s', x * by)
+				if (Math.abs(y) > 0.45 * far) push('l', y * by)
+			} else offset -= clamp(offset, -0.3 * Math.abs(turned), 0.3 * Math.abs(turned))
+			hsl.h = mod((s.angle + offset) / DEG, 360)
+			show()
+			lastHsl = {...hsl}
+			const hex = colorHex(hslToRgb(hsl))
+			if (hex !== sent && t - sentAt >= LIGHT_MS) {
+				sent = hex
+				sentAt = t
+				io.setColor(hex)
+			}
+		},
+	}
+	show()
+	return toy
+}
+
+export const toys: Record<ToyId, (io: ToyIO) => Toy> = {phone, safe, musicbox, reel, windup, fortune, radio, clock, stove, button, menu, shutter, squeeze, gestures, color}
 export const isToy = (id: unknown): id is ToyId => typeof id === 'string' && id in toys

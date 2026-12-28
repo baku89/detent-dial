@@ -47,8 +47,15 @@ export interface Profile {
 	warnRange: number
 	/** strength multiplier - 1 at the wall */
 	warnGain: number
-	/** ratio. Local click on press and release. */
+	/** ratio. Click the knob plays itself when it is pressed. 0 (the default) = none. */
 	pressClickAmp: number
+	/** ms, total length of the press click. This and the fields below need protocol 13. */
+	pressClickMs: number
+	/** ratio. Click when the knob is let go. 0 = none. */
+	releaseClickAmp: number
+	releaseClickMs: number
+	/** The press and release clicks are one push instead of a push and pull. */
+	pressOneSided: boolean
 	/**
 	 * Free-wheel for inertial scrolling, like a free-spinning mouse wheel: a
 	 * flick faster than this (rad/s) is remembered as the wheel speed, and the
@@ -160,7 +167,11 @@ export const defaultProfile: Profile = {
 	clutchAngle: 0,
 	warnRange: 0,
 	warnGain: 0,
-	pressClickAmp: 0.6,
+	pressClickAmp: 0,
+	pressClickMs: 6,
+	releaseClickAmp: 0,
+	releaseClickMs: 6,
+	pressOneSided: false,
 	flyEngage: 0,
 	flyCoupling: 0,
 	flyDecay: 0,
@@ -279,6 +290,7 @@ export function toWire(p: Profile): WireProfile {
 	if (span) flags |= PF.TABLE_SPAN
 	if (p.buzzMoving) flags |= PF.BUZZ_MOVING
 	if (p.texture) flags |= PF.TEXTURE
+	if (p.pressOneSided) flags |= PF.PRESS_ONE_SIDED
 	const color = parseColor(p.color)
 	if (color) flags |= PF.COLOR
 
@@ -340,6 +352,9 @@ export function toWire(p: Profile): WireProfile {
 		warnRange: p.warnRange,
 		warnGain: p.warnGain,
 		pressClickAmp: p.pressClickAmp,
+		pressClickMs: p.pressClickMs,
+		releaseClickAmp: p.releaseClickAmp,
+		releaseClickMs: p.releaseClickMs,
 		profileId: p.profileId,
 		flyEngage: p.flyEngage,
 		flyCoupling: p.flyCoupling,

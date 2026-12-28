@@ -16,15 +16,17 @@ npm run hw-check      # real knob over serial from Node (see below)
 
 The demo runs without hardware: a simulator (the same haptic engine as the
 firmware plus a rotor model) stands in for the knob. "Connect knob" switches to
-a real device over Web Serial (Chrome or Edge on desktop).
+the Detent Dial board over WebHID (Chrome or Edge on desktop), or over Web Serial
+where there is no WebHID (Chrome on Android; `?link=serial` forces it).
+The library also uses Web Serial for the SmartKnob view_base.
 
 ## Library (`src/lib`)
 
 ```ts
-import {DetentDial, SimulatorTransport, WebSerialTransport, params, shapes, makeProfile} from './lib'
+import {DetentDial, SimulatorTransport, WebHidTransport, params, shapes, makeProfile} from './lib'
 
 const dial = new DetentDial({streamHz: 100})
-await dial.connect(new WebSerialTransport())   // or new SimulatorTransport()
+await dial.connect(new WebHidTransport())   // or new SimulatorTransport()
 
 // High level: say what the knob controls.
 const volume = params.number({min: 0, max: 100, step: 1, value: 40})
@@ -95,25 +97,28 @@ interface Transport {
 }
 ```
 
+- `WebHidTransport`: the Detent Dial board. The same byte stream as serial, in
+  vendor HID reports of 63 bytes (a count, then up to 62 bytes). `{device}` skips
+  the chooser; `hidPorts` gives the granted knobs to `AutoConnect`.
 - `WebSerialTransport`: 230400 8N1 by default (the SmartKnob view_base talks
   through a CH340, and the macOS CH340 driver corrupts data at 460800 and
-  above); `new WebSerialTransport({baudRate})` changes it, and the demo accepts
-  `?baud=115200`. DTR and RTS are released after opening so the ESP32 is not
+  above); `new WebSerialTransport({baudRate})` changes it. DTR and RTS are released after opening so the ESP32 is not
   held in the bootloader.
 - Opening the port can reset the ESP32, which then needs about 2.5 s before it
   answers. `DetentDial.connect()` therefore asks for the device info every
   300 ms for up to 5 s (`bootPollMs`, `bootTimeoutMs`) and rejects if nothing
   answers; send profiles after it resolves. The state stream is at most 400 Hz.
 - `AutoConnect`: connects by itself to a port the user granted before
-  (`navigator.serial.getPorts()`, preferring the USB ids used last time), when
+  (`hidPorts` or `navigator.serial`, preferring the USB ids used last time), when
   the knob is plugged in, and again after the link drops (retries after 1 s,
   2 s, then every 5 s). It never shows the port chooser, so the first connection
   still needs a click. You give it `open(port)` and `close()`, and tell it
   `adopt()` (connected by hand), `pause()` (disconnected by hand: it stays away
   until the next `adopt()`), `lost()` and `setReleased(true/false)`. The demo
   uses it: toggle and state in the Device tab.
-- Flashing while the demo is open: the page would hold the serial port. With
-  the log server running (`npm run logs`), ask the page to let go and to come back:
+- Flashing while the demo is open: the serial port is free, but the knob drops off
+  while it restarts and the page would save that as an incident. With the log
+  server running (`npm run logs`), ask the page to let go and to come back:
 
   ```sh
   curl -X POST 'http://localhost:4180/port/release?seconds=60'   # default 60 s
@@ -122,7 +127,7 @@ interface Transport {
   ```
 
   The page polls `/port` once a second while the log server is reachable, and
-  closes the port within about a second. Without the log server: press D
+  closes the link within about a second. Without the log server: press D
   (Disconnect), which also stops auto-connect until the next Connect.
 - `scripts/node-serial.ts`: `NodeSerialTransport` over the `serialport`
   package, used by `scripts/hw-check.ts`
@@ -132,11 +137,15 @@ interface Transport {
 - `SimulatorTransport`: engine + rotor model at 4 kHz (the firmware loop rate), speaking the same binary
   protocol, so the library code path is identical with and without hardware.
   Extra methods for the UI: `grab(target)`, `drag(target)`, `release()`,
-  `nudge(delta)`, `setPress(level)`, `setFinger(torque)` (a finger braking the
+  `nudge(delta)`, `setPress(level)`, `setTilt(x, y)`, `setFinger(torque)` (a finger braking the
   knob, in output torque units), and `step(ms)` for deterministic tests
   (`new SimulatorTransport({autoRun: false})`). Its rotor is the one the rotor
   globals describe: setting them changes the simulated rotor, and
   `Calibrate.ROTOR_MEASURE` reports it.
+  `onTorque(torque, crossings, rate)` hands over the motor torque of every
+  control tick, and the speed wherever the knob passed into another detent, in
+  batches at the end of each step (unset, it costs nothing): the demo plays it
+  as sound.
   `rotor.torqueDelay` (seconds, default 0) delays the commanded torque on its
   way to the rotor. Open measurement: the real knob's ringing against an end
   only showed in the simulator with about 4 ms of it, more than the 3 ms the
@@ -148,17 +157,17 @@ interface Transport {
 
 On the left the knob, its readout, the energy landscape with the knob as a
 ball and a trace of the motor torque and the hand estimate. On the right a row
-of tabs: Feel, Device, Log, Incidents. The Feel tab is split in two: the gallery
-of feels on top and the parameters of the current feel below (parameter type,
+of tabs: Feel, Parameters, Device, Log, Incidents. Feel is the gallery of feels;
+Parameters has those of the current feel (parameter type,
 range and step, a freehand editor for one period of E(θ), every profile field).
 The Device tab has the info, globals, the rotor model, calibration and LEDs. In
 the console, `__dd.dial` is the `DetentDial` instance.
 
 Numbers carry units (angles in degrees, torques in percent of full torque,
 stiffness in % per degree); the wire format stays in radians and ratios. Keys:
-1 to 9 pick a feel, arrows nudge the simulated knob, Space presses, T test
-click, C connect (reuses the port granted last time, no chooser), Shift+C
-choose another port, D disconnect and free the serial port (for flashing),
+arrows nudge the simulated knob, Space presses, J, L, I and K push a side (a toggle and a selector step through their options), T test
+click, C connect (reuses the knob granted last time, no chooser), Shift+C
+choose another knob, D disconnect,
 Cmd/Ctrl+P command palette. The simulator adds about 0.2 rad/s rms of velocity
 noise like the real sensor (`new SimulatorTransport({rotor: {velocityNoise: 0}})`
 turns it off).
@@ -209,8 +218,8 @@ Protocol versions 3 and 4 (104-byte profile header) add to the profile:
   only when the value changes
 - `dial.setLabel(Label.NAME | Label.VALUE, text)`: feel name and value readout for
   a board with a display (`info.flags & SF.DISPLAY`). Text is folded to ASCII
-  ("180°" becomes "180 deg"), 31 characters at most. The demo sends both when
-  such a board is connected
+  ("180°" becomes "180 deg"), 31 characters at most. The demo does not use it:
+  the Detent Dial board has no display
 
 Protocol 6 adds:
 
@@ -254,6 +263,9 @@ Protocol 9 (124-byte profile header) adds:
   with the teeth apart nothing pushes, and at the edge of the play the landscape
   takes hold again over a ramp no stiffer than `MAX_SLOPE` (a short play under a
   strong landscape only lets go partly)
+- a backlash of 3 degrees or more with an `endImpact` is a loose gear ("Loose
+  gear"): the drag is gone too between the teeth, and the knob gets the knock
+  where they meet
 - virtual inertia is a wheel tied to the knob by a spring and a damper instead
   of a torque against the measured acceleration, which shook the knob at about
   30 Hz once the mass was a few times the rotor's
@@ -270,10 +282,8 @@ held past the end. `sampleSpeedBezier` makes the table from a cubic Bezier of
 itself. The speed is the knob's own, smoothed over 80 ms (`SPEED_SMOOTHING`),
 also on a jog. It replaces `fadeSpeed` while `fadeCurveSpeed` > 0. The demo
 edits it in the Detents group as that Bezier (anchors carry their handles), with
-the table and the knob's speed on it. Firmware 9 gets the 124-byte header without it. The body color now
-also paints the round display (ink in black or white, by its brightness), and the
-page draws the knob in that flat color: one color for the LEDs, the display and
-the page. The "Timecode jog" preset (72 frames a turn, Hooke detents, which keep the most torque under the stiffness cap at that spacing) shows a short film the timecode scrubs, its strip following the frame rather than the knob angle; spun hard, its free-wheel keeps it scrolling.
+the table and the knob's speed on it. Firmware 9 gets the 124-byte header without it. The
+page draws the knob in a neutral color, with a drop shadow in the color of its LEDs. The "Timecode jog" preset (72 frames a turn, Hooke detents, which keep the most torque under the stiffness cap at that spacing) shows a short film the timecode scrubs, its strip following the frame rather than the knob angle; spun hard, its free-wheel keeps it scrolling. A press (or a click on the film) plays and pauses it; on a spinning knob a press only stops it.
 
 Firmware that still speaks version 1 gets the old 80-byte header without these
 fields, and the demo shows a notice that the firmware is older (or newer) than
@@ -286,8 +296,13 @@ has the longer description. The scrolling
 feels show a list that moves with the knob; the "driven by the page" feels send
 pulses on a timer, or are small state machines in `src/demo/toys.ts` that watch
 the knob and answer with profiles, angle triggers, the host force, pulses and
-sounds (Phone, Safe, Music box, Reel, Wind-up, Fortune, Radio, Clock, Stove;
-`test/toys.test.ts` runs each against the simulator). Detent shapes can take
+sounds (Color, Phone, Safe, Music box, Reel, Wind-up, Fortune, Radio, Clock, Stove;
+`test/toys.test.ts` runs each against the simulator). On the simulator the
+motor is heard as well (`src/demo/hapticSound.worklet.js`, an AudioWorklet):
+the torque itself above 20 Hz as a hum, a low buzz rattling in its harmonics,
+every sudden change of torque and every detent passed as a tick of the cap's
+ring, and a texture's grain as a scrape. Knob > Turn sound off in the app menu turns
+it and the toys' sounds off; a real knob stays silent. Detent shapes can take
 coefficients (`shapeParams`, `shapeEnergy(name, values)`): the grain of `rough`
 (gravel to sandpaper), the flat bottom, flat top and gamma of `sine` (plateau steps, notches), the tip-over of `hooke`, the climb and curve of `ratchet`; the
 composer shows them as sliders under the shape. `test/presets.test.ts` runs every feel in the simulator

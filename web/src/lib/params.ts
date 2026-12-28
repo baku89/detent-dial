@@ -242,6 +242,8 @@ export function boolean(o: BooleanOptions = {}): Binding<boolean> {
 export interface EndlessOptions extends Common {
 	/** Detents per revolution. 0 = smooth. */
 	detentsPerRev?: number
+	/** The value moves smoothly between the detents, which are only felt. Default: it steps with them. */
+	continuous?: boolean
 	value?: number
 	strength?: number
 }
@@ -262,8 +264,8 @@ export function endless(o: EndlessOptions = {}): Binding<number> {
 	return finish(
 		profile,
 		{
-			// With detents: from the index (index * 2 pi / n). Smooth: the rest-held angle.
-			toValue: s => (n > 0 ? (s.index * 2 * Math.PI) / n : round(s.angle, 4)),
+			// With detents: from the index (index * 2 pi / n). Smooth or continuous: the rest-held angle.
+			toValue: s => (n > 0 && !o.continuous ? (s.index * 2 * Math.PI) / n : round(s.angle, 4)),
 			fromValue: v => v,
 		},
 		o.value,

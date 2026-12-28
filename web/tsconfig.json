@@ -10,7 +10,8 @@
 		],
 		"types": [
 			"node",
-			"w3c-web-serial"
+			"w3c-web-serial",
+			"w3c-web-hid"
 		],
 		"strict": true,
 		"noUnusedLocals": true,

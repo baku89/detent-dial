@@ -96,6 +96,9 @@ const JOG_TF = 0.08 // s, smoothing of the speed behind the gain: the detents' o
 const JOG_GAIN_MAX = 200
 // Backlash: inside the play the landscape lets go, and takes hold again over a short ramp.
 const BACKLASH_RAMP = 0.0035 // rad (0.2 deg), at least; longer where the landscape pushes hard
+// A play this wide with a knock (endImpact) is a loose gear: the knob is one wheel, the landscape and the drag sit on the other.
+// Between the teeth nothing holds the knob. Where they meet it gets the knock of an end.
+const LOOSE_PLAY = 0.05 // rad (3 deg)
 // Friction assist.
 const ASSIST_MAX = 0.9 // share of the rotor drag
 const ASSIST_V0 = 0.5 // rad/s above the noise floor over which it fades in
@@ -146,6 +149,9 @@ export function emptyWireProfile(): WireProfile {
 		warnRange: 0,
 		warnGain: 0,
 		pressClickAmp: 0,
+		pressClickMs: 0,
+		releaseClickAmp: 0,
+		releaseClickMs: 0,
 		profileId: 0,
 		flyEngage: 0,
 		flyCoupling: 0,
@@ -178,6 +184,7 @@ export function defaultGlobals(): number[] {
 	g[Global.ROTOR_INERTIA] = 0.0006 // view_base motor with the stock knob, measured 2026-12-08
 	g[Global.ROTOR_DRAG] = 0.032
 	g[Global.ROTOR_DRAG_SPEED] = 0.0038
+	g[Global.TILT_GAIN] = 2.5
 	g[Global.SUPPLY_RMS] = 0.2 // see dd_engine.cpp: from the incident logs
 	return g
 }
@@ -235,6 +242,7 @@ export class Engine {
 	private jogV = 0 // smoothed speed of the knob that sets the jog gain
 	private jogG = 1 // value per knob angle now
 	private lastRaw = 0
+	private toothArmed = false // loose gear: the teeth were apart, so the next touch knocks
 	private engaged = true // the backlash play is taken up (the landscape pushes in full)
 	private press = 0 // normalized press from the strain gauge
 	private driveI = 0 // integral of the drive
@@ -264,6 +272,7 @@ export class Engine {
 		if (id === Global.DELAY_COMP) value = clamp(value, 0, 0.02)
 		if (id === Global.BRAKE_DERATE) value = clamp(value, 0, 0.1)
 		if (id === Global.SUPPLY_RMS) value = clamp(value, 0, 1)
+		if (id === Global.TILT_GAIN) value = clamp(value, 0.5, 8)
 		if (id === Global.STRAIN_TWIST) value = clamp(value, 0, 5)
 		if (id === Global.ROTOR_INERTIA) value = clamp(value, 0, 0.02)
 		if (id === Global.ROTOR_DRAG) value = clamp(value, 0, 0.3)
@@ -326,6 +335,9 @@ export class Engine {
 			p.jogSpeed,
 			p.assist,
 			p.fadeCurveSpeed,
+			p.pressClickMs,
+			p.releaseClickAmp,
+			p.releaseClickMs,
 		]
 		for (const x of f) if (!Number.isFinite(x)) return false
 		const n = p.table.length
@@ -339,6 +351,7 @@ export class Engine {
 		if (p.driveTorque < 0) return false
 		if (p.jogGain < 0 || p.jogSpeed < 0 || p.assist < 0 || p.assist > 1) return false
 		if (p.fadeCurveSpeed < 0) return false
+		if (p.pressClickMs < 0 || p.releaseClickAmp < 0 || p.releaseClickMs < 0) return false
 		const bounded = (p.flags & PF.BOUNDED) !== 0
 		if (bounded && !(p.maxAngle >= p.minAngle)) return false
 		if (p.flags & PF.TABLE_SPAN && (!bounded || p.maxAngle <= p.minAngle)) return false
@@ -694,6 +707,18 @@ export class Engine {
 			this.engaged = engage > 0.99
 		}
 
+		const loose = h.backlash >= LOOSE_PLAY && h.endImpact > 0
+		const gap = half - Math.abs(theta - this.thetaE) // to the nearer tooth
+		if (loose) {
+			if (gap > IMPACT_REARM) this.toothArmed = true
+			else if (gap < 1e-4 && this.toothArmed) {
+				this.toothArmed = false
+				const v = Math.abs(velocity)
+				if (v > IMPACT_MIN_SPEED)
+					this.pulse((theta > this.thetaE ? -1 : 1) * clamp(h.endImpact * (IMPACT_BASE + IMPACT_PER_SPEED * v), 0, 1), IMPACT_MS, false)
+			}
+		}
+
 		// Index and the click when it changes.
 		if (h.period > 0) {
 			const x = tv / h.period
@@ -763,9 +788,11 @@ export class Engine {
 		// once the spring force reaches the friction level. It depends on position
 		// only, so sensor noise in the velocity cannot make it tremble (a
 		// sign(velocity) model does).
-		if (h.coulomb > 0) {
-			const kf = g[Global.MAX_SLOPE] * this.guardScale_
-			const reach = h.coulomb / kf
+		// A loose gear has it only where the teeth touch. Leaving them the bristle is slack after `reach`.
+		const kf = g[Global.MAX_SLOPE] * this.guardScale_
+		const reach = h.coulomb / kf
+		const apart = loose && gap > Math.max(reach, BACKLASH_RAMP)
+		if (h.coulomb > 0 && !apart) {
 			let d = theta - this.frictionAnchor
 			if (d > reach) {
 				this.frictionAnchor = theta - reach
@@ -788,7 +815,7 @@ export class Engine {
 		const dv =
 			velocity > DAMP_DEADBAND ? velocity - DAMP_DEADBAND : velocity < -DAMP_DEADBAND ? velocity + DAMP_DEADBAND : 0
 		torque -= stiffness * g[Global.DELAY_COMP] * dv
-		torque -= h.viscous * fv
+		if (!apart) torque -= h.viscous * fv
 		// Friction assist: give back part of the rotor's own drag in the way the knob
 		// turns. It fades in above the velocity noise, so a knob at rest is left alone,
 		// and it is never all of it, so a knob let go still comes to a stop by itself.
