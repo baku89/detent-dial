@@ -301,8 +301,8 @@ sounds (Color, Phone, Reel, Wind-up, Roulette, Stove;
 motor is heard as well (`src/demo/hapticSound.worklet.js`, an AudioWorklet):
 the torque itself above 20 Hz as a hum, a low buzz rattling in its harmonics,
 every sudden change of torque and every detent passed as a tick of the cap's
-ring, and a texture's grain as a scrape. Knob > Turn sound off in the app menu turns
-it and the toys' sounds off; a real knob stays silent. Detent shapes can take
+ring, and a texture's grain as a scrape. The speaker in the title bar turns
+it, the toys' sounds and the record's off; a real knob stays silent. Detent shapes can take
 coefficients (`shapeParams`, `shapeEnergy(name, values)`): the grain of `rough`
 (gravel to sandpaper), the flat bottom, flat top and gamma of `sine` (plateau steps, notches), the tip-over of `hooke`, the climb and curve of `ratchet`; the
 composer shows them as sliders under the shape. `test/presets.test.ts` runs every feel in the simulator

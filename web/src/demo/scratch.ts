@@ -43,13 +43,12 @@ export class Scratch {
 	private revGain: GainNode | null = null
 	private filter: BiquadFilterNode | null = null
 
-	get running() {
-		return !!this.ctx
-	}
-
 	/** Must be called from a user gesture (browsers block audio otherwise). */
 	start() {
-		if (this.ctx) return
+		if (this.ctx) {
+			if (this.ctx.state === 'suspended') void this.ctx.resume()
+			return
+		}
 		const ctx = new AudioContext()
 		const buf = render(ctx)
 		const back = ctx.createBuffer(1, buf.length, buf.sampleRate)

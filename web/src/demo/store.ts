@@ -316,8 +316,9 @@ export function setToyMuted(on: boolean) {
 		void hapticSound.start()
 	}
 }
-// Audio may only start from a gesture: the first press or key on the page starts it.
-for (const type of ['pointerdown', 'keydown'] as const)
+// Audio may only start from a gesture: the first press or key on the page starts it. A touch
+// counts as one when it ends, a mouse button when it goes down.
+for (const type of ['pointerdown', 'pointerup', 'keydown'] as const)
 	window.addEventListener(
 		type,
 		() => {

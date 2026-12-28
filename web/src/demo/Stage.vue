@@ -1,6 +1,7 @@
 <!-- The knob itself: dial, readout, energy landscape and torque trace. -->
 <script setup lang="ts">
-import {InputNumber, InputSwitch, Parameter, ParameterGrid, ParameterHeading} from 'tweeq'
+import {useEventListener} from '@vueuse/core'
+import {InputNumber, Parameter, ParameterGrid, ParameterHeading} from 'tweeq'
 import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 
 import {brakingForce, Global, parseColor, SF, type State} from '../lib'
@@ -8,7 +9,7 @@ import CanvasView from './CanvasView.vue'
 import {timecode} from './composer'
 import {drawColor, drawDial, drawFilm, drawFinder, drawGears, drawLandscape, drawMenu, drawPhone, drawRecord, drawRoulette, drawScroll, drawStove, refreshColors, ROUND_CENTER, SCROLL_PX_PER_RAD, setLive, STOVE_CENTER} from './draw'
 import {Scratch} from './scratch'
-import {built, composer, dial, globals, isReal, limitNote, playback, plot, side, sim, toy, trace, wire} from './store'
+import {built, composer, dial, globals, isReal, limitNote, playback, plot, side, sim, toy, toyMuted, trace, wire} from './store'
 
 const DEG = 180 / Math.PI
 const value = ref('0')
@@ -118,28 +119,20 @@ function paintFilm(c: HTMLCanvasElement) {
 	drawFilm(c, frame, filmPos, playback.playing)
 }
 
-// Turntable feels: a record that turns with the knob and an optional scratch sound.
+// Turntable feels: a record that turns with the knob, and is heard while the page's sound is on.
 const scratch = new Scratch()
-const sound = ref(false)
-function setSound(on: boolean) {
-	sound.value = on
-	if (on) scratch.start() // from the click: browsers need a gesture
-	else scratch.stop()
-}
+const playsRecord = computed(() => scene.value === 'record' && !toyMuted.value)
+watch(playsRecord, on => (on ? scratch.start() : scratch.stop()), {immediate: true})
+// Started outside of a gesture it waits for the next one.
+useEventListener(window, ['pointerup', 'keydown'], () => playsRecord.value && scratch.start(), {capture: true})
 function paintRecord(c: HTMLCanvasElement, color: ReturnType<typeof parseColor>) {
 	const s = dial.state
 	drawRecord(c, s, finger, color, readout.value)
-	if (sound.value && s) {
+	if (s) {
 		scratch.setRate(s.velocity / (Math.abs(wire.value?.driveSpeed ?? 0) || 3.49))
 		scratch.setMuffle(composer.finger === 'muffle' ? finger : 0)
 	}
 }
-watch(
-	() => composer.view,
-	v => {
-		if (v !== 'record' && sound.value) setSound(false)
-	}
-)
 onBeforeUnmount(() => scratch.stop())
 
 // Dragging the on-screen knob drives the simulator's hand.
@@ -252,11 +245,8 @@ onBeforeUnmount(() => {
 		<CanvasView id="trace" class="plot" :draw="paintTrace" v-tooltip="'Solid: motor. Dashed: hand, estimated'" />
 		<!-- What only some feels have comes last, so the rest stays where it is. -->
 		<p v-if="limitNote" id="limit" class="limit">{{ limitNote }}</p>
-		<ParameterGrid v-if="scene === 'record' || fingerShown !== null">
-			<Parameter v-if="scene === 'record'" label="Scratch sound" icon="mdi:volume-high" hint="A synthesized loop whose speed and direction follow the knob">
-				<InputSwitch id="sound" :model-value="sound" @update:model-value="setSound($event)" />
-			</Parameter>
-			<Parameter v-if="fingerShown !== null" label="Finger" icon="mdi:gesture-tap" hint="How hard a finger is braking the turning knob, estimated without a sensor. 100% = 10% of the motor's torque">
+		<ParameterGrid v-if="fingerShown !== null">
+			<Parameter label="Finger" icon="mdi:gesture-tap" hint="How hard a finger is braking the turning knob, estimated without a sensor. 100% = 10% of the motor's torque">
 				<InputNumber id="finger" :model-value="fingerShown" :precision="0" suffix="%" :min="0" :max="100" disabled />
 			</Parameter>
 		</ParameterGrid>
