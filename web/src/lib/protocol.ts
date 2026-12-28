@@ -23,6 +23,7 @@ export const Msg = {
 	ACK: 0x02,
 	LOG: 0x03,
 	INFO: 0x04,
+	POWER: 0x05,
 	SET_PROFILE: 0x10,
 	GET_INFO: 0x11,
 	SET_STREAM: 0x12,
@@ -591,6 +592,22 @@ export function decodeInfo(payload: Uint8Array): Info | null {
 export function decodeAck(payload: Uint8Array): Ack | null {
 	if (payload.length < 2) return null
 	return {nonce: payload[0], status: payload[1]}
+}
+
+/** What the knob measures of its supply. Not every board can: then none arrives. */
+export interface Power {
+	/** The CC pin that is connected, V. Its level is what the host says it can supply. */
+	cc: number
+	/** The current the host says it can supply, A. 0: it says nothing (an A to C cable has it say the least). */
+	supply: 0 | 0.5 | 1.5 | 3
+	/** Current into the motor supply, A, mean over the last quarter second. */
+	motor: number
+}
+export function decodePower(payload: Uint8Array): Power | null {
+	if (payload.length < 6) return null
+	const v = new DataView(payload.buffer, payload.byteOffset, payload.byteLength)
+	const cc = Math.max(v.getUint16(0, true), v.getUint16(2, true)) / 1000
+	return {cc, supply: cc < 0.2 ? 0 : cc < 0.66 ? 0.5 : cc < 1.23 ? 1.5 : 3, motor: v.getUint16(4, true) / 1000}
 }
 
 export function decodeLog(payload: Uint8Array): string {

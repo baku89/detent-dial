@@ -10,6 +10,8 @@ import {
 	decodeAck,
 	decodeInfo,
 	decodeLog,
+	decodePower,
+	type Power,
 	decodeState,
 	frameCalibrate,
 	frameSetLabel,
@@ -34,6 +36,7 @@ export interface DialEvents {
 	state: State
 	log: string
 	info: Info
+	power: Power
 	connect: Transport
 	/** `lost`: the transport closed by itself (unplugged, reset, brown-out), with its last error if any. */
 	disconnect: {reason: 'closed' | 'lost'; error?: string}
@@ -228,6 +231,11 @@ export class DetentDial {
 				case Msg.LOG:
 					this.emit('log', decodeLog(f.payload))
 					break
+				case Msg.POWER: {
+					const p = decodePower(f.payload)
+					if (p) this.emit('power', p)
+					break
+				}
 				case Msg.INFO: {
 					const info = decodeInfo(f.payload)
 					if (!info) break

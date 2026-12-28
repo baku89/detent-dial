@@ -23,6 +23,7 @@ import {
 	hardwareName,
 	info,
 	liveFlags,
+	power,
 	setAutoConnect,
 	setGlobal,
 	ledsOff,
@@ -128,6 +129,12 @@ onBeforeUnmount(() => {
 					<InputSwitch id="auto-connect" :model-value="autoConnect" @update:model-value="setAutoConnect($event)" />
 					<span id="auto-state">{{ autoText }}</span>
 				</div>
+			</Parameter>
+			<Parameter v-if="power" label="Supply" icon="mdi:power-plug-outline" hint="What the USB host says it can supply, read from the CC pin. It is a claim: the voltage may still sag">
+				<InputString id="supply" :model-value="`${power.supply ? `${power.supply} A` : 'not told'} (CC ${power.cc.toFixed(2)} V)`" disabled />
+			</Parameter>
+			<Parameter v-if="power" label="Motor current" icon="mdi:current-dc" hint="What the motor draws from the 5 V, averaged over a quarter second">
+				<InputNumber id="motor-current" :model-value="power.motor" :precision="2" suffix=" A" :min="0" :max="1" disabled />
 			</Parameter>
 			<Parameter label="Control loop" icon="mdi:sync">
 				<InputNumber :model-value="info?.loopHz ?? 0" :precision="0" suffix=" Hz" :bar="false" disabled />

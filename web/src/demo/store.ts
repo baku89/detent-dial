@@ -36,6 +36,7 @@ import {
 	type Profile,
 	type RGB,
 	type ShapeName,
+	type Power,
 	type State,
 	type WireProfile,
 } from '../lib'
@@ -89,6 +90,8 @@ export const limitNote = ref('')
 export const info = shallowRef<Info | null>(null)
 /** Flags of the latest state. Info is only read now and then, so it can be stale. */
 export const liveFlags = ref(0)
+/** What the knob measures of its supply, null where it does not. */
+export const power = shallowRef<Power | null>(null)
 export const globals = reactive<number[]>(new Array(Global.COUNT).fill(0))
 export const streamHz = ref(200)
 /** The LED color is the body color of the feel (see setLedColor). */
@@ -927,6 +930,8 @@ function finishBootLog() {
 void initRecorder()
 dial.on('trigger', t => toy.value?.trigger?.(t.index, t.state))
 dial.on('info', takeInfo)
+dial.on('power', p => (power.value = p))
+dial.on('disconnect', () => (power.value = null))
 const feelName = computed(() => activePreset.value ?? typeLabels[composer.type])
 dial.on('state', s => {
 	mark('state')
