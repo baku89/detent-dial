@@ -4,7 +4,7 @@
 
 import {describe, expect, it} from 'vitest'
 
-import {clockText, FOCUS_MS, GESTURE, hslToRgb, rgbToHsl, PRIZES, SQUEEZE, STATIONS, STOVE, toys, TUNE, type ToyId, type ToyIO, type ToySound} from '../src/demo/toys'
+import {FOCUS_MS, GESTURE, hsvToRgb, rgbToHsv, SPIN_NUMBERS, spunNumber, SQUEEZE, STOVE, toys, type ToyId, type ToyIO, type ToySound} from '../src/demo/toys'
 import {DetentDial} from '../src/lib/dial'
 import {SF} from '../src/lib/protocol'
 import {SimulatorTransport} from '../src/lib/simulator'
@@ -31,7 +31,6 @@ async function rig(id: ToyId, handMaxTorque = 0.12, torqueDelay = 0) {
 		sound: s => void sounds.push(s),
 		now: () => t,
 		random: () => (seed = (seed * 16807) % 2147483647) / 2147483647,
-		timeOfDay: () => 12 * 3600,
 	}
 	const toy = toys[id](io)
 	let guard = false
@@ -86,15 +85,31 @@ describe('page-driven feels', () => {
 			r.grab()
 			await r.turn((pulses + 0.2) * STEP, 4)
 			await r.run(200)
-			expect(r.toy.detail).toBe(digit)
+			expect(r.toy.text.endsWith(digit)).toBe(true)
+			expect(r.count('tick')).toBe(before) // winding grinds, it does not tick
+			const ground = r.count('grit')
+			expect(ground).toBeGreaterThan(pulses * 5)
 			r.sim.release()
 			await r.run(2500)
 			expect(r.toy.text.endsWith(digit)).toBe(true)
 			expect(r.count('tick') - before).toBe(pulses)
+			expect(r.count('grit')).toBe(ground) // and the way back is smooth
 			expect(r.state().angle).toBeLessThan(0.1)
 		}
 		expect(r.toy.text).toBe('30')
 		expect(await r.still()).toBeLessThan(0.002)
+		expect(r.ok()).toBe(true)
+	})
+	it('Phone: wound all the way and left leaning on the end, it still comes back', async () => {
+		const r = await rig('phone')
+		r.grab()
+		await r.turn(330 * DEG, 4)
+		await r.run(600)
+		expect(r.state().flags & SF.AT_MAX).toBeTruthy()
+		r.sim.release()
+		await r.run(3000)
+		expect(r.state().angle).toBeLessThan(0.1)
+		expect(r.toy.text).toBe('0')
 		expect(r.ok()).toBe(true)
 	})
 
@@ -125,65 +140,6 @@ describe('page-driven feels', () => {
 			expect(r.state().flags & SF.RESTING).toBeTruthy()
 		}
 		expect(r.toy.text).toBe('150')
-		expect(r.ok()).toBe(true)
-	})
-
-	it('Safe: right to 10, left to 30, right to 20 opens it; a press locks it again', async () => {
-		const r = await rig('safe')
-		const STEP = (2 * Math.PI) / 40
-		r.grab()
-		await r.turn(10 * STEP + 0.03, 2)
-		await r.run(100)
-		expect(r.toy.detail.startsWith('*R10')).toBe(true)
-		await r.turn(-20 * STEP - 0.06, 2)
-		await r.run(100)
-		expect(r.toy.detail).toContain('*L30')
-		expect(r.toy.text).toBe('30')
-		await r.turn(30 * STEP + 0.06, 2)
-		await r.run(100)
-		expect(r.toy.text).toBe('OPEN')
-		expect(r.count('clunk')).toBe(1)
-		r.sim.release()
-		await r.run(3000)
-		r.sim.setPress(1.5)
-		await r.run(100)
-		r.sim.setPress(0)
-		await r.run(500)
-		expect(r.toy.text).not.toBe('OPEN')
-		expect(r.toy.detail.startsWith('R10')).toBe(true)
-		// A wrong turn after the first number starts it over.
-		r.grab()
-		const at = Math.round(r.state().angle / STEP)
-		await r.turn((50 - (((at % 40) + 40) % 40)) * STEP + 0.03, 2) // on to 10
-		await r.run(100)
-		expect(r.toy.detail.startsWith('*R10')).toBe(true)
-		await r.turn(4 * STEP, 2) // on past it instead of turning back
-		await r.run(100)
-		expect(r.toy.detail.startsWith('R10')).toBe(true)
-		r.sim.release()
-		await r.run(1500)
-		expect(await r.still()).toBeLessThan(0.002)
-		expect(r.ok()).toBe(true)
-	})
-
-	it('Music box: turning forward plucks the tune note by note', async () => {
-		const r = await rig('musicbox')
-		r.grab()
-		await r.turn(7.5 * 20 * DEG, 1.5)
-		r.sim.release()
-		await r.run(1500)
-		const notes = r.sounds.filter(s => s.type === 'note')
-		expect(notes.length).toBe(7)
-		expect(r.toy.text).toBe(TUNE[6])
-		expect(r.toy.detail).toBe(`7 / ${TUNE.length}`)
-		// Faster, and the notes still come one by one.
-		r.grab()
-		await r.turn(7 * 20 * DEG, 8)
-		r.sim.release()
-		await r.run(1500)
-		expect(r.sounds.filter(s => s.type === 'note').length).toBe(14)
-		expect(r.toy.text).toBe(TUNE[13])
-		expect(await r.still()).toBeLessThan(0.002)
 		expect(r.ok()).toBe(true)
 	})
 
@@ -238,77 +194,21 @@ describe('page-driven feels', () => {
 		expect(r.ok()).toBe(true)
 	})
 
-	it('Fortune: a flick spins on over the pegs, slows down and stops on a prize between two pegs', async () => {
+	it('Roulette: a flick spins on over the pegs, slows down and stops on a number between two pegs', async () => {
 		const r = await rig('fortune')
 		r.grab()
 		await r.turn(2.5, 14)
 		r.sim.release()
 		await r.run(200)
 		await r.run(15000)
-		const STEP = (2 * Math.PI) / PRIZES.length
+		const STEP = (2 * Math.PI) / SPIN_NUMBERS
 		expect(r.state().angle).toBeGreaterThan(2.5 + 4 * STEP) // it ran on well past where the hand let go
 		expect(r.count('tick')).toBeGreaterThan(8)
-		expect(PRIZES).toContain(r.toy.text)
-		expect(r.toy.text).toBe(PRIZES[Math.round(r.state().angle / STEP) % PRIZES.length])
+		expect(r.toy.text).toBe(String((Math.round(r.state().angle / STEP) % 10) + 1))
+		expect([0, STEP, 9 * STEP, 10 * STEP, -STEP].map(spunNumber)).toEqual([1, 2, 10, 1, 10])
 		const off = r.state().angle / STEP - Math.round(r.state().angle / STEP)
 		expect(Math.abs(off)).toBeLessThan(0.2)
 		expect(await r.still()).toBeLessThan(0.002)
-		expect(r.ok()).toBe(true)
-	})
-
-	it('Radio: static between the stations, clear in the notch of one', async () => {
-		const r = await rig('radio')
-		const SWEEP = 300 * DEG
-		expect(r.toy.detail).toBe('') // it starts at 0.4 of the dial, between Jazz and Classic
-		r.grab()
-		await r.turn((STATIONS[2].at - 0.4) * SWEEP - 3 * DEG, 0.5)
-		r.sim.release()
-		await r.run(2500)
-		expect(r.toy.detail).toBe('Classic')
-		expect(Math.abs(r.state().angle / SWEEP - 0.5)).toBeLessThan(0.002)
-		expect(r.toy.text).toBe('92.0 MHz')
-		const heard = r.sounds.filter(s => s.type === 'radio')
-		expect(heard.some(h => h.type === 'radio' && h.clarity === 0 && h.station === 1)).toBe(true)
-		expect(heard.at(-1)).toMatchObject({station: 2})
-		expect((heard.at(-1) as {clarity: number}).clarity).toBeGreaterThan(0.95)
-		// Heavy between the stations, and it stays where it is left.
-		r.grab()
-		await r.turn(0.1 * SWEEP, 2)
-		expect(Math.abs(r.state().torque)).toBeGreaterThan(0.06)
-		r.sim.release()
-		await r.run(1500)
-		expect(r.toy.detail).toBe('')
-		expect(await r.still()).toBeLessThan(0.002)
-		expect(r.ok()).toBe(true)
-	})
-
-	it('Clock: one tick a second; holding it stops it, turning it sets it, letting go lets it run on', async () => {
-		const r = await rig('clock')
-		expect(clockText(12 * 3600 + 61)).toBe('12:01:01')
-		const start = r.state().index
-		const seen: number[] = []
-		await r.run(20000, i => i % 1000 === 995 && seen.push(r.state().index - start))
-		// Exactly one detent per second, never two.
-		const first = seen[0]
-		expect(first).toBeGreaterThanOrEqual(0)
-		expect(first).toBeLessThanOrEqual(1)
-		expect(seen).toEqual(seen.map((_, k) => first + k))
-		expect(r.toy.text).toBe(clockText(12 * 3600 + r.state().index - start))
-		// Between two ticks it stands still.
-		// Held: it stays.
-		r.grab()
-		const held = r.state().index
-		await r.run(4000)
-		expect(r.state().index).toBe(held)
-		// Turned 10 ticks on: the time is 10 s later.
-		await r.turn(10 * 6 * DEG, 1)
-		await r.run(200)
-		expect(r.state().index).toBe(held + 10)
-		expect(r.toy.text).toBe(clockText(12 * 3600 + held + 10 - start))
-		r.sim.release()
-		await r.run(5000)
-		expect(r.state().index - held - 10).toBeGreaterThanOrEqual(4)
-		expect(r.state().index - held - 10).toBeLessThanOrEqual(5)
 		expect(r.ok()).toBe(true)
 	})
 
@@ -428,6 +328,21 @@ describe('pressing', () => {
 		await r.run(gap)
 	}
 
+	it('Stove: held hard past the stop as it lights, the knob keeps its angle', async () => {
+		const r = await rig('stove')
+		r.sim.setPress(1.5)
+		await r.run(100)
+		r.grab()
+		await r.turn(-STOVE.full - 0.4, 4)
+		await r.run(300)
+		const past = r.state().rawAngle
+		expect(past).toBeLessThan(-STOVE.full - 0.2)
+		const zero = r.sim.rotorAngle - past
+		await r.run(800)
+		expect(r.count('ignite')).toBe(1)
+		expect(Math.abs(r.sim.rotorAngle - r.state().rawAngle - zero)).toBeLessThan(0.01)
+	})
+
 	it('Push button: every press switches it over, with a click of its own', async () => {
 		const r = await rig('button')
 		expect(r.toy.text).toBe('OFF')
@@ -524,24 +439,24 @@ describe('pressing', () => {
 		await r.run(100)
 		expect(r.toy.text).toBe('0%')
 	})
-	it('Color: turning is the hue, leaning the saturation and lightness, with one click at each end', async () => {
-		expect([hslToRgb({h: 0, s: 1, l: 0.5}), hslToRgb({h: 120, s: 1, l: 0.25}), hslToRgb({h: 77, s: 0.5, l: 1})]).toEqual([[255, 0, 0], [0, 128, 0], [255, 255, 255]])
-		const back = rgbToHsl([38, 128, 217])
-		expect([back.h, back.s, back.l].map(v => Math.round(v * 100) / 100)).toEqual([209.83, 0.7, 0.5])
+	it('Color: turning is the hue, leaning the saturation and value, with one click at each end', async () => {
+		expect([hsvToRgb({h: 0, s: 1, v: 1}), hsvToRgb({h: 120, s: 1, v: 0.5}), hsvToRgb({h: 77, s: 0, v: 1}), hsvToRgb({h: 300, s: 0.5, v: 1})]).toEqual([[255, 0, 0], [0, 128, 0], [255, 255, 255], [255, 128, 255]])
+		const back = rgbToHsv([38, 128, 217])
+		expect([back.h, back.s, back.v].map(v => Math.round(v * 100) / 100)).toEqual([209.83, 0.82, 0.85])
 		const r = await rig('color')
-		const c = r.toy.hsl!
+		const c = r.toy.hsv!
 		expect(c.h).toBeCloseTo(210, 0)
 		r.grab()
 		await r.turn(60 * DEG)
 		await r.run(100)
 		expect(Math.abs(c.h - 270)).toBeLessThan(4)
-		expect(c.s).toBeCloseTo(0.7, 1)
+		expect(c.s).toBeCloseTo(0.82, 1)
 		const before = {...c}
 		expect(r.lights.length).toBeGreaterThan(2)
 		// Right: up to the end, one click however long it is held.
 		r.sim.setTilt(1, 0.2)
 		await r.run(1500)
-		expect([c.s, c.l]).toEqual([1, before.l])
+		expect([c.s, c.v]).toEqual([1, before.v])
 		expect(r.count('tick')).toBe(1)
 		// A little turned under the leaning hand: the hue stays, and does not jump on letting go.
 		const h = c.h
@@ -563,7 +478,7 @@ describe('pressing', () => {
 		await r.run(100)
 		r.sim.setTilt(-0.25, 0)
 		await r.run(500)
-		expect([c.s, c.l]).toEqual([1, 0])
+		expect([c.s, c.v]).toEqual([1, 0])
 		expect(r.toy.text).toBe('#000000')
 		expect(r.count('tick')).toBe(3)
 		expect(r.lights.at(-1)).toBe('#000000')
@@ -576,9 +491,30 @@ describe('pressing', () => {
 		expect(c.s).toBe(1)
 		expect(r.ok()).toBe(true)
 	})
+	it('Color: a short push is a small step, a long one gathers speed', async () => {
+		const r = await rig('color')
+		const c = r.toy.hsv!
+		const pushed = async (ms: number) => {
+			const from = c.v
+			r.sim.setTilt(0, -1)
+			await r.run(ms)
+			const by = from - c.v
+			r.sim.setTilt(0, 0)
+			await r.run(600)
+			return by
+		}
+		const short = await pushed(120)
+		expect(short).toBeGreaterThan(0.004)
+		expect(short).toBeLessThan(0.03)
+		const half = await pushed(500)
+		expect(half).toBeLessThan(0.25)
+		r.sim.setTilt(0, 1)
+		await r.run(1300)
+		expect(c.v).toBe(1)
+	})
 	it('Color: what is left of the tilt after a hard push does not move it, and a drift does not', async () => {
 		const r = await rig('color')
-		const c = r.toy.hsl!
+		const c = r.toy.hsv!
 		const shake = (i: number) => 0.03 * Math.sin(i / 25)
 		await r.run(300, i => r.sim.setTilt(-0.8 + shake(i), 0.1))
 		// Let go: it falls back most of the way and creeps on from there for half a minute.
@@ -587,11 +523,11 @@ describe('pressing', () => {
 		const at = {...c}
 		await r.run(30000, i => r.sim.setTilt(0.4 * (i / 30000) - 0.4, 0.1 * (i / 30000) - 0.1))
 		await r.run(20000, i => r.sim.setTilt(0.5 * (i / 20000), -0.4 * (i / 20000)))
-		expect([c.s, c.l]).toEqual([at.s, at.l])
+		expect([c.s, c.v]).toEqual([at.s, at.v])
 		// From that rest a push still counts, and half way over takes the whole range in about a second.
 		await r.run(1300, i => r.sim.setTilt(0.5 - Math.min(0.55, i / 200) + shake(i), -0.4))
 		expect(c.s).toBe(0)
-		expect(c.l).toBe(at.l)
+		expect(c.v).toBe(at.v)
 	})
 	it('Tap, hold: tells the three apart', async () => {
 		const r = await rig('gestures')

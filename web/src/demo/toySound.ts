@@ -3,18 +3,18 @@
 
 import type {ToySound} from './toys'
 
-/** One tone per radio station (a fifth apart, so they are easy to tell). */
-const STATION_HZ = [196, 261.6, 329.6, 392, 523.3]
-
 export class ToyAudio {
 	private ctx: AudioContext | null = null
 	private noise: AudioBuffer | null = null
-	// Radio and flame: sources that keep running while their feel is selected.
+	// The flame: a source that keeps running while its feel is selected.
 	private bed: {stop(): void; set(s: ToySound): void} | null = null
 
 	/** Must be called from a user gesture (browsers block audio otherwise). */
 	start() {
-		if (this.ctx) return
+		if (this.ctx) {
+			if (this.ctx.state === 'suspended') void this.ctx.resume()
+			return
+		}
 		try {
 			this.ctx = new AudioContext()
 		} catch {
@@ -35,7 +35,7 @@ export class ToyAudio {
 		this.ctx = this.noise = null
 	}
 
-	/** Stop the running sounds (radio, flame) when another feel is selected. */
+	/** Stop the running sound (flame) when another feel is selected. */
 	quiet() {
 		this.bed?.stop()
 		this.bed = null
@@ -52,19 +52,7 @@ export class ToyAudio {
 		const ctx = this.ctx
 		if (!ctx || !this.noise || this.muted) return
 		const t = ctx.currentTime
-		if (s.type === 'note') {
-			// A plucked comb: a sine with a quick attack and a long tail, plus its octave.
-			for (const [mul, gain] of [[1, 0.3], [2, 0.08]]) {
-				const o = ctx.createOscillator()
-				const g = ctx.createGain()
-				o.frequency.value = s.hz * mul
-				g.gain.setValueAtTime(gain, t)
-				g.gain.exponentialRampToValueAtTime(0.0001, t + 1.2)
-				o.connect(g).connect(ctx.destination)
-				o.start(t)
-				o.stop(t + 1.25)
-			}
-		} else if (s.type === 'beep') {
+		if (s.type === 'beep') {
 			for (const at of [0, 0.09]) {
 				const o = ctx.createOscillator()
 				const g = ctx.createGain()
@@ -92,16 +80,16 @@ export class ToyAudio {
 				src.connect(f).connect(g).connect(ctx.destination)
 				src.start(t, Math.random() * 0.5, len + 0.01)
 			}
-		} else if (s.type === 'tick' || s.type === 'spark' || s.type === 'clunk') {
+		} else if (s.type === 'tick' || s.type === 'grit' || s.type === 'spark' || s.type === 'clunk') {
 			const src = ctx.createBufferSource()
 			src.buffer = this.noise
 			const f = ctx.createBiquadFilter()
 			f.type = 'bandpass'
-			f.frequency.value = s.type === 'clunk' ? 180 : s.type === 'spark' ? 5000 : 2200
+			f.frequency.value = s.type === 'clunk' ? 180 : s.type === 'spark' ? 5000 : s.type === 'grit' ? 2800 + 1600 * Math.random() : 2200
 			f.Q.value = s.type === 'clunk' ? 1 : 3
 			const g = ctx.createGain()
-			const len = s.type === 'clunk' ? 0.18 : 0.025
-			g.gain.setValueAtTime(s.type === 'clunk' ? 0.9 : 0.35, t)
+			const len = s.type === 'clunk' ? 0.18 : s.type === 'grit' ? 0.012 : 0.025
+			g.gain.setValueAtTime(s.type === 'clunk' ? 0.9 : s.type === 'grit' ? 0.14 : 0.35, t)
 			g.gain.exponentialRampToValueAtTime(0.0001, t + len)
 			src.connect(f).connect(g).connect(ctx.destination)
 			src.start(t, Math.random() * 0.5, len + 0.01)
@@ -121,7 +109,7 @@ export class ToyAudio {
 			src.connect(f).connect(g).connect(ctx.destination)
 			src.start(t, Math.random() * 0.5, len + 0.01)
 		} else {
-			if (!this.bed) this.bed = s.type === 'radio' ? this.radio(ctx) : this.flame(ctx)
+			if (!this.bed) this.bed = this.flame(ctx)
 			this.bed.set(s)
 		}
 	}
@@ -138,36 +126,6 @@ export class ToyAudio {
 		src.connect(f).connect(g).connect(ctx.destination)
 		src.start()
 		return {src, g}
-	}
-
-	private radio(ctx: AudioContext) {
-		const hiss = this.hiss(ctx, 6000)
-		const tone = ctx.createOscillator()
-		const fifth = ctx.createOscillator()
-		const g = ctx.createGain()
-		g.gain.value = 0
-		tone.type = fifth.type = 'triangle'
-		tone.connect(g)
-		fifth.connect(g)
-		g.connect(ctx.destination)
-		tone.start()
-		fifth.start()
-		return {
-			stop: () => {
-				hiss.src.stop()
-				tone.stop()
-				fifth.stop()
-			},
-			set: (s: ToySound) => {
-				if (s.type !== 'radio') return
-				const now = ctx.currentTime
-				const hz = STATION_HZ[s.station % STATION_HZ.length]
-				tone.frequency.setTargetAtTime(hz, now, 0.01)
-				fifth.frequency.setTargetAtTime(hz * 1.5, now, 0.01)
-				g.gain.setTargetAtTime(0.12 * s.clarity ** 2, now, 0.03)
-				hiss.g.gain.setTargetAtTime(0.1 * (1 - s.clarity) ** 2 + 0.004, now, 0.03)
-			},
-		}
 	}
 
 	private flame(ctx: AudioContext) {

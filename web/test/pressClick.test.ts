@@ -6,7 +6,7 @@ import {fromPreset, build, presets} from '../src/demo/composer'
 describe('press click', () => {
 	it('is off for every feel but the ones where a press does something', () => {
 		expect(pressClickFields(defaultPressClick(), false)).toMatchObject({pressClickAmp: 0, releaseClickAmp: 0})
-		expect(presets.filter(p => p.press).every(p => p.category === 'switch' || ['Boolean', 'Enum', 'Gear shifter'].includes(p.name) || p.view === 'film' || ['safe', 'windup', 'stove'].includes(p.host!))).toBe(true)
+		expect(presets.filter(p => p.press).every(p => p.category === 'switch' || ['Boolean', 'Enum', 'Gear shifter'].includes(p.name) || p.view === 'film' || ['windup', 'stove'].includes(p.host!))).toBe(true)
 		for (const p of presets) expect(build(fromPreset(p), true, true).binding.profile.pressClickAmp).toBe(0)
 	})
 	it('sends the chosen strengths once on', () => {

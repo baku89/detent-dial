@@ -3,7 +3,7 @@
 
 import {colorHex, Engine, Global, PF, sampleSpeedBezier, SF, speedBezierGain, type CurvePoint, type RGB, type SpeedBezier, type State, type WireProfile} from '../lib'
 import type {Side} from './pressWays'
-import {FULL_PRESS, HALF_PRESS, hslToRgb, PRESS_SPAN, type Finder, type Hsl, type Menu} from './toys'
+import {DIAL_STEP, FULL_PRESS, HALF_PRESS, hsvToRgb, PRESS_SPAN, type Finder, type Hsv, type Menu, SPIN_NUMBERS} from './toys'
 
 // Everything is achromatic, from the theme's text and border colors. What is live
 // (the ball, the tilt, a press) has the hue of the LED; the knob's own pointer is white.
@@ -53,16 +53,14 @@ export interface DialView {
 	state: State | null
 	wire: WireProfile | null
 	grabbed: boolean
-	/** Marks of a page-driven feel, at profile angles. With them 0 is up. */
-	marks?: {angle: number; label: string}[]
 	/** Rotation of the scale (rad, clockwise): a profile angle θ is drawn at θ + markOffset from the top. Default: a bounded range centered at the top. */
 	markOffset?: number
 	/** The side that is held down. */
 	side?: Side | null
 	/** Color of the LED under the knob, shown as the knob's drop shadow. Default: a plain dark shadow. */
 	color?: RGB | null
-	/** A small picture inside the knob: a flame of that size, or a bar that full (0..1). */
-	inset?: {picture: 'flame' | 'bar'; level: number}
+	/** A bar inside the knob, that full (0..1). */
+	bar?: number
 }
 
 /** Screen angle (rad, canvas convention) for a profile angle: 0 is up, clockwise positive. */
@@ -92,6 +90,9 @@ function scaleFade(d: number) {
 
 /** Share of the square a picture takes when the value stands under it. */
 const SCENE = 0.82
+/** Where a round thing stands in that share, from its top, and in the whole square. */
+const SCENE_CENTER = 0.52
+export const ROUND_CENTER = SCENE * SCENE_CENTER
 /** A picture in place of the dial: the same square, so nothing on the page moves. */
 function fitScene(canvas: HTMLCanvasElement, panel = false, share = SCENE) {
 	const {ctx, w, h} = fit(canvas, 1)
@@ -132,7 +133,7 @@ export function drawDial(canvas: HTMLCanvasElement, v: DialView) {
 	const sweep = bounded ? p!.maxAngle - p!.minAngle : 0
 	const fitsTurn = bounded && sweep <= Math.PI * 1.9
 	// Center a bounded range at the top; otherwise 0 is up.
-	const offset = v.markOffset ?? (fitsTurn && !v.marks ? -(p!.minAngle + p!.maxAngle) / 2 : 0)
+	const offset = v.markOffset ?? (fitsTurn ? -(p!.minAngle + p!.maxAngle) / 2 : 0)
 	const pressed = !!s && (s.flags & SF.PRESSED) !== 0
 	const press = Math.max(0, Math.min(1.5, s?.press ?? 0))
 	const kr = R * (1 - 0.025 * Math.min(1, press))
@@ -151,7 +152,7 @@ export function drawDial(canvas: HTMLCanvasElement, v: DialView) {
 	ctx.restore()
 
 	// The scale around the knob. More than a turn does not fit: then only the part by the pointer shows.
-	const fades = !!p && !fitsTurn && !v.marks
+	const fades = !!p && !fitsTurn
 	const trackR = R * 1.16
 	ctx.lineWidth = 3
 	ctx.lineCap = 'round'
@@ -220,21 +221,6 @@ export function drawDial(canvas: HTMLCanvasElement, v: DialView) {
 		}
 	}
 
-	// Marks on the panel around the knob
-	if (v.marks) {
-		ctx.font = '600 13px system-ui, sans-serif'
-		ctx.textAlign = 'center'
-		ctx.textBaseline = 'middle'
-		for (const m of v.marks) {
-			const a = screenAngle(m.angle, offset)
-			const near = !!s && Math.abs(raw - m.angle) < 0.12
-			ctx.fillStyle = near ? C.fg : C.dim
-			ctx.fillText(m.label, cx + Math.cos(a) * R * 1.31, cy + Math.sin(a) * R * 1.31)
-		}
-		ctx.textAlign = 'start'
-		ctx.textBaseline = 'alphabetic'
-	}
-
 	// Knob body
 	ctx.fillStyle = C.knob
 	ctx.beginPath()
@@ -263,7 +249,14 @@ export function drawDial(canvas: HTMLCanvasElement, v: DialView) {
 		ctx.stroke()
 	}
 
-	if (v.inset) drawInset(ctx, cx, cy, R, v.inset.picture, v.inset.level)
+	if (v.bar !== undefined) {
+		const half = R * 0.42
+		const y = cy + R * 0.48
+		ctx.fillStyle = C.line
+		ctx.fillRect(cx - half, y, half * 2, 5)
+		ctx.fillStyle = C.live
+		ctx.fillRect(cx - half, y, half * 2 * Math.min(1, Math.max(0, v.bar)), 5)
+	}
 
 	// Tilt: a dot that leaves the center the way the knob is pushed over (1 = all the way)
 	const tx = s?.tiltX ?? 0
@@ -371,17 +364,17 @@ export function drawRecord(canvas: HTMLCanvasElement, s: State | null, finger = 
 	ctx.strokeRect(bx, top, bw, bh)
 }
 
-/** The hue around the outside, and in the square saturation to the right and lightness up: the ways the knob leans. */
-export function drawColor(canvas: HTMLCanvasElement, hsl: Hsl) {
+/** The hue around the outside, and in the square saturation to the right and value up: the ways the knob leans. */
+export function drawColor(canvas: HTMLCanvasElement, hsv: Hsv) {
 	const {ctx, w, h} = fitScene(canvas)
-	const [cx, cy] = [w / 2, h * 0.52]
+	const [cx, cy] = [w / 2, h * SCENE_CENTER]
 	const R = h * 0.385 // leaves room for the light all around
 	const band = R * 0.13
-	const now = colorHex(hslToRgb(hsl))
-	const pure = colorHex(hslToRgb({h: hsl.h, s: 1, l: 0.5}))
+	const now = colorHex(hsvToRgb(hsv))
+	const pure = colorHex(hsvToRgb({h: hsv.h, s: 1, v: 1}))
 	const dpr = canvas.width / w
 	const hues = ctx.createConicGradient(-Math.PI / 2, cx, cy)
-	for (let i = 0; i <= 12; i++) hues.addColorStop(i / 12, colorHex(hslToRgb({h: i * 30, s: 1, l: 0.5})))
+	for (let i = 0; i <= 12; i++) hues.addColorStop(i / 12, colorHex(hsvToRgb({h: i * 30, s: 1, v: 1})))
 	// The light of the LED: the color itself, so black gives none.
 	ctx.save()
 	ctx.shadowColor = now
@@ -400,12 +393,10 @@ export function drawColor(canvas: HTMLCanvasElement, hsl: Hsl) {
 	const side = R * 1.1
 	const [x0, y0] = [cx - side / 2, cy - side / 2]
 	const across = ctx.createLinearGradient(x0, 0, x0 + side, 0)
-	across.addColorStop(0, '#808080')
+	across.addColorStop(0, '#fff')
 	across.addColorStop(1, pure)
 	const down = ctx.createLinearGradient(0, y0, 0, y0 + side)
-	down.addColorStop(0, 'rgba(255,255,255,1)')
-	down.addColorStop(0.5, 'rgba(255,255,255,0)')
-	down.addColorStop(0.5, 'rgba(0,0,0,0)')
+	down.addColorStop(0, 'rgba(0,0,0,0)')
 	down.addColorStop(1, 'rgba(0,0,0,1)')
 	for (const fill of [across, down]) {
 		ctx.fillStyle = fill
@@ -426,9 +417,62 @@ export function drawColor(canvas: HTMLCanvasElement, hsl: Hsl) {
 		ctx.lineWidth = 2.5
 		ctx.stroke()
 	}
-	const a = (hsl.h * Math.PI) / 180 - Math.PI / 2
+	const a = (hsv.h * Math.PI) / 180 - Math.PI / 2
 	spot(cx + Math.cos(a) * (R - band / 2), cy + Math.sin(a) * (R - band / 2), band * 0.62, pure)
-	spot(x0 + side * hsl.s, y0 + side * (1 - hsl.l), 11, now)
+	spot(x0 + side * hsv.s, y0 + side * (1 - hsv.v), 11, now)
+}
+
+/**
+ * The dial of a rotary phone: the holes turn with the knob, and the digit whose
+ * hole is wound up to the stop is dialed.
+ */
+export function drawPhone(canvas: HTMLCanvasElement, angle: number, color?: RGB | null) {
+	const {ctx, w, h} = fitScene(canvas)
+	const [cx, cy] = [w / 2, h * SCENE_CENTER]
+	const R = h * 0.4
+	const ring = R * 0.72 // the holes sit here
+	const hole = R * 0.15
+	const STOP = (30 * Math.PI) / 180 // canvas angle of the last place a hole gets to: four o'clock
+	const at = (a: number, r: number) => [cx + Math.cos(a) * r, cy + Math.sin(a) * r] as const
+	const disc = (r: number) => {
+		ctx.beginPath()
+		ctx.arc(cx, cy, r, 0, Math.PI * 2)
+	}
+	ctx.fillStyle = C.knob
+	disc(R)
+	lit(canvas, ctx, color, R * 0.8, () => ctx.fill())
+	// The holes, each with its digit: they go round together, the digits upright.
+	ctx.font = `600 ${Math.round(R * 0.19)}px ${uiFont()}`
+	ctx.textAlign = 'center'
+	ctx.textBaseline = 'middle'
+	for (let n = 1; n <= 10; n++) {
+		const [x, y] = at(STOP - n * DIAL_STEP + angle, ring)
+		ctx.fillStyle = C.fg
+		ctx.beginPath()
+		ctx.arc(x, y, hole, 0, Math.PI * 2)
+		ctx.fill()
+		ctx.fillStyle = C.knob
+		ctx.fillText(String(n % 10), x, y + R * 0.01)
+	}
+	ctx.textAlign = 'start'
+	ctx.textBaseline = 'alphabetic'
+	ctx.lineWidth = 1.5
+	ctx.strokeStyle = C.knobEdge
+	disc(R)
+	ctx.stroke()
+	disc(R * 0.36)
+	ctx.stroke()
+
+	// The finger stop does not turn: it reaches in right behind the last place of a hole.
+	const end = STOP + (hole + R * 0.035) / ring
+	ctx.strokeStyle = C.dim
+	ctx.lineWidth = R * 0.05
+	ctx.lineCap = 'round'
+	ctx.beginPath()
+	ctx.moveTo(...at(end, R * 1.04))
+	ctx.lineTo(...at(end, ring - hole * 0.4))
+	ctx.stroke()
+	ctx.lineCap = 'butt'
 }
 
 const ROW = 30
@@ -474,44 +518,144 @@ export function drawFinder(canvas: HTMLCanvasElement, f: Finder) {
 	for (const at of [HALF_PRESS.down / PRESS_SPAN, FULL_PRESS.down / PRESS_SPAN]) ctx.fillRect(l + len * at - 0.5, y - 4, 1, 12)
 }
 
-/** Inside the knob, under the readout: a flame of that size, or a bar that full. */
-function drawInset(ctx: CanvasRenderingContext2D, cx: number, cy: number, R: number, picture: 'flame' | 'bar', level: number) {
-	const v = Math.min(1, Math.max(0, level))
-	const half = R * 0.42
-	if (picture === 'bar') {
-		const y = cy + R * 0.48
-		ctx.fillStyle = C.line
-		ctx.fillRect(cx - half, y, half * 2, 5)
-		ctx.fillStyle = C.live
-		ctx.fillRect(cx - half, y, half * 2 * v, 5)
-		return
-	}
-	// A burner seen from the side: a ring of small flames that grow with the level.
-	const base = cy + R * 0.76
-	ctx.fillStyle = C.dim
-	ctx.fillRect(cx - half, base, half * 2, 3)
-	if (v <= 0) return
-	const flicker = (i: number) => 0.9 + 0.1 * Math.sin(performance.now() / 70 + i * 1.7)
-	for (let i = 0; i < 7; i++) {
-		const x = cx + half * 0.86 * (i / 3 - 1)
-		const height = R * 0.34 * (0.25 + 0.75 * v) * flicker(i)
-		const side = R * (0.035 + 0.02 * v)
-		for (const [scale, color] of [[1, 'rgba(70,140,255,0.85)'], [0.5, 'rgba(190,225,255,0.9)']] as const) {
-			ctx.fillStyle = color
+const uiFont = () => getComputedStyle(document.body).getPropertyValue('--tq-font-ui') || 'system-ui'
+/** Where the knob of the stove stands in its square, from the top. */
+export const STOVE_CENTER = 0.66
+/** A gas stove: the burner above, and its knob with a grip across, turned from the marks around it. */
+export function drawStove(canvas: HTMLCanvasElement, v: {angle: number; pressed: boolean; level: number; marks: {angle: number; label: string}[]; color?: RGB | null}) {
+	const {ctx, w, h} = fitScene(canvas, false, 1)
+	// The burner, and its flames that grow with the level.
+	const level = Math.min(1, Math.max(0, v.level))
+	const base = h * 0.27
+	const half = w * 0.2
+	if (level > 0) {
+		ctx.fillStyle = '#5b9dff'
+		for (let i = 0; i < 7; i++) {
+			const x = w / 2 + half * (i / 3 - 1) * 0.86
+			const height = h * 0.17 * (0.25 + 0.75 * level) * (0.94 + 0.06 * Math.sin(performance.now() / 70 + i * 1.7))
+			const side = w * 0.022
 			ctx.beginPath()
-			ctx.moveTo(x - side * scale, base)
-			ctx.quadraticCurveTo(x - side * scale, base - height * scale * 0.5, x, base - height * scale)
-			ctx.quadraticCurveTo(x + side * scale, base - height * scale * 0.5, x + side * scale, base)
+			ctx.moveTo(x - side, base - 4)
+			ctx.quadraticCurveTo(x - side, base - height * 0.5, x, base - height)
+			ctx.quadraticCurveTo(x + side, base - height * 0.5, x + side, base - 4)
 			ctx.fill()
 		}
 	}
+	ctx.fillStyle = C.knobEdge
+	ctx.beginPath()
+	ctx.roundRect(w / 2 - half * 1.1, base, half * 2.2, 5, 2.5)
+	ctx.fill()
+
+	const [cx, cy] = [w / 2, h * STOVE_CENTER]
+	const R = w * 0.19
+	ctx.font = `600 ${Math.round(w * 0.04)}px ${uiFont()}`
+	ctx.textBaseline = 'middle'
+	for (const m of v.marks) {
+		const a = m.angle - Math.PI / 2
+		const [c, sn] = [Math.cos(a), Math.sin(a)]
+		ctx.fillStyle = Math.abs(v.angle - m.angle) < 0.12 ? C.live : C.dim
+		ctx.textAlign = c < -0.5 ? 'right' : 'center'
+		ctx.fillText(m.label, cx + c * w * 0.245, cy + sn * w * 0.245)
+	}
+	ctx.textAlign = 'start'
+	ctx.textBaseline = 'alphabetic'
+	ctx.fillStyle = C.knob
+	ctx.beginPath()
+	ctx.arc(cx, cy, R, 0, Math.PI * 2)
+	lit(canvas, ctx, v.color, R * 0.8, () => ctx.fill())
+	ctx.lineWidth = 1.5
+	ctx.strokeStyle = v.pressed ? C.live : C.knobEdge
+	ctx.stroke()
+	ctx.save()
+	ctx.translate(cx, cy)
+	ctx.rotate(v.angle)
+	ctx.fillStyle = C.knobEdge
+	ctx.beginPath()
+	ctx.roundRect(-R * 0.2, -R * 0.88, R * 0.4, R * 1.76, R * 0.2)
+	ctx.fill()
+	ctx.strokeStyle = '#fff'
+	ctx.lineWidth = 3
+	ctx.lineCap = 'round'
+	ctx.beginPath()
+	ctx.moveTo(0, -R * 0.72)
+	ctx.lineTo(0, -R * 0.42)
+	ctx.stroke()
+	ctx.restore()
+}
+
+const SPIN_COLORS = ['#e5484d', '#f0a020', '#f2d024', '#46a758', '#3e8ede']
+/** The spinner of the Game of Life: a wheel of ten numbers, its pegs, and the pointer they push aside. */
+export function drawRoulette(canvas: HTMLCanvasElement, angle: number, velocity: number, color?: RGB | null) {
+	const {ctx, w, h} = fitScene(canvas)
+	const [cx, cy] = [w / 2, h * SCENE_CENTER]
+	const R = h * 0.4
+	const step = (Math.PI * 2) / SPIN_NUMBERS
+	const up = -Math.PI / 2
+	ctx.fillStyle = C.knob
+	ctx.beginPath()
+	ctx.arc(cx, cy, R, 0, Math.PI * 2)
+	lit(canvas, ctx, color, R * 0.8, () => ctx.fill())
+	ctx.font = `700 ${Math.round(R * 0.2)}px ${uiFont()}`
+	ctx.textAlign = 'center'
+	ctx.textBaseline = 'middle'
+	for (let i = 0; i < SPIN_NUMBERS; i++) {
+		const a = up + angle - i * step
+		ctx.fillStyle = SPIN_COLORS[i % SPIN_COLORS.length]
+		ctx.beginPath()
+		ctx.moveTo(cx, cy)
+		ctx.arc(cx, cy, R, a - step / 2, a + step / 2)
+		ctx.fill()
+		ctx.save()
+		ctx.translate(cx + Math.cos(a) * R * 0.7, cy + Math.sin(a) * R * 0.7)
+		ctx.rotate(a - up)
+		ctx.fillStyle = '#16181c'
+		ctx.fillText(String(i + 1), 0, 0)
+		ctx.restore()
+	}
+	ctx.fillStyle = '#fff'
+	for (let i = 0; i < SPIN_NUMBERS; i++) {
+		const a = up + angle + (i + 0.5) * step
+		ctx.beginPath()
+		ctx.arc(cx + Math.cos(a) * R * 0.93, cy + Math.sin(a) * R * 0.93, R * 0.028, 0, Math.PI * 2)
+		ctx.fill()
+	}
+	ctx.textAlign = 'start'
+	ctx.textBaseline = 'alphabetic'
+	// The grip in the middle.
+	ctx.fillStyle = C.knob
+	ctx.beginPath()
+	ctx.arc(cx, cy, R * 0.34, 0, Math.PI * 2)
+	ctx.fill()
+	ctx.save()
+	ctx.translate(cx, cy)
+	ctx.rotate(angle)
+	ctx.fillStyle = C.knobEdge
+	ctx.beginPath()
+	ctx.roundRect(-R * 0.07, -R * 0.27, R * 0.14, R * 0.54, R * 0.07)
+	ctx.fill()
+	ctx.restore()
+	// The pointer: a peg takes its tip along and lets it snap back.
+	const past = (((angle / step + 0.5) % 1) + 1) % 1 // 0 as a peg stands at the top
+	const near = velocity >= 0 ? past : 1 - past
+	const bend = near < 0.22 ? (velocity >= 0 ? 1 : -1) * near * step : 0
+	ctx.save()
+	ctx.translate(cx, cy - R * 1.13)
+	ctx.rotate(-bend * 3)
+	ctx.fillStyle = C.fg
+	ctx.beginPath()
+	ctx.moveTo(-R * 0.075, 0)
+	ctx.arc(0, 0, R * 0.075, Math.PI, 0)
+	ctx.lineTo(0, R * 0.24)
+	ctx.closePath()
+	ctx.fill()
+	ctx.restore()
 }
 
 /** The list of a menu, the chosen row standing out. */
 export function drawMenu(canvas: HTMLCanvasElement, m: Menu) {
 	const {ctx, w, h} = fitScene(canvas, true, 1)
 	const row = h / m.items.length
-	ctx.font = `15px ${getComputedStyle(document.body).getPropertyValue('--tq-font-ui') || 'system-ui'}`
+	ctx.font = `15px ${uiFont()}`
 	ctx.textBaseline = 'middle'
 	m.items.forEach(({name, level}, i) => {
 		const y = i * row
@@ -536,7 +680,7 @@ export function drawMenu(canvas: HTMLCanvasElement, m: Menu) {
 	ctx.textAlign = 'start'
 }
 
-const GEAR_TEETH = 12
+const GEAR_TEETH = 9
 /**
  * Two gears with play: the left one is the knob, the right one is what it drives (the value
  * angle, which stays behind by up to half the play). The teeth are as much too thin as the play is wide.
@@ -547,7 +691,13 @@ export function drawGears(canvas: HTMLCanvasElement, s: State | null, play: numb
 	const pitch = (2 * Math.PI) / GEAR_TEETH
 	const tooth = Math.max(pitch * 0.12, (pitch - play) / 2) // width at the pitch circle, rad
 	const r = w * 0.2 // pitch circle: the two touch
-	const [out, root] = [r * 1.13, r * 0.86]
+	const [out, root] = [r * 1.13, r * 0.83]
+	// Involute flanks, pressure angle 20 degrees: half the width of a tooth at a radius. Straight below the base circle.
+	const base = r * Math.cos(Math.PI / 9)
+	const inv = (at: number) => Math.tan(Math.acos(base / at)) - Math.acos(base / at)
+	const half = (at: number) => tooth / 2 + inv(r) - inv(Math.max(at, base))
+	const flank = [0, 0.2, 0.4, 0.6, 0.8, 1].map(u => base + (out - base) * u)
+	const fillet = Math.min(0.06, (pitch - 2 * half(base)) / 3)
 	const [x1, x2, cy] = [w / 2 - r, w / 2 + r, h / 2]
 	const raw = s?.rawAngle ?? 0
 	const driven = s?.angle ?? 0
@@ -555,9 +705,16 @@ export function drawGears(canvas: HTMLCanvasElement, s: State | null, play: numb
 		ctx.beginPath()
 		for (let i = 0; i < GEAR_TEETH; i++) {
 			const a = turn + i * pitch
-			for (const [d, at] of [[-0.62, root], [-0.36, out], [0.36, out], [0.62, root]] as const)
-				ctx.lineTo(x + Math.cos(a + d * tooth) * at, cy + Math.sin(a + d * tooth) * at)
-			ctx.arc(x, cy, root, a + 0.62 * tooth, a + pitch - 0.62 * tooth)
+			const rim = (d: number, at: number) => [x + Math.cos(a + d) * at, cy + Math.sin(a + d) * at] as const
+			const foot = half(base)
+			ctx.lineTo(...rim(-foot - fillet, root))
+			ctx.quadraticCurveTo(...rim(-foot, root), ...rim(-foot, root + (base - root) * 0.5))
+			for (const at of flank) ctx.lineTo(...rim(-half(at), at))
+			ctx.arc(x, cy, out, a - half(out), a + half(out))
+			for (const at of [...flank].reverse()) ctx.lineTo(...rim(half(at), at))
+			ctx.lineTo(...rim(foot, root + (base - root) * 0.5))
+			ctx.quadraticCurveTo(...rim(foot, root), ...rim(foot + fillet, root))
+			ctx.arc(x, cy, root, a + foot + fillet, a + pitch - foot - fillet)
 		}
 		ctx.closePath()
 	}
@@ -580,7 +737,7 @@ export function drawGears(canvas: HTMLCanvasElement, s: State | null, play: numb
 	ctx.fillStyle = C.knobHi
 	ctx.fill()
 	ctx.lineWidth = 1.5
-	ctx.strokeStyle = touching ? C.live : C.knobEdge
+	ctx.strokeStyle = C.knobEdge
 	ctx.stroke()
 	mark(x2, -Math.PI / 2 - driven, C.dim)
 	gear(x1, raw)
@@ -605,7 +762,7 @@ export function drawScroll(canvas: HTMLCanvasElement, wire: WireProfile | null, 
 	const px = ((s.flags & (SF.AT_MIN | SF.AT_MAX) ? s.rawAngle : s.angle) - origin) * SCROLL_PX_PER_RAD
 	const rows = bounded ? Math.max(1, Math.round(((wire.maxAngle - wire.minAngle) * SCROLL_PX_PER_RAD + h) / ROW)) : Infinity
 	const first = Math.floor(px / ROW)
-	ctx.font = `13px ${getComputedStyle(document.body).getPropertyValue('--tq-font-ui') || 'system-ui'}`
+	ctx.font = `13px ${uiFont()}`
 	ctx.textBaseline = 'middle'
 	for (let i = first - 1; i <= first + Math.ceil(h / ROW) + 1; i++) {
 		if (i < 0 && bounded) continue

@@ -357,11 +357,16 @@ export class Engine {
 		if (p.flags & PF.TABLE_SPAN && (!bounded || p.maxAngle <= p.minAngle)) return false
 
 		let theta = this.hasOrigin ? rawAngle - this.origin : 0
+		let held = false
 		if (!Number.isNaN(p.initialAngle)) {
 			if (!Number.isFinite(p.initialAngle)) return false
 			theta = p.initialAngle
 		}
-		if (bounded) theta = clamp(theta, p.minAngle, p.maxAngle)
+		else if (bounded && this.hasOrigin && this.p.flags & PF.BOUNDED) {
+			// Pushed past a stop that the new profile has as well: it stays pushed past it. Clamped, the angle would shift.
+			held = (theta > p.maxAngle && p.maxAngle === this.p.maxAngle) || (theta < p.minAngle && p.minAngle === this.p.minAngle)
+		}
+		if (bounded && !held) theta = clamp(theta, p.minAngle, p.maxAngle)
 
 		this.p = {...p, table: new Int8Array(p.table)}
 		this.origin = rawAngle - theta
@@ -383,7 +388,7 @@ export class Engine {
 		this.resting_ = false
 		this.restTime = this.restOffset = 0
 		this.endLatch = 0
-		this.wallArmed = true
+		this.wallArmed = !held
 		this.guardScale_ = 1
 		this.guardCount = 0
 
@@ -925,8 +930,8 @@ export class Engine {
 		// Pressing down on the knob works like a finger on a spinning wheel: it brakes.
 		const brake = clamp((this.press - PRESS_BRAKE_START) / (1 - PRESS_BRAKE_START), 0, 1)
 
-		// Drive (turntable).
-		if (h.driveSpeed !== 0 && h.driveTorque > 0 && wall === 0) {
+		// Drive (turntable). Not into an end, but out of one: or a knob left leaning on it would stay there.
+		if (h.driveSpeed !== 0 && h.driveTorque > 0 && h.driveSpeed * wall <= 0) {
 			const k = h.flyCoupling > 0 ? h.flyCoupling : 0.05
 			let target = clamp(h.driveSpeed, -FLY_MAX_SPEED, FLY_MAX_SPEED)
 			const dir = target > 0 ? 1 : -1

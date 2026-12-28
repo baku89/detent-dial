@@ -14,7 +14,7 @@ import {
 	TitleBar,
 	useTweeq,
 } from 'tweeq'
-import {computed, onMounted, ref, useTemplateRef, watch} from 'vue'
+import {computed, onMounted, ref, useTemplateRef} from 'vue'
 
 import {Calibrate} from '../lib'
 import BottomSheet from './BottomSheet.vue'
@@ -131,16 +131,6 @@ Tq.actions.register([
 	},
 ])
 
-// The label says what a click does. Registered actions have a fixed label, so this one goes in as an extra.
-watch(
-	toyMuted,
-	muted =>
-		Tq.actions.setMenuExtras('knob', [
-			{label: muted ? 'Turn sound on' : 'Turn sound off', icon: muted ? 'mdi:volume-off' : 'mdi:volume-high', perform: () => setToyMuted(!muted)},
-		]),
-	{immediate: true}
-)
-
 onMounted(() => void useSimulator().then(startAutoConnect))
 </script>
 
@@ -190,6 +180,17 @@ onMounted(() => void useSimulator().then(startAutoConnect))
 						:tooltip="knobSupported ? 'Choose a knob. One chosen before connects by itself when plugged in (key C connects the last one again)' : 'Needs Chrome or Edge'"
 						@click="connectKnob(true)"
 					/>
+					<button
+						id="mute"
+						v-tooltip="toyMuted ? 'Turn sound on' : 'Turn sound off'"
+						class="help-button"
+						type="button"
+						aria-label="Sound"
+						:aria-pressed="!toyMuted"
+						@click="setToyMuted(!toyMuted)"
+					>
+						<Icon class="icon" :icon="toyMuted ? 'mdi:volume-off' : 'mdi:volume-high'" />
+					</button>
 					<button
 						id="help"
 						ref="helpButton"

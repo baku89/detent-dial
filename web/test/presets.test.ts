@@ -221,9 +221,9 @@ describe('demo presets', () => {
 // at every sample and holds still once the knob is at rest.
 describe('data type presets', () => {
 	const list = presets.filter(p => p.category === 'data')
-	const smooth = [...presets.filter(p => ['Float', 'Uint8', 'Angle', 'Fine float', 'Frequency'].includes(p.name))]
+	const smooth = [...presets.filter(p => ['Float', 'Uint8', 'Angle'].includes(p.name))]
 	it('are first in the gallery', () => {
-		expect(list.map(p => p.name)).toEqual(['Float', 'Uint8', 'Angle', 'Boolean', 'Enum', 'Color'])
+		expect(list.map(p => p.name)).toEqual(['Float', 'Uint8', 'Angle', 'Pan', 'Boolean', 'Enum', 'Color'])
 		expect(presets.slice(0, list.length).every(p => p.category === 'data')).toBe(true)
 	})
 	for (const p of smooth) {
@@ -772,7 +772,7 @@ describe('the end latch', () => {
 
 // Center-detent feels: level everywhere, one narrow notch in the middle.
 describe('the center notch', () => {
-	for (const name of ['EQ gain']) {
+	for (const name of ['Pan']) {
 		const p = presets.find(p => p.name === name)!
 		it(`${name}: the landscape is flat with one well at the center and no rim`, () => {
 			const w = toWire(build(fromPreset(p), true, true).binding.profile)
@@ -816,7 +816,7 @@ describe('the center notch', () => {
 				sim.step(2500)
 				return {s: dial.state!, text: b.format(dial.state!), value: b.binding.toValue(dial.state!) as number, held, w: dial.wireProfile!}
 			}
-			const center = '0.0 dB'
+			const center = 'C'
 			for (const off of [3, -4]) {
 				const r = await run(off)
 				expect(r.s.flags & SF.RESTING).toBeTruthy()
@@ -827,7 +827,7 @@ describe('the center notch', () => {
 			}
 			for (const off of [25, -40]) {
 				const r = await run(off)
-				expect(Math.abs(r.held)).toBeLessThan(0.03) // level: only the pot's dry friction (0.02) holds here
+				expect(Math.abs(r.held)).toBeLessThan(0.035) // level: only the pot's dry friction (0.0275) holds here
 				expect((r.s.angle - r.w.maxAngle / 2) * (180 / Math.PI)).toBeCloseTo(off, 0)
 				expect(r.text).not.toBe(center)
 			}
@@ -838,7 +838,7 @@ describe('the center notch', () => {
 // Potentiometer feels: heavy like damping grease, no clicks, under the stable
 // limit of 0.1 damping in all.
 describe('pot feels', () => {
-	for (const name of ['Hard walls', 'EQ gain']) {
+	for (const name of ['Hard walls', 'Pan']) {
 		it(`${name} is heavy to turn, has no clicks and stays where it is left`, async () => {
 			const p = presets.find(p => p.name === name)!
 			const profile = build(fromPreset(p), true, true).binding.profile

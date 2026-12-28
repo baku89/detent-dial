@@ -296,7 +296,7 @@ has the longer description. The scrolling
 feels show a list that moves with the knob; the "driven by the page" feels send
 pulses on a timer, or are small state machines in `src/demo/toys.ts` that watch
 the knob and answer with profiles, angle triggers, the host force, pulses and
-sounds (Color, Phone, Safe, Music box, Reel, Wind-up, Fortune, Radio, Clock, Stove;
+sounds (Color, Phone, Reel, Wind-up, Roulette, Stove;
 `test/toys.test.ts` runs each against the simulator). On the simulator the
 motor is heard as well (`src/demo/hapticSound.worklet.js`, an AudioWorklet):
 the torque itself above 20 Hz as a hum, a low buzz rattling in its harmonics,

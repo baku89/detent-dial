@@ -6,7 +6,7 @@ import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {brakingForce, Global, parseColor, SF, type State} from '../lib'
 import CanvasView from './CanvasView.vue'
 import {timecode} from './composer'
-import {drawColor, drawDial, drawFilm, drawFinder, drawGears, drawLandscape, drawMenu, drawRecord, drawScroll, refreshColors, SCROLL_PX_PER_RAD, setLive} from './draw'
+import {drawColor, drawDial, drawFilm, drawFinder, drawGears, drawLandscape, drawMenu, drawPhone, drawRecord, drawRoulette, drawScroll, drawStove, refreshColors, ROUND_CENTER, SCROLL_PX_PER_RAD, setLive, STOVE_CENTER} from './draw'
 import {Scratch} from './scratch'
 import {built, composer, dial, globals, isReal, limitNote, playback, plot, side, sim, toy, trace, wire} from './store'
 
@@ -22,15 +22,18 @@ const fingerShown = ref<number | null>(null)
 /** What stands in the square of the knob: the knob, or the picture of the feel with the value under it. */
 const scene = computed(() => {
 	const p = toy.value?.picture
-	return p === 'finder' || p === 'menu' || p === 'color' ? p : toy.value ? 'dial' : (composer.view ?? 'dial')
+	return p && p !== 'bar' ? p : toy.value ? 'dial' : (composer.view ?? 'dial')
 })
 /** The angle says nothing next to a list, a record or gears: no readout there, except what a finger's pressure sets. */
-const readout = computed(() => !['scroll', 'record', 'gears', 'menu'].includes(scene.value) || !!composer.finger)
+const readout = computed(() => !['scroll', 'record', 'gears', 'menu', 'stove'].includes(scene.value) || !!composer.finger)
 const sceneHints: Record<string, string> = {
 	film: 'The film the timecode scrubs: turn slowly to step frame by frame, spin to run through it, click to play or pause',
 	scroll: 'This list scrolls with the knob: flick it and watch it coast',
 	record: 'Turns with the knob. Hold the knob to stop the record, move it to scratch',
-	color: 'Turn for the hue, lean right and left for the saturation, up and down for the lightness. On the simulator J, L, I and K lean',
+	color: 'Turn for the hue, lean right and left for the saturation, up and down for the value. On the simulator J, L, I and K lean',
+	stove: 'Press the knob, turn it left to the stop and hold it there until it lights',
+	roulette: 'Flick it and let it run down',
+	phone: 'Wind a digit clockwise to the stop and let go',
 	menu: 'Push the knob up and down to go from one value to the next, turn it to set. On the simulator I and K push',
 	gears: 'The left gear is the knob. It only takes the other along where the teeth touch',
 }
@@ -48,18 +51,20 @@ function paintDial(canvas: HTMLCanvasElement) {
 	else if (scene.value === 'record') paintRecord(canvas, color)
 	else if (scene.value === 'gears') drawGears(canvas, s, w?.backlash ?? 0, color)
 	else if (scene.value === 'finder' && t?.finder) drawFinder(canvas, t.finder)
-	else if (scene.value === 'color' && t?.hsl) drawColor(canvas, t.hsl)
+	else if (scene.value === 'stove') drawStove(canvas, {angle: s?.rawAngle ?? 0, pressed: !!s && (s.flags & SF.PRESSED) !== 0, level: t?.level ?? 0, marks: t?.marks ?? [], color})
+	else if (scene.value === 'roulette') drawRoulette(canvas, s?.angle ?? 0, s?.velocity ?? 0, color)
+	else if (scene.value === 'phone') drawPhone(canvas, s?.angle ?? 0, color)
+	else if (scene.value === 'color' && t?.hsv) drawColor(canvas, t.hsv)
 	else if (scene.value === 'menu' && t?.menu) drawMenu(canvas, t.menu)
 	else
 		drawDial(canvas, {
 			state: s,
 			wire: w,
 			grabbed: !!sim.value?.isGrabbed,
-			marks: t?.marks,
 			side: side.value,
 			markOffset: (composer.markOffset * Math.PI) / 180,
 			color,
-			inset: t?.picture === 'bar' || t?.picture === 'flame' ? {picture: t.picture, level: t.level ?? 0} : undefined,
+			bar: t?.picture === 'bar' ? (t.level ?? 0) : undefined,
 		})
 	// Motor driven feels: how hard a finger brakes the knob, from the hand estimate
 	// (smoothed over about 0.15 s; the raw estimate carries the sensor noise).
@@ -75,7 +80,9 @@ function paintDial(canvas: HTMLCanvasElement) {
 		value.value = composer.finger ? `${Math.round(finger * 100)}%` : shownFrame(s) !== null ? timecode(shownFrame(s)!) : built.value.format(s)
 		const bits: string[] = []
 		if (scene.value === 'dial') {
-			bits.push(`${(s.angle * DEG).toFixed(1)}°`)
+			// Where the value is counted from the middle, the angle is too.
+			const zero = composer.type === 'span' && composer.opts.readout === 'bipolar' ? (w.minAngle + w.maxAngle) / 2 : 0
+			bits.push(`${((s.angle - zero) * DEG).toFixed(1).replace(/^-0\.0$/, '0.0')}°`)
 			if (w.period > 0) bits.push(`#${s.index}`)
 		}
 		if (s.flags & SF.AT_MIN) bits.push('min')
@@ -140,7 +147,8 @@ let lastPointer = 0
 let target = 0
 function pointerAngle(e: PointerEvent) {
 	const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
-	return Math.atan2(e.clientX - (r.left + r.width / 2), -(e.clientY - (r.top + r.height / 2)))
+	const middle = {color: ROUND_CENTER, phone: ROUND_CENTER, stove: STOVE_CENTER, roulette: ROUND_CENTER}[scene.value as string] ?? 0.5
+	return Math.atan2(e.clientX - (r.left + r.width / 2), -(e.clientY - (r.top + r.height * middle)))
 }
 /** The knob is turned around its middle, a list is pushed up and down. */
 const pointerAt = (e: PointerEvent) => (scene.value === 'scroll' ? -e.clientY / SCROLL_PX_PER_RAD : pointerAngle(e))

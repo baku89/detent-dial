@@ -510,10 +510,6 @@ export function build(c: Composer, withFeel: boolean, initial: boolean): Built {
 					const b = Math.round((v * 2 - 1) * 100)
 					return b === 0 ? 'C' : b < 0 ? `L${-b}` : `R${b}`
 				}
-				if (o.readout === 'db') {
-					const d = (v * 2 - 1) * 12
-					return `${d > 0.05 ? '+' : ''}${Math.abs(d) < 0.05 ? '0.0' : d.toFixed(1)} dB`
-				}
 				return `${(v * 100).toFixed(0)}%`
 			}
 			break
@@ -597,7 +593,7 @@ const freeEndless = {detentsPerRev: 0}
  */
 export const pot = {viscous: 0.075, coulomb: 0.04, endDamping: 0.02}
 /** A pot with a center notch (the rest hold counts the feel's dry friction, so the center still snaps). */
-const potNotch = {...pot, strength: 0.3}
+const potNotch = {...pot, coulomb: 0.055, strength: 0.3}
 
 // Everything here stays within what is safe at torque limit 50% and stable at
 // max stiffness 8 per rad (the engine caps steeper landscapes by itself).
@@ -606,9 +602,10 @@ export const presets: Preset[] = [
 	{name: 'Float', icon: 'mdi:infinity', note: 'a decimal number without ends: it adds up as you turn, one a turn, smooth', category: 'data', type: 'endless', opts: {detentsPerRev: 0, readout: 'value', perTurn: 1}, feel: {viscous: 0.012}, markOffset: 0},
 	{name: 'Uint8', icon: 'mdi:numeric', note: 'a byte: whole numbers from 0 to 255 in one turn, a faint detent on each', category: 'data', type: 'number', opts: {min: 0, max: 255, step: 1, detents: true, places: 0, sweep: 360, ends: 'hard'}, shape: 'hooke', feel: {strength: 0.2, viscous: 0.008, clickAmp: 0}, markOffset: 0},
 	{name: 'Angle', icon: 'mdi:angle-acute', note: 'a continuous angle: 0 to 360 degrees, wraps around, with a light catch every 45 degrees', category: 'data', type: 'endless', opts: {detentsPerRev: 8, continuous: true, readout: 'wrapped'}, shape: 'sine', shapeOpts: {top: 0.8}, feel: {strength: 0.15, viscous: 0.012}, markOffset: 0},
+	{name: 'Pan', icon: 'mdi:pan-horizontal', note: 'the pan knob of a mixer: heavy, 300 degrees from left to right, with a notch in the middle', category: 'data', type: 'span', opts: {curve: 'centerNotch', sweep: 300, notchWidth: 14, readout: 'bipolar', ends: 'hard'}, feel: potNotch, markOffset: -150},
 	{name: 'Boolean', icon: 'mdi:toggle-switch-outline', note: 'a toggle switch: two positions, snap. Turn it, press it, or push it left for off and right for on', category: 'data', type: 'boolean', shape: 'hooke', shapeOpts: {tip: 0.5}, press: 'sides', markOffset: -17},
 	{name: 'Enum', icon: 'mdi:format-list-bulleted', note: '5 options, plateau steps. Turn it, or push it up or down to go one at a time', category: 'data', type: 'enum', shape: 'sine', shapeOpts: {bottom: 0.15, gamma: 0.7}, feel: {strength: 0.9}, press: 'updown', markOffset: -60},
-	{name: 'Color', icon: 'mdi:palette', note: 'a color as hue, saturation and lightness. Turn it for the hue, lean it right and left for more and less saturation, up and down for the lightness: the further, the faster', category: 'data', type: 'endless', opts: freeEndless, feel: {viscous: 0.012}, host: 'color', markOffset: 0},
+	{name: 'Color', icon: 'mdi:palette', note: 'a color as hue, saturation and value. Turn it for the hue, lean it right and left for more and less saturation, up and down for the value: the further, the faster', category: 'data', type: 'endless', opts: freeEndless, feel: {viscous: 0.012}, host: 'color', markOffset: 0},
 
 	// ---- Detents
 	{name: 'Coarse', icon: 'mdi:sine-wave', note: 'coarse detents: 12 per turn', category: 'detents', type: 'endless', opts: {detentsPerRev: 12}, shape: 'sine', feel: {strength: 0.5, viscous: 0.006}, markOffset: 0},
@@ -638,9 +635,7 @@ export const presets: Preset[] = [
 	// ---- Scrolling and momentum (free-wheel)
 	{name: 'Inertial', icon: 'mdi:gesture-swipe-vertical', note: 'inertial scroll. flick it: it spins freely for many seconds. Press down to brake', category: 'scroll', type: 'endless', opts: freeEndless, feel: fly, view: 'scroll', markOffset: 0},
 	{name: 'Ticked scroll', icon: 'mdi:format-list-text', note: 'inertial scroll with ticks: free spin with a whirr of ticks that slows as it runs down. Press down to brake', category: 'scroll', type: 'endless', opts: {detentsPerRev: 48}, shape: 'sine', feel: {...fly, strength: 0.08, clickAmp: 0.25, clickMs: 3, fadeSpeed: 1.5}, view: 'scroll', markOffset: 0},
-	{name: 'Thumb wheel', icon: 'mdi:circle-slice-8', note: 'fine ticks, a short spin after a flick. Press down to brake', category: 'scroll', type: 'endless', opts: {detentsPerRev: 72}, shape: 'sine', feel: {strength: 0.25, clickAmp: 0.12, clickMs: 3, fadeSpeed: 10, flyEngage: 10, flyCoupling: 0.04, flyDecay: 1.5, viscous: 0}, view: 'scroll', markOffset: 0},
 	{name: 'Timecode jog', icon: 'mdi:filmstrip', note: 'a jog wheel for a timeline: turned slowly it clicks frame by frame (72 a turn), spun hard it keeps scrolling through seconds by itself. Press to stop it, press again to play and pause', category: 'scroll', type: 'endless', opts: {detentsPerRev: 72, readout: 'timecode'}, shape: 'hooke', feel: {strength: 0.35, clickAmp: 0.2, clickMs: 3, jogGain: 12, jogSpeed: 5, viscous: 0.004, flyEngage: 8, flyCoupling: 0.04, flyDecay: 0.6}, speedCurve: [[1, 1], [2.2, 1], [3, 0.1], [4.5, 0]], view: 'film', press: 'center', markOffset: 0},
-	{name: 'Platter', icon: 'mdi:album', note: 'a vinyl platter: a push sets it turning, and it pulls your hand along. Press down to brake', category: 'scroll', type: 'endless', opts: freeEndless, feel: {flyEngage: 3, flyCoupling: 0.08, flyDecay: 0.2, viscous: 0.01}, markOffset: 0},
 
 	// ---- Motor driven. The clutch gain is the coupling (0.1, the most viscous
 	// gain known to be stable on the knob).
@@ -652,7 +647,7 @@ export const presets: Preset[] = [
 	// ---- Textures
 	{name: 'Purr', icon: 'mdi:cat', note: 'a low rumble that grows as you turn', category: 'texture', type: 'endless', opts: freeEndless, feel: {buzzAmp: 0.12, buzzHz: 35, buzzMoving: 1, viscous: 0.01}, markOffset: 0},
 	{name: 'Engine idle', icon: 'mdi:engine-outline', note: 'a steady low throb, even at rest', category: 'texture', type: 'endless', opts: freeEndless, feel: {buzzAmp: 0.06, buzzHz: 28, viscous: 0.01}, markOffset: 0},
-	{name: 'Corduroy', icon: 'mdi:texture', note: 'a fine buzz under the fingers while turning', category: 'texture', type: 'endless', opts: freeEndless, feel: {buzzAmp: 0.1, buzzHz: 140, buzzMoving: 1, viscous: 0.008}, markOffset: 0},
+	{name: 'Grinder', icon: 'mdi:grain', note: 'a harsh, grinding rattle while turning', category: 'texture', type: 'endless', opts: freeEndless, feel: {buzzAmp: 0.44, buzzHz: 185, buzzMoving: 1, viscous: 0.008}, markOffset: 0},
 
 	// ---- Switches
 	{name: 'Heavy rotary', icon: 'mdi:knob', note: 'a heavy rotary switch: four positions, wide rests, a big clunk', category: 'switch', type: 'enum', opts: {labels: 'Off, Low, Mid, High', pitch: 45}, shape: 'sine', shapeOpts: {bottom: 0.3, gamma: 0.8}, feel: {strength: 1, clickAmp: 0.5, clickMs: 8, viscous: 0.01}, press: 'updown', markOffset: 0},
@@ -668,9 +663,6 @@ export const presets: Preset[] = [
 
 	// ---- Controls
 	{name: 'Hard walls', icon: 'mdi:wall', note: '0 to 100, heavy like a greased pot, solid ends', category: 'control', type: 'number', opts: {min: 0, max: 100, step: 0, sweep: 270, ends: 'hard'}, feel: {...pot, endStiffness: 30, endImpact: 0.35}, markOffset: -135},
-	{name: 'EQ gain', icon: 'mdi:equalizer', note: 'a gain pot, -12 to +12 dB: heavy and smooth, with one notch at 0 dB', category: 'control', type: 'span', opts: {curve: 'centerNotch', sweep: 270, notchWidth: 14, readout: 'db', ends: 'hard'}, feel: potNotch, markOffset: -135},
-	{name: 'Fine float', icon: 'mdi:decimal', note: '0 to 1 with three decimals over two full turns', category: 'control', type: 'number', opts: {min: 0, max: 1, step: 0, places: 3, sweep: 720, ends: 'hard'}, feel: {viscous: 0.02}, markOffset: 0},
-	{name: 'Frequency', icon: 'mdi:waveform', note: 'a continuous frequency: log scale, 20 Hz to 20 kHz, smooth', category: 'control', type: 'log', feel: {viscous: 0.02}, markOffset: -135},
 	{name: 'Magnetic', icon: 'mdi:magnet', note: 'magnetic snaps: smooth, pulls at quarters', category: 'control', type: 'magnetic', markOffset: -135},
 	{name: 'Focus ring', icon: 'mdi:camera-iris', note: 'long, damped, silky, hard stops', category: 'control', type: 'number', opts: {min: 0, max: 100, step: 0, sweep: 200, ends: 'hard'}, feel: {viscous: 0.06, coulomb: 0.03, inertia: 0.0004}, markOffset: -100},
 	{name: 'Aperture', icon: 'mdi:camera-outline', note: 'an aperture ring: third-stop clicks, f/1.4 to f/22', category: 'control', type: 'enum', opts: {labels: 'f/1.4, f/1.6, f/1.8, f/2, f/2.2, f/2.5, f/2.8, f/3.2, f/3.5, f/4, f/4.5, f/5, f/5.6, f/6.3, f/7.1, f/8, f/9, f/10, f/11, f/13, f/14, f/16, f/18, f/20, f/22', pitch: 7}, shape: 'sine', feel: {strength: 0.5, clickAmp: 0.15, clickMs: 3, viscous: 0.01}, markOffset: -84},
@@ -688,13 +680,9 @@ export const presets: Preset[] = [
 	{name: 'Morse', icon: 'mdi:dots-horizontal', note: 'SOS in short and long pulses', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'morse', markOffset: 0},
 	// Real things that turn: the page watches the knob and answers with profiles, pulses and sounds (toys.ts).
 	{name: 'Phone', icon: 'mdi:phone-dial', note: 'a rotary phone: wind it clockwise to a digit and let go; it returns ticking and dials', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'phone', markOffset: 0},
-	{name: 'Safe', icon: 'mdi:safe-square-outline', note: 'a safe lock: right to 10, left to 30, right to 20, then it opens. Press to lock', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'safe', press: 'center', markOffset: 0},
-	{name: 'Music box', icon: 'mdi:music-box-outline', note: 'a crank: turning clockwise plucks a tune note by note; a ratchet blocks the way back', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'musicbox', markOffset: 0},
 	{name: 'Reel', icon: 'mdi:fish', note: 'a fishing reel: reel in clockwise; now and then the fish runs and pulls line out', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'reel', markOffset: 0},
 	{name: 'Wind-up', icon: 'mdi:cog-clockwise', note: 'wind the spring up, heavier turn by turn, then press to let it run down', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'windup', press: 'center', markOffset: 0},
-	{name: 'Fortune', icon: 'mdi:tire', note: 'a wheel of fortune: flick it, the pegs click, it slows down and stops on a prize', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'fortune', markOffset: 0},
-	{name: 'Radio', icon: 'mdi:radio', note: 'a heavy tuning knob: static, and stations that come in clear in their notch', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'radio', markOffset: 0},
-	{name: 'Clock', icon: 'mdi:clock-outline', note: 'a second hand that the page ticks on once a second: hold it to stop, turn it to set the time', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'clock', markOffset: 0},
+	{name: 'Roulette', icon: 'mdi:tire', note: 'the spinner of the Game of Life: flick it, the pegs click past the pointer, it slows down and stops on a number', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'fortune', markOffset: 0},
 	{name: 'Stove', icon: 'mdi:fire', note: 'a gas stove knob: press, turn left to the stop and hold until it lights; turn back for a lower flame, past low to put it out', category: 'host', type: 'endless', opts: freeEndless, feel: {viscous: 0.01}, host: 'stove', press: 'center', markOffset: 0},
 ]
 

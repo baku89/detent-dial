@@ -294,6 +294,13 @@ describe('engine', () => {
 		expect(step).toBeLessThan(0.01)
 	})
 
+	it('drive: left leaning on the far end it is still pulled out of it', () => {
+		const e = engine({bounded: true, minAngle: 0, maxAngle: 5, endStiffness: 5, driveSpeed: -5, driveTorque: 0.1, flyCoupling: 0.1})
+		for (let i = 0; i <= 5000; i++) e.update(i * DT, 1, DT)
+		let t = 0
+		for (let i = 0; i < 300; i++) t = e.update(5.0005, 0, DT)
+		expect(t).toBeLessThan(-0.08)
+	})
 	it('loose gear: free between the teeth, one knock where they meet, then only the drag', () => {
 		const e = engine({backlash: 0.24, coulomb: 0.06, endImpact: 0.6})
 		let free = 0

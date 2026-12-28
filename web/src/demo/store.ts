@@ -20,6 +20,9 @@ import {
 	KNOB_SERIAL_FILTER,
 	pickPort,
 	WebHidTransport,
+	usbPorts,
+	type UsbPort,
+	WebUsbTransport,
 	type HidPort,
 	type SerialLike,
 	WebSerialTransport,
@@ -308,7 +311,15 @@ export function setToyMuted(on: boolean) {
 }
 // Audio may only start from a gesture: the first press or key on the page starts it.
 for (const type of ['pointerdown', 'keydown'] as const)
-	window.addEventListener(type, () => toyMuted.value || void hapticSound.start(), {capture: true})
+	window.addEventListener(
+		type,
+		() => {
+			if (toyMuted.value) return
+			toyAudio.start()
+			void hapticSound.start()
+		},
+		{capture: true}
+	)
 watch(sim, s => hapticSound.follow(s), {immediate: true})
 watch(
 	wire,
@@ -358,10 +369,6 @@ const toyIO: ToyIO = {
 	sound: s => toyAudio.play(s),
 	now: () => performance.now(),
 	random: Math.random,
-	timeOfDay() {
-		const d = new Date()
-		return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds()
-	},
 }
 function startToy() {
 	toyAudio.quiet()
@@ -491,7 +498,7 @@ function morse(code: string): {period: number; beats: Beat[]} {
 	return {period: t + 6 * MORSE_UNIT, beats}
 }
 const hostPatterns: Partial<Record<HostPattern, {period: number; beats: Beat[]}>> = {
-	metronome: {period: 2000, beats: [[0, 0.5, 8], [500, 0.25, 5], [1000, 0.25, 5], [1500, 0.25, 5]]},
+	metronome: {period: 2000, beats: [[0, 0.7, 25], [500, 0.45, 20], [1000, 0.45, 20], [1500, 0.45, 20]]},
 	heartbeat: {period: 1000, beats: [[0, 0.45, 40], [190, 0.3, 30]]},
 	morse: morse('... --- ...'),
 }
@@ -684,23 +691,34 @@ export async function useSimulator() {
 }
 
 /**
- * The knob speaks the same protocol over HID and over its serial port. HID is the one used;
- * serial where the browser has no WebHID (Chrome on Android), or with ?link=serial.
+ * The knob speaks the same protocol over HID and over its serial port. HID is the one used. Chrome on
+ * Android has no WebHID, and its Web Serial may list Bluetooth devices only: there WebUSB drives the
+ * serial port. Elsewhere the system holds that port. `?link=serial` and `?link=usb` force one.
  */
-const useSerial = WebSerialTransport.supported && (!WebHidTransport.supported || new URLSearchParams(location.search).get('link') === 'serial')
-export const knobSupported = WebHidTransport.supported || useSerial
+const asked = new URLSearchParams(location.search).get('link')
+const android = /Android/.test(navigator.userAgent)
+const link: 'hid' | 'usb' | 'serial' =
+	asked === 'serial' && WebSerialTransport.supported ? 'serial'
+	: asked === 'usb' && WebUsbTransport.supported ? 'usb'
+	: WebHidTransport.supported ? 'hid'
+	: android && WebUsbTransport.supported ? 'usb'
+	: 'serial'
+export const knobSupported = WebHidTransport.supported || (android && WebUsbTransport.supported) || WebSerialTransport.supported
 
-type KnobPort = HidPort | SerialPort
+type KnobPort = HidPort | UsbPort | SerialPort
+type KnobTransport = WebHidTransport | WebUsbTransport | WebSerialTransport
 const serialPorts: SerialLike<SerialPort> = {
 	getPorts: async () => (await navigator.serial.getPorts()).filter(p => p.getInfo().usbVendorId === KNOB_SERIAL_FILTER.usbVendorId),
 	addEventListener: (type, listener) => navigator.serial.addEventListener(type, listener),
 	removeEventListener: (type, listener) => navigator.serial.removeEventListener(type, listener),
 }
-const knobPorts: SerialLike<KnobPort> = useSerial ? serialPorts : hidPorts
+const knobPorts: SerialLike<KnobPort> = {hid: hidPorts, usb: usbPorts, serial: serialPorts}[link]
 /** A link over a granted port, or one that shows the chooser when it opens. */
-function linkTo(port?: KnobPort | null): WebHidTransport | WebSerialTransport {
+function linkTo(port?: KnobPort | null): KnobTransport {
+	if (port && 'usb' in port) return new WebUsbTransport({device: port.usb})
 	if (port && 'device' in port) return new WebHidTransport({device: port.device})
-	if (useSerial) return new WebSerialTransport({port: port ?? undefined, filters: [KNOB_SERIAL_FILTER]})
+	if (link === 'usb') return new WebUsbTransport()
+	if (link === 'serial') return new WebSerialTransport({port: port ?? undefined, filters: [KNOB_SERIAL_FILTER]})
 	return new WebHidTransport()
 }
 
@@ -719,7 +737,7 @@ function lastPort(): PortId | null {
  * Open a real knob on `t`. Quiet (auto-connect): the port is opened before the
  * simulator is given up, so a port that is busy or gone changes nothing on screen.
  */
-async function connectReal(t: WebHidTransport | WebSerialTransport, quiet: boolean): Promise<boolean> {
+async function connectReal(t: KnobTransport, quiet: boolean): Promise<boolean> {
 	if (connecting.value) return false
 	connecting.value = true
 	try {
