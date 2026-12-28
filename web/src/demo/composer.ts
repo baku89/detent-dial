@@ -4,7 +4,7 @@
 
 import type {PressWays} from './pressWays'
 import {ledRgb, type ToyId} from './toys'
-import {autoMarkOffset, makeProfile, MAX_TABLE, parseColor, sampleSpeedBezier, params, shapeEnergy, shapeValues, well, type Binding, type Profile, type ShapeName, type ShapeValues, type SpeedBezier, type State} from '../lib'
+import {autoMarkOffset, makeProfile, MAX_TABLE, colorHex, parseColor, sampleSpeedBezier, params, shapeEnergy, shapeValues, well, type Binding, type Profile, type RGB, type ShapeName, type ShapeValues, type SpeedBezier, type State} from '../lib'
 
 export type ParamType =
 	| 'number'
@@ -262,6 +262,15 @@ export interface Composer {
 
 export const DEFAULT_COLOR = '#446688'
 /** What the LED is sent for a color of the page. */
+/** The darkest a color may be that stays on the LED: its brightest channel, of 255. */
+const LED_VISIBLE = 0x80
+/** The color, brought up to where the LED shows it if it is darker. Black has no hue to keep: `fallback`. */
+export function visibleColor(hex: string, fallback: string) {
+	const c = parseColor(hex) ?? [0, 0, 0]
+	const top = Math.max(...c)
+	if (top >= LED_VISIBLE) return hex
+	return top < 8 ? fallback : colorHex(c.map(v => Math.round((v * LED_VISIBLE) / top)) as RGB)
+}
 export const ledOf = (hex: string) => ledRgb(parseColor(hex) ?? [0, 0, 0])
 
 export type View = 'scroll' | 'record' | 'film' | 'gears'

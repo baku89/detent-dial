@@ -46,7 +46,9 @@ import {
 	DEFAULT_SPEED_CURVE,
 	feelOf,
 	fromPreset,
+	DEFAULT_COLOR,
 	ledOf,
+	visibleColor,
 	presets,
 	type HostPattern,
 	shapeSamples,
@@ -66,6 +68,7 @@ import {Playback} from './playback'
 import {centerActs, pressTarget, restAngles, SidePress, type PressWays, type Side} from './pressWays'
 import {isToy, toys, type Toy, type ToyIO} from './toys'
 import {HapticSound} from './hapticSound'
+import {pickLink} from './link'
 import {ToyAudio} from './toySound'
 import {amend, freeze, initRecorder, LOG_SERVER, recordEvent, recordState, resetSamples, serverUp, type Context} from './recorder'
 import {mark} from './watchdog'
@@ -93,7 +96,8 @@ export const ledColor = computed(() => composer.color)
 const COLOR_KEY = 'detent-dial.color'
 {
 	const saved = parseColor(localStorage.getItem(COLOR_KEY))
-	if (saved) composer.color = colorHex(saved)
+	// Left dark by the Color feel, the LED would seem broken from then on.
+	if (saved) composer.color = visibleColor(colorHex(saved), composer.color)
 }
 watch(ledColor, c => localStorage.setItem(COLOR_KEY, c))
 export const leds = shallowRef<RGB[]>([])
@@ -408,7 +412,7 @@ export function nudge(delta: number) {
 
 export function selectPreset(p: Preset) {
 	// The color is the user's, not the feel's: it stays.
-	Object.assign(composer, fromPreset(p), {color: p.color ?? composer.color})
+	Object.assign(composer, fromPreset(p), {color: p.color ?? (p.host === 'color' ? composer.color : visibleColor(composer.color, DEFAULT_COLOR))})
 	activePreset.value = p.name
 	if (isToy(p.host)) toyAudio.start() // from the click or key: browsers need a gesture
 	apply(true)
@@ -690,20 +694,12 @@ export async function useSimulator() {
 	await afterConnect()
 }
 
-/**
- * The knob speaks the same protocol over HID and over its serial port. HID is the one used. Chrome on
- * Android has no WebHID, and its Web Serial may list Bluetooth devices only: there WebUSB drives the
- * serial port. Elsewhere the system holds that port. `?link=serial` and `?link=usb` force one.
- */
-const asked = new URLSearchParams(location.search).get('link')
-const android = /Android/.test(navigator.userAgent)
-const link: 'hid' | 'usb' | 'serial' =
-	asked === 'serial' && WebSerialTransport.supported ? 'serial'
-	: asked === 'usb' && WebUsbTransport.supported ? 'usb'
-	: WebHidTransport.supported ? 'hid'
-	: android && WebUsbTransport.supported ? 'usb'
-	: 'serial'
-export const knobSupported = WebHidTransport.supported || (android && WebUsbTransport.supported) || WebSerialTransport.supported
+const link = pickLink(
+	{hid: WebHidTransport.supported, usb: WebUsbTransport.supported, serial: WebSerialTransport.supported},
+	/Android/.test(navigator.userAgent),
+	new URLSearchParams(location.search).get('link')
+)
+export const knobSupported = link !== null
 
 type KnobPort = HidPort | UsbPort | SerialPort
 type KnobTransport = WebHidTransport | WebUsbTransport | WebSerialTransport
@@ -712,7 +708,7 @@ const serialPorts: SerialLike<SerialPort> = {
 	addEventListener: (type, listener) => navigator.serial.addEventListener(type, listener),
 	removeEventListener: (type, listener) => navigator.serial.removeEventListener(type, listener),
 }
-const knobPorts: SerialLike<KnobPort> = {hid: hidPorts, usb: usbPorts, serial: serialPorts}[link]
+const knobPorts: SerialLike<KnobPort> = {hid: hidPorts, usb: usbPorts, serial: serialPorts}[link ?? 'hid']
 /** A link over a granted port, or one that shows the chooser when it opens. */
 function linkTo(port?: KnobPort | null): KnobTransport {
 	if (port && 'usb' in port) return new WebUsbTransport({device: port.usb})

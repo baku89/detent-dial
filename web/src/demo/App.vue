@@ -155,7 +155,7 @@ onMounted(() => void useSimulator().then(startAutoConnect))
 					/>
 					<span ref="anchor" class="link">
 						<IconIndicator
-							v-tooltip="isReal ? 'Real knob over USB HID' : 'Simulated knob: same engine as the firmware'"
+							v-tooltip="isReal ? 'Real knob over USB' : 'Simulated knob: same engine as the firmware'"
 							:icon="isReal ? 'mdi:usb' : 'mdi:monitor'"
 							:active="isReal"
 							glow
