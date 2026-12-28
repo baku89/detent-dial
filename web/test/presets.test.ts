@@ -812,9 +812,10 @@ describe('the center notch', () => {
 				}
 				sim.step(300)
 				const held = dial.state!.torque
+				const letGo = dial.state!.angle
 				sim.release()
 				sim.step(2500)
-				return {s: dial.state!, text: b.format(dial.state!), value: b.binding.toValue(dial.state!) as number, held, w: dial.wireProfile!}
+				return {s: dial.state!, text: b.format(dial.state!), value: b.binding.toValue(dial.state!) as number, held, letGo, w: dial.wireProfile!}
 			}
 			const center = 'C'
 			for (const off of [3, -4]) {
@@ -827,8 +828,10 @@ describe('the center notch', () => {
 			}
 			for (const off of [25, -40]) {
 				const r = await run(off)
-				expect(Math.abs(r.held)).toBeLessThan(0.035) // level: only the pot's dry friction (0.0275) holds here
-				expect((r.s.angle - r.w.maxAngle / 2) * (180 / Math.PI)).toBeCloseTo(off, 0)
+				expect(Math.abs(r.held)).toBeLessThan(0.065) // level: only the pot's dry friction (0.055) holds here
+				// Heavy, it trails the hand by up to a degree. Let go, only the friction springs back, 0.6 degrees.
+				expect(Math.abs((r.s.angle - r.w.maxAngle / 2) * (180 / Math.PI) - off)).toBeLessThan(1.5)
+				expect(Math.abs(r.s.angle - r.letGo) * (180 / Math.PI)).toBeLessThan(1)
 				expect(r.text).not.toBe(center)
 			}
 		})

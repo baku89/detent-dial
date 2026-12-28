@@ -303,6 +303,11 @@ onBeforeUnmount(() => {
 .below .detail {
 	margin-top: 2px;
 }
+/* Both lines are kept while empty, or one would jump as the other comes and goes. */
+.value,
+.detail {
+	min-height: 1lh;
+}
 .detail {
 	margin-top: 6px;
 	color: var(--tq-color-text-mute);

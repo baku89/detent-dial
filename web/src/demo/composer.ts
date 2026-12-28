@@ -602,7 +602,7 @@ const freeEndless = {detentsPerRev: 0}
  */
 export const pot = {viscous: 0.075, coulomb: 0.04, endDamping: 0.02}
 /** A pot with a center notch (the rest hold counts the feel's dry friction, so the center still snaps). */
-const potNotch = {...pot, coulomb: 0.055, strength: 0.3}
+const potNotch = {...pot, coulomb: 0.11, strength: 0.4}
 
 // Everything here stays within what is safe at torque limit 50% and stable at
 // max stiffness 8 per rad (the engine caps steeper landscapes by itself).
@@ -611,7 +611,7 @@ export const presets: Preset[] = [
 	{name: 'Float', icon: 'mdi:infinity', note: 'a decimal number without ends: it adds up as you turn, one a turn, smooth', category: 'data', type: 'endless', opts: {detentsPerRev: 0, readout: 'value', perTurn: 1}, feel: {viscous: 0.012}, markOffset: 0},
 	{name: 'Uint8', icon: 'mdi:numeric', note: 'a byte: whole numbers from 0 to 255 in one turn, a faint detent on each', category: 'data', type: 'number', opts: {min: 0, max: 255, step: 1, detents: true, places: 0, sweep: 360, ends: 'hard'}, shape: 'hooke', feel: {strength: 0.2, viscous: 0.008, clickAmp: 0}, markOffset: 0},
 	{name: 'Angle', icon: 'mdi:angle-acute', note: 'a continuous angle: 0 to 360 degrees, wraps around, with a light catch every 45 degrees', category: 'data', type: 'endless', opts: {detentsPerRev: 8, continuous: true, readout: 'wrapped'}, shape: 'sine', shapeOpts: {top: 0.8}, feel: {strength: 0.15, viscous: 0.012}, markOffset: 0},
-	{name: 'Pan', icon: 'mdi:pan-horizontal', note: 'the pan knob of a mixer: heavy, 300 degrees from left to right, with a notch in the middle', category: 'data', type: 'span', opts: {curve: 'centerNotch', sweep: 300, notchWidth: 14, readout: 'bipolar', ends: 'hard'}, feel: potNotch, markOffset: -150},
+	{name: 'Pan', icon: 'mdi:pan-horizontal', note: 'the pan knob of a mixer: heavy, 120 degrees from left to right, with a notch in the middle', category: 'data', type: 'span', opts: {curve: 'centerNotch', sweep: 120, notchWidth: 18, readout: 'bipolar', ends: 'hard'}, feel: potNotch, markOffset: -60},
 	{name: 'Boolean', icon: 'mdi:toggle-switch-outline', note: 'a toggle switch: two positions, snap. Turn it, press it, or push it left for off and right for on', category: 'data', type: 'boolean', shape: 'hooke', shapeOpts: {tip: 0.5}, press: 'sides', markOffset: -17},
 	{name: 'Enum', icon: 'mdi:format-list-bulleted', note: '5 options, plateau steps. Turn it, or push it up or down to go one at a time', category: 'data', type: 'enum', shape: 'sine', shapeOpts: {bottom: 0.15, gamma: 0.7}, feel: {strength: 0.9}, press: 'updown', markOffset: -60},
 	{name: 'Color', icon: 'mdi:palette', note: 'a color as hue, saturation and value. Turn it for the hue, lean it right and left for more and less saturation, up and down for the value: the further, the faster', category: 'data', type: 'endless', opts: freeEndless, feel: {viscous: 0.012}, host: 'color', markOffset: 0},
