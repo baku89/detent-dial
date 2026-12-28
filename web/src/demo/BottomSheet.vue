@@ -1,14 +1,22 @@
 <!--
 	One column: what is in the default slot, and a sheet at the bottom of which only the
-	head shows until it is brought up. A click behind it, or Esc, folds it away again.
+	head shows until it is brought up. It comes up to right under the knob, which stays in view and
+	in use. A click beside the knob, or Esc, folds the sheet away again.
 -->
 <script setup lang="ts">
 import {useEventListener} from '@vueuse/core'
-import {ref} from 'vue'
+import {ref, useTemplateRef, watch} from 'vue'
 
 const open = ref(false)
 const show = () => (open.value = true)
 const toggle = () => (open.value = !open.value)
+
+// The sheet ends where the knob does when nothing is scrolled.
+const behind = useTemplateRef<HTMLElement>('behind')
+watch(open, on => on && behind.value?.scrollTo({top: 0, behavior: 'smooth'}))
+function onBehind(e: MouseEvent) {
+	if (!(e.target as HTMLElement).closest('.dial')) open.value = false
+}
 
 useEventListener('keydown', e => {
 	// A field or an open dropdown has the first use of Esc.
@@ -19,8 +27,7 @@ useEventListener('keydown', e => {
 
 <template>
 	<div class="BottomSheet" :class="{open}">
-		<div class="behind" :inert="open"><slot /></div>
-		<div class="scrim" @click="open = false" />
+		<div ref="behind" class="behind" @click="onBehind"><slot /></div>
 		<div class="sheet"><slot name="sheet" :open="open" :toggle="toggle" :show="show" /></div>
 	</div>
 </template>
@@ -34,27 +41,25 @@ useEventListener('keydown', e => {
 	flex: 1;
 	min-height: 0;
 	overflow: hidden;
+	container-type: size;
+}
+/* The side of the knob's square (Stage.vue). On a short window it is smaller, so the sheet has room. */
+.behind,
+.sheet {
+	--dial-size: min(420px, 100cqw - 2 * var(--tq-pane-padding), max(180px, 100cqh - 280px));
 }
 .behind {
 	position: absolute;
 	inset: 0 0 var(--head);
 	overflow-y: auto;
+	scrollbar-width: none; /* it would come and go with the sheet, and move the knob */
 }
-.scrim {
-	position: absolute;
-	inset: 0;
-	background: var(--tq-color-background);
-	opacity: 0;
-	pointer-events: none;
-	transition: opacity var(--ease);
-}
-.open .scrim {
-	opacity: 0.6;
-	pointer-events: auto;
+.open .behind {
+	overflow: hidden;
 }
 .sheet {
 	position: absolute;
-	inset: 72px 0 0;
+	inset: calc(var(--dial-size) + 2 * var(--tq-pane-padding) + 4px) 0 0;
 	box-sizing: border-box;
 	border-top: 1px solid var(--tq-color-border);
 	background: var(--tq-color-background);
@@ -69,8 +74,7 @@ useEventListener('keydown', e => {
 	transform: none;
 }
 @media (prefers-reduced-motion: reduce) {
-	.sheet,
-	.scrim {
+	.sheet {
 		transition: none;
 	}
 }

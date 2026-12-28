@@ -282,8 +282,9 @@ onMounted(() => void useSimulator().then(startAutoConnect))
 	white-space: nowrap;
 	line-height: var(--tq-input-height);
 }
-/* On a phone the icon beside it says enough. */
+/* On a phone the icon beside it says enough, and there is no room for the lamp. */
 @media (max-width: 560px) {
+	#ack,
 	.status {
 		display: none;
 	}

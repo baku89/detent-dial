@@ -274,7 +274,7 @@ onBeforeUnmount(() => {
 .dial {
 	position: relative;
 	width: 100%;
-	max-width: 420px;
+	max-width: var(--dial-size, 420px); /* set where there is one column: BottomSheet.vue */
 	aspect-ratio: 1;
 	margin: 0 auto;
 }
