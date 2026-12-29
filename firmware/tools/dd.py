@@ -12,7 +12,7 @@ import serial
 BAUD = 230400  # the macOS CH340 driver corrupts data at 460800 and above
 MSG = dict(STATE=1, ACK=2, LOG=3, INFO=4, SET_PROFILE=0x10, GET_INFO=0x11, SET_STREAM=0x12, PULSE=0x14, SET_FORCE=0x19, SET_TRIGGERS=0x1A,
            SET_LEDS=0x15, CALIBRATE=0x16, SET_GLOBAL=0x17)
-GLOBALS = ['torque_limit', 'max_slope', 'delay_comp', 'press_threshold', 'strain_twist', 'led_brightness', 'idle_correction', 'brake_derate', 'rotor_inertia', 'rotor_drag', 'rotor_drag_speed']
+GLOBALS = ['torque_limit', 'max_slope', 'delay_comp', 'press_threshold', 'strain_twist', 'led_brightness', 'idle_correction', 'brake_derate', 'rotor_inertia', 'rotor_drag', 'rotor_drag_speed', 'supply_rms', 'tilt_gain']
 PF_BOUNDED, PF_END_SOFT, PF_TABLE_SPAN = 1, 2, 4
 
 
@@ -57,14 +57,15 @@ def frame(mtype, payload=b''):
 
 def profile(nonce=1, flags=0, table=(), initial=math.nan, period=0, strength=0, viscous=0, coulomb=0, inertia=0,
             backlash=0, click_amp=0, click_ms=4, min_angle=0, max_angle=0, end_stiffness=6, end_damping=0.05,
-            end_impact=0.03, clutch=0, warn_range=0, warn_gain=0, press_click=0.5, pid=0,
+            end_impact=0.03, clutch=0, warn_range=0, warn_gain=0, press_click=0, pid=0,
             fly_engage=0, fly_coupling=0, fly_decay=0, fade_speed=0, buzz_amp=0, buzz_hz=0, drive_speed=0, drive_torque=0,
-            jog_gain=0, jog_speed=0, assist=0, fade_curve_speed=0, fade_curve=(255,) * 32):
-    head = struct.pack('<BBH18fB3x12f32B', nonce, flags, len(table), initial, period, strength, viscous, coulomb, inertia,
+            jog_gain=0, jog_speed=0, assist=0, fade_curve_speed=0, fade_curve=(255,) * 32, press_click_ms=6, release_click=0, release_click_ms=6):
+    head = struct.pack('<BBH18fB3x12f32B3f', nonce, flags, len(table), initial, period, strength, viscous, coulomb, inertia,
                        backlash, click_amp, click_ms, min_angle, max_angle, end_stiffness, end_damping, end_impact,
                        clutch, warn_range, warn_gain, press_click, pid, fly_engage, fly_coupling, fly_decay, fade_speed, buzz_amp, buzz_hz, drive_speed, drive_torque,
-                       jog_gain, jog_speed, assist, fade_curve_speed, *fade_curve)
-    assert len(head) == 160
+                       jog_gain, jog_speed, assist, fade_curve_speed, *fade_curve,
+                       press_click_ms, release_click, release_click_ms)
+    assert len(head) == 172
     return head + struct.pack('<%db' % len(table), *table)
 
 
@@ -72,8 +73,9 @@ class Dial:
     def __init__(self, port):
         self.s = serial.Serial()
         self.s.port, self.s.baudrate, self.s.timeout = port, BAUD, 0.02
-        self.s.dtr = False  # do not reset the ESP32 into the bootloader
-        self.s.rts = False
+        if 'usbmodem' not in port:  # view_base: do not reset the ESP32 into the bootloader
+            self.s.dtr = False
+            self.s.rts = False
         self.s.open()
         self.buf = b''
         # Opening the port pulses DTR/RTS on macOS and resets the ESP32: wait until it answers.
@@ -108,9 +110,10 @@ class Dial:
 
 
 def show_state(p):
-    ms, angle, raw, vel, torque, press, index, flags, pc, pid, trig, hand = struct.unpack('<I5fiBBBBf', p)
+    ms, angle, raw, vel, torque, press, index, flags, pc, pid, trig, hand = struct.unpack('<I5fiBBBBf', p[:36])
+    tilt = ' tilt=%+.2f,%+.2f' % struct.unpack('<2f', p[36:44]) if len(p) >= 44 else ''
     return ('t=%7d angle=%8.2fdeg raw=%8.2f vel=%7.2f torque=%+.3f press=%+.2f idx=%4d flags=%s presses=%d pid=%d' %
-            (ms, math.degrees(angle), math.degrees(raw), vel, torque, press, index, format(flags, '06b'), pc, pid))
+            (ms, math.degrees(angle), math.degrees(raw), vel, torque, press, index, format(flags, '06b'), pc, pid)) + tilt
 
 
 def main():
@@ -198,7 +201,7 @@ def main():
         p = d.wait(MSG['ACK'], 3)
         print('ack', list(p) if p else None)
     elif a.cmd == 'calibrate':
-        what = {'motor': 0, 'tare': 1, 'press': 2, 'diagnose': 3, 'rotor': 4, 'rotor-save': 5}[a.args[0]]
+        what = {'motor': 0, 'tare': 1, 'press': 2, 'diagnose': 3, 'rotor': 4, 'rotor-save': 5, 'beams': 6}[a.args[0]]
         d.send(MSG['CALIBRATE'], bytes([what]))
         d.wait(0xFF, 40 if what == 0 else (30 if what == 3 else (14 if what == 4 else 2)))  # print logs while it runs
     else:

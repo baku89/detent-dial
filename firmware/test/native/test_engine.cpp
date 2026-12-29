@@ -4,7 +4,11 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <utility>
+
 #include "dd_engine.h"
+#include "dd_load.h"
+#include "dd_press.h"
 using namespace dd;
 
 static int fails = 0;
@@ -40,7 +44,56 @@ static Profile sine(float period, float strength, int n = 64) {
     return p;
 }
 
+static void testMotorLoad() {
+    MotorLoad load;
+    // Times run over the end of the 32-bit clock: 0.2 output held still, then 10 ms at 0.5, then nothing.
+    uint32_t t0 = 0xFFFFF000u;
+    for (int i = 0; i < 160; i++) load.add(i < 80 ? 0.2f : i < 120 ? -0.5f : 0, 0, t0 + i * 250);
+    CHECK(fabsf(load.mean(t0 + 80 * 250, t0 + 100 * 250) - 0.25f) < 0.02f, "load while on %f", load.mean(t0 + 80 * 250, t0 + 100 * 250));
+    CHECK(load.mean(t0 + 130 * 250, t0 + 150 * 250) == 0, "load after");
+    CHECK(load.mean(t0, t0 + 1000) == 0, "too old: nothing known");
+}
+
+// A finger in straight lines through {ms, press}, read every 6 ms as on the knob: d, u and a for what is told.
+static void checkPress(const char* what, std::initializer_list<std::pair<int, float>> points, const char* expected) {
+    PressDetector d(2);
+    char out[16] = "";
+    float from = 0;
+    for (auto [ms, to] : points) {
+        for (int t = 6; t <= ms; t += 6) {
+            PressDetector::Event e = d.update(from + (to - from) * t / ms, 0.7f, false, 0.006f);
+            if (e != PressDetector::NONE && strlen(out) < 15) strncat(out, e == PressDetector::DOWN ? "d" : e == PressDetector::UP ? "u" : "a", 1);
+        }
+        from = to;
+    }
+    CHECK(!strcmp(out, expected), "press, %s: %s", what, out);
+}
+
+static void testPress() {
+    checkPress("one", {{48, 1.2f}, {300, 1.2f}, {48, 0}, {60, 0}}, "du");
+    checkPress("taps that do not come up", {{42, 1.2f}, {60, 0.55f}, {60, 1.2f}, {60, 0.55f}, {60, 1.2f}, {60, 0}, {60, 0}}, "daau");
+    checkPress("a heavy hand", {{42, 4}, {60, 2}, {60, 4}, {60, 0}, {60, 0}}, "dau");
+    checkPress("settling", {{30, 2}, {78, 1.1f}, {1500, 1.1f}, {798, 0.8f}, {798, 1.6f}, {60, 0}, {60, 0}}, "du");
+}
+
+static void testTwistGuard() {
+    TwistGuard g;
+    for (int i = 0; i < 40; i++) g.update(0.18f, 0, 0.006f);  // a strong detent held against
+    CHECK(0.7f * g.factor > 1.3f, "guard while twisting %f", g.factor);
+    for (int i = 0; i < 170; i++) g.update(0, 0, 0.006f);
+    CHECK(g.factor < 1.05f, "guard a second later %f", g.factor);
+    float most = 1;
+    for (int i = 0; i < 20; i++) {  // a click, caught in one reading at its strongest
+        g.update(i == 3 ? 0.2f : 0, 0, 0.006f);
+        most = fmaxf(most, g.factor);
+    }
+    CHECK(most < 1.3f, "guard on a click %f", most);
+}
+
 int main() {
+    testMotorLoad();
+    testTwistGuard();
+    testPress();
     // --- protocol
     CHECK(crc16((const uint8_t*)"123456789", 9) == 0x29B1, "crc16");
     {
@@ -237,6 +290,64 @@ int main() {
         }
         CHECK(fabsf(mid) < 1e-6f, "backlash lets go inside the play: %g", mid);
         CHECK(step < 0.01f, "backlash takes hold without a jump: %g", step);
+    }
+    // --- drive: left just inside the far end it still pulls out of it, and not into the near one
+    {
+        Engine e;
+        e.setGlobal(G_IDLE_CORRECTION, 0);
+        Profile p = sine(0, 0);
+        p.h.initial_angle = 0;
+        p.h.flags |= PF_BOUNDED;
+        p.h.min_angle = 0;
+        p.h.max_angle = 5;
+        p.h.end_stiffness = 5;
+        p.h.drive_speed = -5;
+        p.h.drive_torque = 0.1f;
+        p.h.fly_coupling = 0.1f;
+        e.setProfile(p, 0);
+        for (int i = 0; i <= 5000; i++) e.update(i * 0.001f, 1, 0.001f);
+        float t = 0;
+        for (int i = 0; i < 300; i++) t = e.update(5.0005f, 0, 0.001f);
+        CHECK(t < -0.08f, "the drive pulls out of the far end: %.3f", t);
+    }
+    // --- a profile that comes while the knob is pushed past a stop both have: the angle stays
+    {
+        static Engine e;
+        Profile p = {};
+        p.h.initial_angle = 0;
+        p.h.flags |= PF_BOUNDED;
+        p.h.min_angle = -2;
+        p.h.max_angle = 0;
+        p.h.end_stiffness = 5;
+        e.setProfile(p, 0);
+        for (int i = 0; i <= 2300; i++) e.update(-i * 0.001f, -1, 0.001f);
+        p.h.initial_angle = NAN;
+        p.h.strength = 0.1f;
+        e.setProfile(p, -2.3f);
+        e.update(-1.5f, 0, 0.001f);
+        CHECK(fabsf(e.angle() + 1.5f) < 0.01f, "a swap past the stop keeps the angle: %.3f", e.angle());
+    }
+    // --- loose gear: turned back and forth it is free between the teeth and knocks once at each turn
+    {
+        Engine e;
+        e.setGlobal(G_IDLE_CORRECTION, 0);
+        Profile p = sine(0, 0);
+        p.h.initial_angle = 0;
+        p.h.backlash = 0.24f;
+        p.h.coulomb = 0.06f;
+        p.h.end_impact = 0.6f;
+        e.setProfile(p, 0);
+        int free_ms = 0, knocks = 0;
+        float prev = 0;
+        for (int i = 0; i < 2000; i++) {
+            bool on = i % 1000 < 500;
+            float t = e.update((on ? i % 1000 : 1000 - i % 1000) * 0.001f, on ? 1 : -1, 0.001f);
+            if (fabsf(t) < 0.005f) free_ms++;
+            if (fabsf(t) > fabsf(prev) + 0.15f) knocks++;
+            prev = t;
+        }
+        CHECK(free_ms > 600 && free_ms < 1000, "loose gear is free between the teeth: %d of 2000", free_ms);
+        CHECK(knocks == 4, "loose gear knocks once at each turn: %d", knocks);
     }
     // --- jog: one to one when slow, much more when fast
     {

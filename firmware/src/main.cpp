@@ -19,6 +19,10 @@ static CommTask comm_task(0, motor_task, config, nullptr);
 #endif
 
 void setup() {
+#if DD_HARDWARE == 1
+    // First of all, so that a lit LED always means that the board has power, whatever comes after.
+    neopixelWrite(PIN_LED_DATA, BOOT_LIGHT, BOOT_LIGHT, BOOT_LIGHT);
+#endif
 #if DD_DISPLAY
     display_task.setLogger(&comm_task);
     display_task.setPressSource([]() { return comm_task.pressed(); });

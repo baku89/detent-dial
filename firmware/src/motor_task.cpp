@@ -6,10 +6,18 @@
 #include "rotor_store.h"
 
 #include "upstream/motors/motor_config.h"
+#if DD_HARDWARE == 1
+#include "mt6826_sensor.h"
+#else
 #include "upstream/mt6701_sensor.h"
+#endif
 #include "upstream/util.h"
 
+#if DD_HARDWARE == 1
+static MT6826Sensor encoder;
+#else
 static MT6701Sensor encoder = MT6701Sensor();
+#endif
 static const uint32_t LOOP_PERIOD_US = 250;
 
 // Open-loop drive for calibration and diagnosis. Upstream used the full FOC_VOLTAGE_LIMIT,
@@ -25,7 +33,51 @@ MotorTask::MotorTask(const uint8_t task_core, Configuration& configuration)
     assert(queue_ != NULL && snapshot_queue_ != NULL && ack_queue_ != NULL);
 }
 
+// Simple FOC 2.3 takes the calibration from the fields, 2.2 from the arguments.
+void MotorTask::initFOC(float zero_offset, Direction direction) {
+#if DD_HARDWARE == 1
+    motor.zero_electric_angle = zero_offset;
+    motor.sensor_direction = direction;
+    motor.initFOC();
+#else
+    motor.initFOC(zero_offset, direction);
+#endif
+}
+
+bool MotorTask::powerOk() {
+#if DD_HARDWARE == 1
+    // The line is shared by the driver and the supply switch, which pulls it while it limits the current.
+    static const uint32_t FAULT_MS = 3, RETRY_MS = 500;
+    static uint32_t good_ms = 0, bad_ms = 0;
+    static bool off = false;
+    uint32_t ms = millis();
+    bool encoder_ok = encoder.ok();
+    if (digitalRead(PIN_MOT_FAULT) && encoder_ok) good_ms = ms;
+    else bad_ms = ms;
+    if (!off && (!encoder_ok || ms - good_ms >= FAULT_MS)) {
+        off = true;
+        log(encoder_ok ? "Motor: driver fault or supply over the limit, torque off" : "Motor: encoder lost, torque off");
+    } else if (off && ms - bad_ms >= RETRY_MS) {
+        off = false;
+        log("Motor: torque is back");
+    }
+    return !off;
+#else
+    return true;
+#endif
+}
+
 void MotorTask::run() {
+#if DD_HARDWARE == 1
+    pinMode(PIN_MOT_FAULT, INPUT);
+    digitalWrite(PIN_ENC_CAL_EN, LOW);
+    pinMode(PIN_ENC_CAL_EN, OUTPUT);
+    digitalWrite(PIN_INL_EN, LOW);  // outputs off while the supply comes up
+    pinMode(PIN_INL_EN, OUTPUT);
+    digitalWrite(PIN_MOT_EN, HIGH);
+    pinMode(PIN_MOT_EN, OUTPUT);
+    delay(50);
+#endif
     driver.voltage_power_supply = 5;
     driver.init();
     encoder.init();
@@ -44,7 +96,7 @@ void MotorTask::run() {
     PB_PersistentConfiguration c = configuration_.get();
     calibrated_ = c.motor.calibrated;
     motor.pole_pairs = c.motor.calibrated ? c.motor.pole_pairs : 7;
-    motor.initFOC(c.motor.zero_electrical_offset, c.motor.direction_cw ? Direction::CW : Direction::CCW);
+    initFOC(c.motor.zero_electrical_offset, c.motor.direction_cw ? Direction::CW : Direction::CCW);
     {
         RotorModel rm;
         if (loadRotor(rm, nullptr)) {
@@ -89,7 +141,6 @@ void MotorTask::run() {
         p->h.click_amp = 0.15f;
         p->h.click_ms = 4;
         p->h.viscous = 0.004f;
-        p->h.press_click_amp = 0.5f;
         p->h.table_len = 64;
         for (int i = 0; i < 64; i++) p->table[i] = (int8_t)lroundf(-127 * sinf(_2PI * i / 64));
 #if SK_INVERT_ROTATION
@@ -161,7 +212,7 @@ void MotorTask::run() {
                         motor.controller = MotionControlType::torque;
                         motor.voltage_limit = FOC_VOLTAGE_LIMIT;
                         motor.pole_pairs = pc.motor.calibrated ? pc.motor.pole_pairs : 7;
-                        motor.initFOC(pc.motor.zero_electrical_offset, pc.motor.direction_cw ? Direction::CW : Direction::CCW);
+                        initFOC(pc.motor.zero_electrical_offset, pc.motor.direction_cw ? Direction::CW : Direction::CCW);
                         log("Calibration failed; previous calibration restored");
                     }
                     last_micros = micros();
@@ -183,12 +234,13 @@ void MotorTask::run() {
 #endif
         engine_.setPress(press_);
         float torque = engine_.update(angle, velocity, dt);
-        if (!calibrated_) torque = 0;
+        if (!calibrated_ || !powerOk()) torque = 0;
         float volts = torque * FOC_VOLTAGE_LIMIT;
 #if SK_INVERT_ROTATION
         volts = -volts;
 #endif
         motor.move(volts);
+        load_.add(torque, velocity, now);
 
         rate_count++;
         uint32_t ms = millis();
@@ -432,7 +484,7 @@ void MotorTask::calibrate() {
 
     motor.controller = MotionControlType::angle_openloop;
     motor.pole_pairs = 1;
-    motor.initFOC(0, Direction::CW);
+    initFOC(0, Direction::CW);
 
     float a = 0;
 
@@ -475,10 +527,10 @@ void MotorTask::calibrate() {
     log("Sensor measures positive for positive motor rotation:");
     if (end_sensor > start_sensor) {
         log("YES, Direction=CW");
-        motor.initFOC(0, Direction::CW);
+        initFOC(0, Direction::CW);
     } else {
         log("NO, Direction=CCW");
-        motor.initFOC(0, Direction::CCW);
+        initFOC(0, Direction::CCW);
     }
     snprintf(buf_, sizeof(buf_), "  (start was %.1f, end was %.1f)", start_sensor, end_sensor);
     log(buf_);

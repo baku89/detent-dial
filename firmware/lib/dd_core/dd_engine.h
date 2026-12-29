@@ -105,6 +105,7 @@ class Engine {
     float jog_v_ = 0;        // smoothed speed of the knob that sets the jog gain
     float jog_g_ = 1;        // value per knob angle now
     float last_raw_ = 0;
+    bool tooth_armed_ = false;  // loose gear: the teeth were apart, so the next touch knocks
     bool engaged_ = true;    // the backlash play is taken up (the landscape pushes in full)
     float press_ = 0;        // normalized press from the strain gauge
     float drive_i_ = 0;      // integral of the drive

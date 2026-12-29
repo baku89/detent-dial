@@ -7,6 +7,7 @@
 #include <SimpleFOC.h>
 
 #include "dd_engine.h"
+#include "dd_load.h"
 #include "feel_store.h"
 #include "upstream/configuration.h"
 #include "upstream/logger.h"
@@ -49,6 +50,7 @@ class MotorTask : public Task<MotorTask> {
     float rotorGlobal(uint8_t i) const { return rotor_pub_[i < 3 ? i : 0]; }  // inertia, drag, drag per speed as the engine has them      // stores the rotor globals as they are set now
     void setPress(float press) { press_ = press; }  // normalized press, from the comm task
 
+    float loadBetween(uint32_t from_us, uint32_t to_us) const { return load_.mean(from_us, to_us); }
     bool getSnapshot(MotorSnapshot& out);
     bool takeAck(MotorAck& out);
     void setLogger(Logger* logger) { logger_ = logger; }
@@ -67,6 +69,7 @@ class MotorTask : public Task<MotorTask> {
     };
 
     Configuration& configuration_;
+    dd::MotorLoad load_;
     QueueHandle_t queue_;
     QueueHandle_t snapshot_queue_;
     QueueHandle_t ack_queue_;
@@ -80,8 +83,14 @@ class MotorTask : public Task<MotorTask> {
 
     dd::Engine engine_;
     BLDCMotor motor = BLDCMotor(1);
+#if DD_HARDWARE == 1
+    BLDCDriver3PWM driver = BLDCDriver3PWM(PIN_INHA, PIN_INHB, PIN_INHC, PIN_INL_EN);
+#else
     BLDCDriver6PWM driver = BLDCDriver6PWM(PIN_UH, PIN_UL, PIN_VH, PIN_VL, PIN_WH, PIN_WL);
+#endif
 
+    void initFOC(float zero_offset, Direction direction);
+    bool powerOk();  // false while the torque has to stay off (driver fault, encoder lost)
     void calibrate();
     void diagnose();
     void measureRotor();

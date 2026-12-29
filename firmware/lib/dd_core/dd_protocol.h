@@ -1,6 +1,8 @@
 // Detent Dial wire protocol. Copyright 2026 Baku Hashimoto. MIT.
 //
-// Framing (serial): COBS([type u8][payload ...][crc16-ccitt LE]) followed by 0x00.
+// Framing: COBS([type u8][payload ...][crc16-ccitt LE]) followed by 0x00. Over serial the frames
+// are sent as they are. Over the vendor HID report (Detent Dial board, usage page 0xFF44, usage 1,
+// report id 1) the same bytes travel in reports of 63 bytes: a count (0..62), then that many bytes.
 // All multi-byte fields are little-endian. Floats are IEEE754 binary32.
 // Angles are radians, positive = clockwise seen from above. Torques are ratios
 // (-1..1) of the available torque. This header is the single source of truth;
@@ -11,11 +13,11 @@
 
 namespace dd {
 
-static const uint8_t PROTOCOL_VERSION = 11;  // 11: supply budget global (G_SUPPLY_RMS, Info 56 bytes). 10: speed curve (ProfileHeader 160 bytes). 9: jog gain, assist (ProfileHeader 124 bytes). 8: profile color (PF_COLOR), MSG_PERSIST. 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
+static const uint8_t PROTOCOL_VERSION = 14;  // 14: tilt sensitivity global (G_TILT_GAIN, Info 60 bytes), State.tilt is -1..1. 13: press and release click (ProfileHeader 172 bytes). 12: State.tilt_x, tilt_y (44 bytes). 11: supply budget global (G_SUPPLY_RMS, Info 56 bytes). 10: speed curve (ProfileHeader 160 bytes). 9: jog gain, assist (ProfileHeader 124 bytes). 8: profile color (PF_COLOR), MSG_PERSIST. 7: host force, angle triggers, State.triggers. 6: State.hand (36 bytes). 5: drive fields, ProfileHeader 112 bytes
 static const size_t MAX_TABLE = 256;
 static const size_t MAX_TRIGGERS = 16;
 static const float MAX_HOST_FORCE = 0.4f;
-static const size_t MAX_FRAME = 448;  // decoded bytes: type + payload + crc. Fits the 160-byte header with a 256-entry table
+static const size_t MAX_FRAME = 448;  // decoded bytes: type + payload + crc. Fits the 172-byte header with a 256-entry table
 
 // Device -> host
 enum : uint8_t {
@@ -23,6 +25,7 @@ enum : uint8_t {
     MSG_ACK = 0x02,
     MSG_LOG = 0x03,   // payload: UTF-8 text, no terminator
     MSG_INFO = 0x04,
+    MSG_POWER = 0x05, // Power, 4 times a second, from boards that can measure it (hosts that do not know it skip it)
 };
 // Host -> device
 enum : uint8_t {
@@ -32,7 +35,8 @@ enum : uint8_t {
     MSG_PULSE = 0x14,       // f32 amplitude, f32 duration_ms, optional u8 shape (0 = biphasic, 1 = one-sided)
     MSG_SET_LEDS = 0x15,    // u8 count, then count * (r, g, b)
     MSG_CALIBRATE = 0x16,   // u8 what: 0 = motor, 1 = strain tare, 2 = strain "pressed" level, 3 = motor diagnosis,
-                            // 4 = measure rotor inertia and drag (knob spins by itself), 5 = store the rotor globals as set
+                            // 4 = measure rotor inertia and drag (knob spins by itself), 5 = store the rotor globals as set,
+                            // 6 = log the noise of each strain beam (v0.1: about 1 s of readings)
     MSG_SET_GLOBAL = 0x17,  // u8 nonce, u8 id, f32 value
     MSG_SET_FORCE = 0x19,   // f32 torque (ratio, +-MAX_HOST_FORCE), optional f32 hold_ms (default 100, max 2000).
                             // Added to the feel until hold_ms passes without a new message, then it eases back to 0
@@ -49,6 +53,7 @@ enum : uint8_t {  // Profile.flags
     PF_TABLE_SPAN = 1 << 2,  // table maps [min_angle, max_angle] instead of one period
     PF_BUZZ_MOVING = 1 << 3, // the buzz only sounds while the knob turns (a texture)
     PF_COLOR = 1 << 4,       // color[] is the body color: the LEDs take it when the profile is set (protocol 8)
+    PF_PRESS_ONE_SIDED = 1 << 6, // the press and release clicks are one push instead of a push and pull (protocol 13)
     PF_TEXTURE = 1 << 5,     // the landscape is a texture: a knob left on it stays put (no rest target, no idle correction)
 };
 
@@ -88,6 +93,7 @@ enum : uint8_t {  // MSG_SET_GLOBAL ids
     G_ROTOR_DRAG_SPEED = 10,// ratio per rad/s: growth of that torque with speed
     G_SUPPLY_RMS = 11,      // ratio, 0 = off: the estimated motor current is held to this rms over about a second
                             // (a hand holding the knob against a strong torque for seconds browns out the USB supply). Protocol 11
+    G_TILT_GAIN = 12,       // how lightly the knob tilts: a push of 1/this of a press is a full tilt (protocol 14)
     G_COUNT
 };
 
@@ -102,7 +108,7 @@ struct ProfileHeader {      // MSG_SET_PROFILE payload, followed by int8 table[t
     float viscous;          // ratio per rad/s
     float coulomb;          // ratio
     float inertia;          // ratio per rad/s^2
-    float backlash;         // rad of play before the landscape follows a reversal; inside it the landscape lets go
+    float backlash;         // rad of play before the landscape follows a reversal; inside it the landscape lets go. From 3 degrees on, with an end_impact, a loose gear: no drag in it, and a knock at its edges
     float click_amp;        // ratio. pulse when the index changes
     float click_ms;
     float min_angle;
@@ -113,7 +119,7 @@ struct ProfileHeader {      // MSG_SET_PROFILE payload, followed by int8 table[t
     float clutch_angle;     // rad past the wall where the wall starts to slip. 0 = never
     float warn_range;       // rad before an end where detents get heavier
     float warn_gain;        // strength multiplier - 1 at the wall
-    float press_click_amp;  // ratio. local click on press and release
+    float press_click_amp;  // ratio. click the device plays itself when the knob is pressed. 0 = none
     uint8_t profile_id;     // echoed in State
     uint8_t color[3];       // r, g, b. Used with PF_COLOR (reserved before protocol 8)
     // Free-wheel (inertial scrolling, like a free-spinning mouse wheel). A flick faster
@@ -149,6 +155,11 @@ struct ProfileHeader {      // MSG_SET_PROFILE payload, followed by int8 table[t
     // The page draws it as a Bezier and sends it sampled: the firmware only looks it up.
     float fade_curve_speed; // rad/s of the knob at the last point. 0 = no curve
     uint8_t fade_curve[32];
+    // Press click (protocol 13), with press_click_amp above. Before, a press took 6 ms and
+    // the release clicked at 0.4 of it.
+    float press_click_ms;    // total length
+    float release_click_amp; // ratio. click when the knob is let go. 0 = none
+    float release_click_ms;
 };
 static const uint8_t FADE_CURVE_POINTS = 32;
 struct Trigger {            // MSG_SET_TRIGGERS item
@@ -173,8 +184,14 @@ struct State {              // MSG_STATE payload
     uint8_t profile_id;
     uint8_t triggers;       // low 4 bits: count of triggers fired (wraps); high 4 bits: list position of the last one
     float hand;             // estimated torque the hand applies (ratio, signed like torque). See Engine::hand()
+    float tilt_x;           // knob pushed over sideways, -1..1 like a stick (see G_TILT_GAIN): positive = to the right,
+    float tilt_y;           // positive = away from the USB side. 0 on boards that cannot tell (protocol 12)
 };
-static_assert(sizeof(State) == 36, "State layout");
+static_assert(sizeof(State) == 44, "State layout");
+struct Power {              // MSG_POWER payload
+    uint16_t cc_mv[2];      // CC1 and CC2: what the host says it can supply (USB-C). Over 0.2 V: USB default, 0.66 V: 1.5 A, 1.23 V: 3 A
+    uint16_t motor_ma;      // current into the motor supply, mean since the last one
+};
 struct Ack {
     uint8_t nonce;
     uint8_t status;         // 0 = ok
@@ -191,7 +208,7 @@ struct Info {
 };
 #pragma pack(pop)
 
-static_assert(sizeof(ProfileHeader) == 160, "ProfileHeader layout");
+static_assert(sizeof(ProfileHeader) == 172, "ProfileHeader layout");
 static_assert(sizeof(Info) == 8 + 4 * G_COUNT, "Info layout");
 
 uint16_t crc16(const uint8_t* data, size_t len);

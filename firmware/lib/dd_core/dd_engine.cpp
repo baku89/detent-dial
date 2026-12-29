@@ -4,6 +4,15 @@
 #include <math.h>
 #include <string.h>
 
+// Torque limit at boot, for boards that start weaker (build flag)
+#ifndef DD_TORQUE_LIMIT
+#define DD_TORQUE_LIMIT 0.5f
+#endif
+// Press per unit of torque that a twist puts on the gauge
+#ifndef DD_STRAIN_TWIST
+#define DD_STRAIN_TWIST 1.6f
+#endif
+
 namespace dd {
 
 static const float INDEX_HYSTERESIS = 0.05f;  // fraction of a period
@@ -98,6 +107,9 @@ static const float JOG_TF = 0.08f;            // s, smoothing of the speed behin
 static const float JOG_GAIN_MAX = 200.0f;
 // Backlash: inside the play the landscape lets go, and takes hold again over a short ramp.
 static const float BACKLASH_RAMP = 0.0035f;   // rad (0.2 deg), at least; longer where the landscape pushes hard
+// A play this wide with a knock (end_impact) is a loose gear: the knob is one wheel, the landscape and the drag sit on the other.
+// Between the teeth nothing holds the knob. Where they meet it gets the knock of an end.
+static const float LOOSE_PLAY = 0.05f;        // rad (3 deg)
 // Friction assist.
 static const float ASSIST_MAX = 0.9f;         // share of the rotor drag
 static const float ASSIST_V0 = 0.5f;          // rad/s above the noise floor over which it fades in
@@ -113,14 +125,14 @@ static inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (
 
 Engine::Engine() {
     memset(&p_, 0, sizeof(p_));
-    g_[G_TORQUE_LIMIT] = 0.5f;  // view_base dropped off USB (direct to a Mac) on a 0.6 reversal pulse
+    g_[G_TORQUE_LIMIT] = DD_TORQUE_LIMIT;  // view_base dropped off USB (direct to a Mac) on a 0.6 reversal pulse
     g_[G_MAX_SLOPE] = 8.0f;  // measured on view_base at 4 kHz: 8 settles, 12 oscillates
     g_[G_DELAY_COMP] = 0.003f;
     // Measured on view_base 2026-12-08: twisting against the motor reads as about 1.6 x |torque|
     // of press in either direction (0.92 at the 0.5 torque limit), and a real press tilts the knob
     // enough for 0.15 to 0.2 of torque. With the twist taken out, presses peak at 0.9 to 1.2.
     g_[G_PRESS_THRESHOLD] = 0.7f;
-    g_[G_STRAIN_TWIST] = 1.6f;
+    g_[G_STRAIN_TWIST] = DD_STRAIN_TWIST;
     g_[G_LED_BRIGHTNESS] = 0.3f;
     g_[G_IDLE_CORRECTION] = 1.0f;
     g_[G_ROTOR_INERTIA] = 0.0006f;       // view_base motor with the stock knob, measured 2026-12-08
@@ -132,6 +144,7 @@ Engine::Engine() {
     // power (incidents 2026-12-08 Stove at 0.36 rms over 1 s, 2026-12-10 Hooke at 0.29;
     // nothing went wrong up to 0.14).
     g_[G_SUPPLY_RMS] = 0.2f;
+    g_[G_TILT_GAIN] = 2.5f;
 }
 
 void Engine::setGlobal(uint8_t id, float value) {
@@ -145,6 +158,7 @@ void Engine::setGlobal(uint8_t id, float value) {
     if (id == G_ROTOR_DRAG) value = clampf(value, 0, 0.3f);
     if (id == G_ROTOR_DRAG_SPEED) value = clampf(value, 0, 0.03f);
     if (id == G_SUPPLY_RMS) value = clampf(value, 0, 1);
+    if (id == G_TILT_GAIN) value = clampf(value, 0.5f, 8);
     g_[id] = value;
     if (id == G_MAX_SLOPE) limitTable();
 }
@@ -165,16 +179,23 @@ bool Engine::setProfile(const Profile& p, float raw_angle) {
     if (!__builtin_isfinite(h.jog_gain) || !__builtin_isfinite(h.jog_speed) || !__builtin_isfinite(h.assist)) return false;
     if (h.jog_gain < 0 || h.jog_speed < 0 || h.assist < 0 || h.assist > 1) return false;
     if (!__builtin_isfinite(h.fade_curve_speed) || h.fade_curve_speed < 0) return false;
+    if (!__builtin_isfinite(h.press_click_ms) || !__builtin_isfinite(h.release_click_amp) || !__builtin_isfinite(h.release_click_ms)) return false;
+    if (h.press_click_ms < 0 || h.release_click_amp < 0 || h.release_click_ms < 0) return false;
     bool bounded = h.flags & PF_BOUNDED;
     if (bounded && !(h.max_angle >= h.min_angle)) return false;
     if ((h.flags & PF_TABLE_SPAN) && (!bounded || h.max_angle <= h.min_angle)) return false;
 
     float theta = has_origin_ ? raw_angle - origin_ : 0;
+    bool held = false;
     if (!__builtin_isnan(h.initial_angle)) {
         if (!__builtin_isfinite(h.initial_angle)) return false;
         theta = h.initial_angle;
     }
-    if (bounded) theta = clampf(theta, h.min_angle, h.max_angle);
+    else if (bounded && has_origin_ && (p_.h.flags & PF_BOUNDED)) {
+        // Pushed past a stop that the new profile has as well: it stays pushed past it. Clamped, the angle would shift.
+        held = (theta > h.max_angle && h.max_angle == p_.h.max_angle) || (theta < h.min_angle && h.min_angle == p_.h.min_angle);
+    }
+    if (bounded && !held) theta = clampf(theta, h.min_angle, h.max_angle);
 
     p_ = p;
     origin_ = raw_angle - theta;
@@ -185,7 +206,7 @@ bool Engine::setProfile(const Profile& p, float raw_angle) {
     end_latch_ = 0;
     index_ = h.period > 0 ? (int32_t)lroundf(theta / h.period) : 0;
     wall_ = 0;
-    wall_armed_ = true;
+    wall_armed_ = !held;
     flags_ = 0;
     fly_w_ = 0;
     fly_lag_ = 0;
@@ -486,6 +507,18 @@ float Engine::update(float raw_angle, float velocity, float dt) {
         engaged_ = engage > 0.99f;
     }
 
+    const bool loose = h.backlash >= LOOSE_PLAY && h.end_impact > 0;
+    const float gap = half - fabsf(theta - theta_e_);  // to the nearer tooth
+    if (loose) {
+        if (gap > IMPACT_REARM) tooth_armed_ = true;
+        else if (gap < 1e-4f && tooth_armed_) {
+            tooth_armed_ = false;
+            float v = fabsf(velocity);
+            if (v > IMPACT_MIN_SPEED)
+                pulse((theta > theta_e_ ? -1 : 1) * clampf(h.end_impact * (IMPACT_BASE + IMPACT_PER_SPEED * v), 0, 1), IMPACT_MS, false);
+        }
+    }
+
     // Index and the click when it changes.
     if (h.period > 0) {
         float x = tv / h.period;
@@ -556,9 +589,11 @@ float Engine::update(float raw_angle, float velocity, float dt) {
     // Dry friction as a bristle: a spring to an anchor that is dragged along once the
     // spring force reaches the friction level. It depends on position only, so sensor
     // noise in the velocity cannot make it tremble (a sign(velocity) model does).
-    if (h.coulomb > 0) {
-        float kf = g_[G_MAX_SLOPE] * guard_scale_;
-        float reach = h.coulomb / kf;
+    // A loose gear has it only where the teeth touch. Leaving them the bristle is slack after `reach`.
+    const float kf = g_[G_MAX_SLOPE] * guard_scale_;
+    const float reach = h.coulomb / kf;
+    const bool apart = loose && gap > fmaxf(reach, BACKLASH_RAMP);
+    if (h.coulomb > 0 && !apart) {
         float d = theta - friction_anchor_;
         if (d > reach) { friction_anchor_ = theta - reach; d = reach; }
         else if (d < -reach) { friction_anchor_ = theta + reach; d = -reach; }
@@ -574,7 +609,7 @@ float Engine::update(float raw_angle, float velocity, float dt) {
     // friction already stops oscillations that small.
     float dv = velocity > DAMP_DEADBAND ? velocity - DAMP_DEADBAND : (velocity < -DAMP_DEADBAND ? velocity + DAMP_DEADBAND : 0);
     torque -= stiffness * g_[G_DELAY_COMP] * dv;
-    torque -= h.viscous * feel_velocity_;
+    if (!apart) torque -= h.viscous * feel_velocity_;
     // Friction assist: give back part of the rotor's own drag in the way the knob turns.
     // It fades in above the velocity noise, so a knob at rest is left alone, and it is
     // never all of it, so a knob let go still comes to a stop by itself.
@@ -678,7 +713,8 @@ float Engine::update(float raw_angle, float velocity, float dt) {
     float brake = clampf((press_ - PRESS_BRAKE_START) / (1 - PRESS_BRAKE_START), 0, 1);
 
     // Drive (turntable).
-    if (h.drive_speed != 0 && h.drive_torque > 0 && wall == 0) {
+    // Not into an end, but out of one: or a knob left leaning on it would stay there.
+    if (h.drive_speed != 0 && h.drive_torque > 0 && h.drive_speed * wall <= 0) {
         float k = h.fly_coupling > 0 ? h.fly_coupling : 0.05f;
         float target = clampf(h.drive_speed, -FLY_MAX_SPEED, FLY_MAX_SPEED);
         float dir = target > 0 ? 1.0f : -1.0f;
