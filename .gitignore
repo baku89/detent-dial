@@ -4,6 +4,7 @@ node_modules/
 
 # Working notes and local tooling (not published)
 /HANDOFF.md
+/AGENTS.md
 /CLAUDE.md
 /.claude/
 /.playwright-mcp/
@@ -26,3 +27,9 @@ node_modules/
 /web/dist/
 /web/dev_modules/
 /web/logs/
+
+# Correspondence with the fab, router scratch files, dated copies of the board, slicer output
+/fab/jlcpcb/inquiry_*/
+/easyeda/v0_2/routing/planner/
+/easyeda/v0_2/snapshots/
+/result.json
