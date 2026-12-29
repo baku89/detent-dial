@@ -220,3 +220,24 @@ Compared using the MT6835 and MT6701 datasheets (Chinese versions) taken from th
 - **Connect CAL_EN to GPIO21 of the ESP32**. For self-calibration, CAL_EN is driven High while the motor turns at a constant speed (400 to 800rpm by default, can be lowered to 25rpm by register), and when this continues for 64 revolutions or more, the chip corrects the nonlinearity caused by magnet eccentricity and so on and writes it to the EEPROM. The INL after correction is typically ±0.07° or less. The device can calibrate by turning itself with the motor, so this can be put into the process after assembly. After calibration the chip has to be powered off once (unplugging and replugging USB is enough)
 - SPI is mode 3 (CPOL=1, CPHA=1), with a clock of up to 16MHz. There is a mode for reading the 21bit angle continuously
 - U, V, W, A, B, Z and OUT (PWM) are not connected. However, OUT reports the self-calibration status (50% duty while running, 25% on failure, over 99% on success), so bringing it out to a test pad is convenient. The status can also be read from SPI register 0x113
+
+## 11. MT6826S as a replacement for the MT6835 (checked in the datasheets, 2026-12-08)
+
+The MT6835 (C2932578) was out of stock at LCSC and DigiKey, and the parts JLC holds can only be used for its own PCBA. U8 is hand-soldered, so a loose part was needed. The MT6826SGT-STD-R (C27636731, datasheet v1.1, January 2024) was chosen.
+
+| | MT6835GT-STD-R | MT6826SGT-STD-R |
+|---|---|---|
+| Package and pins | TSSOP-16 | TSSOP-16, same pin assignment for pins 1 to 16 |
+| Resolution | 21bit | 15bit (32,768 per turn, about 0.011°) |
+| INL, factory calibration | ±0.5° typical, ±1.0° max | Same |
+| INL after self-calibration (CAL_EN) | ±0.07° | ±0.07° (front page), ±0.1° (table) |
+| Transient noise (BW=5) | 0.0015° rms | Same |
+| Delay | 10µs | Same |
+| Required field | 30 to 1,000mT | Same |
+| SPI | Mode 3, up to 16MHz, commands 0011 read, 0110 write, 1100 EEPROM | Same |
+
+- The wiring on the board (CAL_EN to GPIO21, OUT to a test pad, TEST and TEST_EN to GND) works without change
+- Only the bit layout of the angle registers differs, so the firmware reads 15 bits
+- The accuracy (INL) is the same. The coarser resolution adds a quantization step of 0.011°, which is still finer than the original MT6701 (14bit, about 0.022°)
+- The MT6825 (C5144620) is also TSSOP-16, but pin 4 is a programming supply (HVPP) and pin 13 is an error output, which is tied to GND on this board, so it cannot be used
+
