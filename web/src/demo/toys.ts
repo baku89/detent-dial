@@ -524,6 +524,15 @@ function menu(io: ToyIO): Toy {
 			})
 		)
 	}
+	// While it is pushed: no detents, and friction that holds it. A push always twists the knob a
+	// little, and detents answering to that felt like turning it instead of pressing it.
+	let held = false
+	let clicked = false // no click on the way up if there was none on the way down, at the ends of the list
+	const hold = () => {
+		held = true
+		clicked = false
+		io.setProfile(makeProfile({initialAngle: 0, viscous: 0.03, coulomb: 0.1}))
+	}
 	const list: Menu = {items: MENU.map((name, i) => ({name, level: values[i] / MAX})), chosen: 0}
 	const show = () => {
 		toy.text = `${MENU[item]} ${Math.round((values[item] / MAX) * 100)}%`
@@ -538,17 +547,26 @@ function menu(io: ToyIO): Toy {
 		menu: list,
 		start() {
 			io.setTriggers([])
+			held = false
 			send()
 		},
 		state(s) {
 			// Pushed over or down it does not turn the value: that always twists the knob a little.
-			if (io.now() >= settleUntil && !side.side && !(s.flags & SF.PRESSED)) values[item] = clamp(Math.round(s.angle / STEP), 0, MAX)
-			if (side.update(s, 'updown', io.now()) && side.side) {
+			if (io.now() >= settleUntil && !held && !side.side && !(s.flags & SF.PRESSED)) values[item] = clamp(Math.round(s.angle / STEP), 0, MAX)
+			const changed = side.update(s, 'updown', io.now())
+			if (held && !side.side) {
+				held = false
+				send()
+				if (clicked) io.pulse(0.35, 3)
+			}
+			if (changed && side.side) {
+				hold()
 				const to = clamp(item + (side.side === 'up' ? -1 : 1), 0, MENU.length - 1)
 				if (to !== item) {
 					item = to
-					send()
-					io.pulse(0.35, 5)
+					clicked = true
+					// Strong and short: on the knob it turns it about as little as 0.35 for 5 ms (0.2 degrees).
+					io.pulse(0.8, 3)
 					io.sound({type: 'tick'})
 				}
 			}
