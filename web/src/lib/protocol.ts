@@ -24,6 +24,7 @@ export const Msg = {
 	LOG: 0x03,
 	INFO: 0x04,
 	POWER: 0x05,
+	COLOR: 0x06,
 	SET_PROFILE: 0x10,
 	GET_INFO: 0x11,
 	SET_STREAM: 0x12,

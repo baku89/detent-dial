@@ -781,6 +781,8 @@ export function rgbToHsv(c: RGB): Hsv {
 }
 /** An LED's light goes with its number, a screen's does not: without this a color on the LED looks pale. */
 export const ledRgb = (c: RGB) => c.map(v => Math.round(255 * (v / 255) ** 2.2)) as RGB
+/** And back: the color of the page for one on the LED. */
+export const pageRgb = (c: RGB) => c.map(v => Math.round(255 * (v / 255) ** (1 / 2.2))) as RGB
 
 /**
  * Leaning on the knob (State.tilt, -1..1), against wherever it rests. After a hard push the gauges

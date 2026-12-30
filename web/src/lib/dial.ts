@@ -74,6 +74,8 @@ export class DetentDial {
 	/** Latest state received. */
 	state: State | null = null
 	info: Info | null = null
+	/** The LED color the knob has kept, also across a restart. Known once connected; null: it has none, or its firmware does not say. */
+	color: RGB | null = null
 	/** Wire profile last acknowledged by the device. */
 	wireProfile: WireProfile | null = null
 
@@ -132,6 +134,7 @@ export class DetentDial {
 		this.transport = transport
 		this.state = null
 		this.info = null
+		this.color = null
 		this.wireProfile = null
 		this.emit('connect', transport)
 		const deadline = Date.now() + this.bootTimeoutMs
@@ -230,6 +233,9 @@ export class DetentDial {
 				}
 				case Msg.LOG:
 					this.emit('log', decodeLog(f.payload))
+					break
+				case Msg.COLOR:
+					if (f.payload.length >= 3) this.color = [f.payload[0], f.payload[1], f.payload[2]]
 					break
 				case Msg.POWER: {
 					const p = decodePower(f.payload)

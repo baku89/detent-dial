@@ -47,6 +47,7 @@ import {
 	DEFAULT_SPEED_CURVE,
 	feelOf,
 	fromPreset,
+	colorFromKnob,
 	DEFAULT_COLOR,
 	ledOf,
 	visibleColor,
@@ -687,6 +688,8 @@ async function afterConnect() {
 		notify(`The firmware is older than this page (protocol ${v}, page ${PROTOCOL_VERSION}). Reflash it: some feels (free-wheel scrolling, and before protocol 3 speed fade and buzz) are missing.`, 'error')
 	else if (v > PROTOCOL_VERSION)
 		notify(`The firmware is newer than this page (protocol ${v}, page ${PROTOCOL_VERSION}). Reload or rebuild the page; profiles may be rejected.`, 'error')
+	// The knob keeps its color: the page takes it over, whatever this browser had last.
+	if (dial.color) composer.color = colorFromKnob(dial.color, composer.color)
 	showColor(ledOf(composer.color))
 	await send(true)
 }

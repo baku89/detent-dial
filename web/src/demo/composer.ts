@@ -3,7 +3,7 @@
 // Copyright 2026 Baku Hashimoto. MIT.
 
 import type {PressWays} from './pressWays'
-import {ledRgb, type ToyId} from './toys'
+import {ledRgb, pageRgb, type ToyId} from './toys'
 import {autoMarkOffset, makeProfile, MAX_TABLE, colorHex, parseColor, sampleSpeedBezier, params, shapeEnergy, shapeValues, well, type Binding, type Profile, type RGB, type ShapeName, type ShapeValues, type SpeedBezier, type State} from '../lib'
 
 export type ParamType =
@@ -272,6 +272,8 @@ export function visibleColor(hex: string, fallback: string) {
 	return top < 8 ? fallback : colorHex(c.map(v => Math.round((v * LED_VISIBLE) / top)) as RGB)
 }
 export const ledOf = (hex: string) => ledRgb(parseColor(hex) ?? [0, 0, 0])
+/** The page's color for the one the knob has kept. The same on the LED: `hex` itself, which is finer. */
+export const colorFromKnob = (led: RGB, hex: string) => (String(ledOf(hex)) === String(led) ? hex : visibleColor(colorHex(pageRgb(led)), DEFAULT_COLOR))
 
 export type View = 'scroll' | 'record' | 'film' | 'gears'
 
