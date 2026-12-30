@@ -643,7 +643,7 @@ export const presets: Preset[] = [
 
 	// ---- Scrolling and momentum (free-wheel)
 	{name: 'Inertial', icon: 'mdi:gesture-swipe-vertical', note: 'inertial scroll. flick it: it spins freely for many seconds. Press down to brake', category: 'scroll', type: 'endless', opts: freeEndless, feel: fly, view: 'scroll', markOffset: 0},
-	{name: 'Ticked scroll', icon: 'mdi:format-list-text', note: 'inertial scroll with ticks: free spin with a whirr of ticks that slows as it runs down. Press down to brake', category: 'scroll', type: 'endless', opts: {detentsPerRev: 48}, shape: 'sine', feel: {...fly, strength: 0.08, clickAmp: 0.25, clickMs: 3, fadeSpeed: 1.5}, view: 'scroll', markOffset: 0},
+	{name: 'Ticked scroll', icon: 'mdi:format-list-text', note: 'inertial scroll with ticks: free spin with a whirr of ticks that slows as it runs down. Press down to brake', category: 'scroll', type: 'endless', opts: {detentsPerRev: 48}, shape: 'sine', feel: {...fly, strength: 0.14, clickAmp: 0.32, clickMs: 3, fadeSpeed: 1.5}, view: 'scroll', markOffset: 0},
 	{name: 'Timecode jog', icon: 'mdi:filmstrip', note: 'a jog wheel for a timeline: turned slowly it clicks frame by frame (72 a turn), spun hard it keeps scrolling through seconds by itself. Press to stop it, press again to play and pause', category: 'scroll', type: 'endless', opts: {detentsPerRev: 72, readout: 'timecode'}, shape: 'hooke', feel: {strength: 0.35, clickAmp: 0.2, clickMs: 3, jogGain: 12, jogSpeed: 5, viscous: 0.004, flyEngage: 8, flyCoupling: 0.04, flyDecay: 0.6}, speedCurve: [[1, 1], [2.2, 1], [3, 0.1], [4.5, 0]], view: 'film', press: 'center', markOffset: 0},
 
 	// ---- Motor driven. The clutch gain is the coupling (0.1, the most viscous
