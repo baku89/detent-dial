@@ -665,8 +665,6 @@ export const presets: Preset[] = [
 	// ---- Springs and landscapes
 	{name: 'Jog shuttle', icon: 'mdi:arrow-collapse-horizontal', note: 'springs back to center', category: 'spring', type: 'center', markOffset: 0},
 	{name: 'Rubber band', icon: 'mdi:arrow-expand-horizontal', note: 'stretchy return to center, soft ends', category: 'spring', type: 'span', opts: {curve: 'bowl', sweep: 140, readout: 'bipolar', ends: 'soft'}, feel: {strength: 0.5, viscous: 0.02}, markOffset: -70},
-	{name: 'Bowl', icon: 'mdi:bowl-outline', note: 'a ball in a bowl: rolls back to the bottom and rocks', category: 'spring', type: 'span', opts: {curve: 'bowl', sweep: 240, readout: 'bipolar', ends: 'hard'}, feel: {strength: 0.35, viscous: 0.002}, markOffset: -120},
-	{name: 'Hill', icon: 'mdi:image-filter-hdr', note: 'balanced on a peak: falls to either side', category: 'spring', type: 'span', opts: {curve: 'hill', sweep: 120, readout: 'bipolar', ends: 'hard'}, feel: {strength: 0.5, viscous: 0.03}, markOffset: -60},
 	{name: 'Clock spring', icon: 'mdi:timer-sand', note: 'wind it up, it pulls back steadily', category: 'spring', type: 'span', opts: {curve: 'spring', sweep: 540, readout: 'percent', ends: 'hard'}, feel: {strength: 0.25, viscous: 0.03}, markOffset: 0},
 	{name: 'Progressive', icon: 'mdi:signal-cellular-3', note: 'detents get denser and heavier toward the end', category: 'spring', type: 'span', opts: {curve: 'progressive', sweep: 300, readout: 'percent', ends: 'hard'}, feel: {strength: 0.8}, markOffset: -150},
 
