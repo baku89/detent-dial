@@ -90,7 +90,32 @@ static void testTwistGuard() {
     CHECK(most < 1.3f, "guard on a click %f", most);
 }
 
+// Build with -DDD_PULSE_PEAK=0.25f as well (the v0.1 board): the click is capped after torque_limit.
+#ifndef DD_PULSE_PEAK
+#define DD_PULSE_PEAK 1.0f
+#endif
+static void testPulsePeak() {
+    Engine e;
+    e.setGlobal(G_IDLE_CORRECTION, 0);
+    e.setGlobal(G_SUPPLY_RMS, 0);
+    e.setGlobal(G_TORQUE_LIMIT, 0.5f);
+    Profile p = sine(0.5f, 0);
+    p.h.initial_angle = 0;
+    e.setProfile(p, 0);
+    e.update(0, 0, 0.001f);
+    e.pulse(0.9f, 4, true);  // the shot of Shutter
+    float hi = 0, lo = 0;
+    for (int i = 0; i < 6; i++) {
+        float t = e.update(0, 0, 0.001f);
+        hi = fmaxf(hi, t);
+        lo = fminf(lo, t);
+    }
+    float want = fminf(0.45f, DD_PULSE_PEAK);
+    CHECK(fabsf(hi - want) < 1e-3f && fabsf(lo + want) < 1e-3f, "click peak %g %g, want +-%g", hi, lo, want);
+}
+
 int main() {
+    testPulsePeak();
     testMotorLoad();
     testTwistGuard();
     testPress();

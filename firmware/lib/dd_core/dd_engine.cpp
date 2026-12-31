@@ -8,6 +8,13 @@
 #ifndef DD_TORQUE_LIMIT
 #define DD_TORQUE_LIMIT 0.5f
 #endif
+// The most a click (the sum of the transient pulses) may add to the output, after
+// torque_limit. A click flips its sign half way, so the current swings twice this.
+// On the v0.1 board straight to a Mac, a 0.9 click at torque_limit 0.5 (0.45, Shutter)
+// dropped USB with a power-on reset, again and again (2026-12-30). 1 = no cap.
+#ifndef DD_PULSE_PEAK
+#define DD_PULSE_PEAK 1.0f
+#endif
 // Press per unit of torque that a twist puts on the gauge
 #ifndef DD_STRAIN_TWIST
 #define DD_STRAIN_TWIST 1.6f
@@ -835,11 +842,16 @@ float Engine::update(float raw_angle, float velocity, float dt) {
     trigger_init_ = false;
 
     // Transient pulse.
-    for (Pulse& p : pulses_) {
-        if (p.t >= p.total) continue;
-        bool second = p.biphasic && p.t >= p.total * 0.5f;
-        torque += second ? -p.amp : p.amp;
-        p.t += dt;
+    {
+        float sum = 0;
+        for (Pulse& p : pulses_) {
+            if (p.t >= p.total) continue;
+            bool second = p.biphasic && p.t >= p.total * 0.5f;
+            sum += second ? -p.amp : p.amp;
+            p.t += dt;
+        }
+        float cap = DD_PULSE_PEAK / fmaxf(g_[G_TORQUE_LIMIT], 0.05f);
+        torque += clampf(sum, -cap, cap);
     }
 
     // Idle correction: at rest slightly off a minimum, move the landscape under the knob
